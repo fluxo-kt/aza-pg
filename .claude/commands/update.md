@@ -134,7 +134,7 @@ gh api repos/OWNER/REPO/compare/OLD_TAG...NEW_TAG --jq '.commits[].commit.messag
 
 # Method 5 (MANDATORY for git-ref updates): inspect commit range and touched paths
 gh api repos/OWNER/REPO/compare/OLD_REF...NEW_REF --jq '(.commits[].commit.message|split("\n")[0]), (.files[] | .status + " " + .filename)'
-# Need the full tree (grep, build)? Clone into /opt/apps/refs/_tmp/<name> (read /opt/apps/refs/AGENTS.md) and delete it at round end
+# Need the full tree (grep, build)? Clone into the reference corpus's `_tmp/<name>` (read the corpus's AGENTS.md first) and delete it at round end
 ```
 
 **⚠️ RTK proxy note**: `curl` to `api.github.com` returns RTK-filtered non-JSON output — `| jq` will fail. Always use `gh` CLI for GitHub API calls.

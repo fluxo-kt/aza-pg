@@ -201,6 +201,8 @@ export interface ManifestEntry {
   license?: string;
   nix?: {
     package?: string;
+    /** PostgreSQL build targets declared by a pinned source whose nixpkgs recipe gates a different release. */
+    pgMajors?: number[];
     inputs?: string[];
     nativeInputs?: string[];
     mesonFlags?: string[];
@@ -956,9 +958,9 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
   },
   {
     name: "timescaledb_toolkit",
-    nix: { package: "timescaledb_toolkit" },
+    nix: { package: "timescaledb_toolkit", pgMajors: [16, 17, 18, 19] },
     kind: "extension",
-    soFileName: "timescaledb_toolkit-1.28.0.so",
+    soFileName: "timescaledb_toolkit-1.29.0.so",
     category: "timeseries",
     description: "Analytical hyperfunctions and sketches extending TimescaleDB.",
     source: {

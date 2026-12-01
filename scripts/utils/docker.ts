@@ -101,6 +101,19 @@ export async function dockerCleanup(containerName: string): Promise<void> {
   }
 }
 
+export async function hasLocalImage(image: string): Promise<boolean> {
+  // Inspect resolves digests and IDs as well as tags, just as docker run does.
+  try {
+    const proc = spawn(["docker", "image", "inspect", image], {
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    return (await proc.exited) === 0;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Ensure Docker image is available locally
  * If the image is not found locally and appears to be a registry image,
@@ -114,19 +127,7 @@ export async function ensureImageAvailable(imageTag: string): Promise<void> {
     throw new Error("ensureImageAvailable: image tag is required");
   }
 
-  // Check if image exists locally
-  try {
-    const proc = spawn(["docker", "image", "inspect", imageTag], {
-      stdout: "ignore",
-      stderr: "ignore",
-    });
-    const exitCode = await proc.exited;
-    if (exitCode === 0) {
-      return; // Image found locally
-    }
-  } catch {
-    // Image not in local cache, continue to pull logic
-  }
+  if (await hasLocalImage(imageTag)) return;
 
   // Determine if this is a registry image (not a simple tag or localhost)
   const isRegistryImage = imageTag.includes("/") && !imageTag.startsWith("localhost/");

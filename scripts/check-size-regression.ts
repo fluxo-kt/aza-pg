@@ -13,7 +13,7 @@
  *   bun scripts/check-size-regression.ts --baseline-only    # Show baselines without checking
  *
  * Environment:
- *   POSTGRES_IMAGE=<image>   # Override image name (default: aza-pg:pg18)
+ *   POSTGRES_IMAGE=<image>   # Local tag, digest or ID (default: aza-pg:pg18)
  *   REQUIRE_DOCKER=true      # Fail if Docker/image unavailable (for CI/publish)
  */
 
@@ -21,7 +21,7 @@ import { getErrorMessage } from "./utils/errors";
 import { loadManifest, type ResolvedEntry } from "./config-generator/manifest-loader";
 import { join } from "node:path";
 import { error, info, section, success, warning } from "./utils/logger";
-import { isDockerDaemonRunning } from "./utils/docker";
+import { hasLocalImage, isDockerDaemonRunning } from "./utils/docker";
 
 // Derive project root from current file location (scripts/check-size-regression.ts)
 const PROJECT_ROOT = join(import.meta.dir, "..");
@@ -110,22 +110,6 @@ function showBaselines(): void {
   }
 
   info(`Maximum allowed size increase: ${MAX_SIZE_INCREASE_PERCENT}% above baseline max`);
-}
-
-/**
- * Check if Docker image exists
- */
-async function imageExists(imageName: string): Promise<boolean> {
-  try {
-    const proc = Bun.spawn(["docker", "images", "-q", imageName], {
-      stdout: "pipe",
-      stderr: "ignore",
-    });
-    const [output] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-    return output.trim().length > 0;
-  } catch {
-    return false;
-  }
 }
 
 function escapeRegExp(value: string): string {
@@ -291,7 +275,7 @@ async function main() {
   const imageName = Bun.env.POSTGRES_IMAGE || "aza-pg:pg18";
   info(`Checking image: ${imageName}`);
 
-  if (!(await imageExists(imageName))) {
+  if (!(await hasLocalImage(imageName))) {
     if (requireDocker) {
       error(
         `Docker image '${imageName}' not found - REQUIRE_DOCKER is set, failing instead of skipping`

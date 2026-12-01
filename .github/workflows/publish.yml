@@ -386,43 +386,23 @@ jobs:
             --verify-source \
             --expected-digest "${{ steps.merge.outputs.digest }}"
 
-      - name: Verify PostgreSQL version in merged image
+      - name: Verify PostgreSQL version and extension sizes
+        env:
+          # Both checks must read the same artifact that is tested and promoted.
+          POSTGRES_IMAGE: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}@${{ steps.merge.outputs.digest }}
+          EXPECTED_PG_VERSION: ${{ needs.prep.outputs.pg_version_full }}
+          REQUIRE_DOCKER: "true"
         run: |
           set -euo pipefail
-          bun scripts/docker/pull-with-retry.ts \
-            --image "${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}:testing-${{ env.RELEASE_SHA }}" \
-            --max-retries 3
-
-          # Extract PostgreSQL version from built image
-          PG_VERSION_OUTPUT=$(docker run --rm \
-            ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}:testing-${{ env.RELEASE_SHA }} \
-            psql --version)
-          echo "PostgreSQL version output: ${PG_VERSION_OUTPUT}"
-
-          # Parse version
-          ACTUAL_VERSION=$(echo "${PG_VERSION_OUTPUT}" | grep -oP '\d+\.\d+' | head -1)
-
-          # Verify version matches what we used for tagging
-          if [ "${ACTUAL_VERSION}" != "${{ needs.prep.outputs.pg_version_full }}" ]; then
-            echo "❌ ERROR: Version mismatch (expected ${{ needs.prep.outputs.pg_version_full }}, got ${ACTUAL_VERSION})"
+          bun scripts/docker/pull-with-retry.ts --image "$POSTGRES_IMAGE"
+          actual=$(docker run --rm "$POSTGRES_IMAGE" psql --version)
+          expected="psql (PostgreSQL) $EXPECTED_PG_VERSION"
+          if [[ "$actual" != "$expected" && "$actual" != "$expected "* ]]; then
+            echo "::error::Expected '$expected' from $POSTGRES_IMAGE, got '$actual'"
             exit 1
           fi
-
-          echo "✅ Version verified: ${ACTUAL_VERSION} matches tagged version"
-
-      # Post-build validation: Run docker-dependent checks that were skipped in prep job
-      # These checks MUST pass (not skip) in publish workflow - REQUIRE_DOCKER enforces this
-      - name: Run post-build size regression check
-        run: |
-          set -euo pipefail
-          echo "Running extension size regression check on built image..."
+          echo "Verified $actual from $POSTGRES_IMAGE"
           bun scripts/check-size-regression.ts
-        env:
-          # Point to the testing image we just pulled
-          POSTGRES_IMAGE: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}:testing-${{ env.RELEASE_SHA }}
-          # REQUIRE_DOCKER=true makes this check FAIL instead of skip if Docker/image unavailable
-          # This ensures size regression checks actually run in the publish workflow
-          REQUIRE_DOCKER: "true"
 
   # ==========================================================================
   # TEST GATE - every routine suite group of scripts/test-all.ts runs against the multi-arch testing image (amd64; extensions also on arm64)
@@ -598,7 +578,9 @@ jobs:
           fi
           # Dockle rejects the index digest when it opens the platform image from Docker.
           # Tag the image Docker already verified against SCAN_REF so Dockle can scan it locally.
-          docker tag "$REGISTRY/$SCAN_REF" aza-pg-dockle:scan
+          if [ "$SCAN_ARCH" = amd64 ]; then
+            docker tag "$REGISTRY/$SCAN_REF" aza-pg-dockle:scan
+          fi
 
       - name: Cache Trivy vulnerability database
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

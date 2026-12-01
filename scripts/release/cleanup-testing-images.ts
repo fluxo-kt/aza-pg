@@ -1,59 +1,8 @@
 #!/usr/bin/env bun
 
-// Bun-first: Helper to append to GitHub step summary using Bun APIs
-async function appendToGitHubSummary(content: string): Promise<void> {
-  const summaryPath = Bun.env.GITHUB_STEP_SUMMARY;
-  if (!summaryPath) return;
-
-  const file = Bun.file(summaryPath);
-  const existing = (await file.exists()) ? await file.text() : "";
-  await Bun.write(summaryPath, existing + content);
-}
-
-/**
- * Unified cleanup script for GHCR testing images
- *
- * Consolidates cleanup functionality with proper handling of multi-arch orphans.
- *
- * Multi-arch builds create orphaned manifests (arch-specific images, SBOMs,
- * attestations) that have no tags. These accumulate when parent manifest lists
- * are deleted. This script properly cleans them up via age-based selection.
- *
- * Selection modes (mutually exclusive):
- *   --tags TAG1,TAG2      Delete specific tags by name
- *   --older-than N        Delete ALL versions older than N days (tagged + untagged)
- *   --keep-last N         Keep N newest tags + clean orphaned untagged
- *
- * Common options:
- *   --repository REPO     Target repository (default: fluxo-kt/aza-pg-testing)
- *   --pattern PATTERN     Tag pattern for --list mode only (default: *)
- *   --dry-run             Preview deletions without executing
- *   --continue-on-error   Don't stop on individual failures
- *   --list                Show all tags with creation dates (+ untagged count)
- *   --help                Show help
- *
- * Examples:
- *   # Delete specific tags (post-promotion cleanup)
- *   bun scripts/release/cleanup-testing-images.ts --tags testing-abc123
- *
- *   # Delete ALL versions older than 2 days (includes orphaned untagged)
- *   bun scripts/release/cleanup-testing-images.ts --older-than 2
- *
- *   # Delete ALL versions (full cleanup/recovery mode)
- *   bun scripts/release/cleanup-testing-images.ts --older-than 0
- *
- *   # Keep 10 newest tagged versions + clean orphaned untagged
- *   bun scripts/release/cleanup-testing-images.ts --keep-last 10
- *
- *   # List all tags (shows untagged count too)
- *   bun scripts/release/cleanup-testing-images.ts --list
- *
- * Exit codes:
- *   0 - Success (or dry run/list mode)
- *   1 - Any deletion failed (unless --continue-on-error)
- */
-
+import { type } from "arktype";
 import { $ } from "bun";
+import { appendFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import workflowConfig from "../../.github/workflow-config.json";
 import { error, success, info, warning } from "../utils/logger";
@@ -80,16 +29,14 @@ interface CleanupOptions {
   listOnly: boolean;
 }
 
-interface PackageVersion {
-  id: number;
-  name: string;
-  created_at: string;
-  metadata: {
-    container: {
-      tags: string[];
-    };
-  };
-}
+const packageVersion = type({
+  id: "number",
+  name: "string",
+  created_at: "string",
+  metadata: { container: { tags: "string[]" } },
+});
+const packageVersionPages = packageVersion.array().array();
+type PackageVersion = typeof packageVersion.infer;
 
 interface TagInfo {
   tag: string;
@@ -119,7 +66,7 @@ Common options:
   --repository REPO     Target testing package (default: ${testingPackage})
   --pattern PATTERN     Tag pattern for --list mode only (default: *)
   --dry-run             Preview deletions without executing
-  --continue-on-error   Don't stop on individual failures
+  --continue-on-error   Continue after individual failures; rate limiting still stops the sweep
   --help                Show this help
 
 Multi-arch cleanup note:
@@ -145,7 +92,7 @@ Examples:
 
 Exit codes:
   0 - Success (or dry run/list mode)
-  1 - Any deletion failed (unless --continue-on-error)
+  1 - Invalid request, unreadable inventory, rate limiting, or deletion failure without --continue-on-error
 `.trim();
   console.log(help);
 }
@@ -245,121 +192,68 @@ function parseRepository(repo: string): { org: string; packageName: string } {
   return { org, packageName };
 }
 
-async function checkGhCli(): Promise<void> {
-  const result = await $`gh --version`.nothrow().quiet();
-  if (result.exitCode !== 0) {
-    error("GitHub CLI (gh) is not available");
-    process.exit(1);
-  }
+type PackageResponse = { body: string } | { error: string; rateLimited: boolean };
 
-  const authResult = await $`gh auth status`.nothrow().quiet();
-  if (authResult.exitCode !== 0) {
-    error("GitHub CLI is not authenticated. Set GITHUB_TOKEN or run 'gh auth login'");
-    process.exit(1);
-  }
-}
-
-/**
- * Execute function with exponential backoff retry
- */
-async function executeWithRetry<T>(
-  fn: () => Promise<T>,
-  options: { maxRetries?: number; initialDelayMs?: number; operation?: string } = {}
-): Promise<T> {
-  const { maxRetries = 3, initialDelayMs = 1000, operation = "operation" } = options;
-
-  let lastError: Error | undefined;
-
-  for (let attempt = 1; attempt <= maxRetries; attempt++) {
-    try {
-      return await fn();
-    } catch (err) {
-      lastError = err instanceof Error ? err : new Error(String(err));
-      const errMsg = getErrorMessage(err);
-
-      // Check for rate limit (HTTP 429) - use longer backoff
-      const isRateLimit = errMsg.includes("429") || errMsg.includes("rate limit");
-      const delay = isRateLimit ? 60000 : initialDelayMs * Math.pow(2, attempt - 1);
-
-      if (attempt < maxRetries) {
-        warning(
-          `${operation} failed (attempt ${attempt}/${maxRetries}): ${errMsg}. Retrying in ${delay}ms...`
-        );
-        await Bun.sleep(delay);
-      }
+async function requestPackage(args: string[]): Promise<PackageResponse> {
+  // The actual request tests credentials and scope. A separate auth status can succeed with insufficient scope.
+  for (let attempt = 0; ; attempt++) {
+    const result = await $`gh api ${args}`.nothrow().quiet();
+    if (result.exitCode === 0) return { body: result.stdout.toString() };
+    if (result.exitCode === 127) {
+      return { error: "GitHub CLI (gh) is not available", rateLimited: false };
     }
-  }
 
-  throw lastError ?? new Error(`${operation} failed after ${maxRetries} attempts`);
+    const message = result.stderr.toString().trim() || `gh exited with status ${result.exitCode}`;
+    const status = Number(/\(HTTP (\d{3})\)$/.exec(message)?.[1]);
+    const rateLimited = status === 429 || (status === 403 && /rate limit/i.test(message));
+    const transient =
+      (status >= 500 && status < 600) ||
+      (Number.isNaN(status) &&
+        /connection reset|i\/o timeout|temporary failure|unexpected EOF/i.test(message));
+    if (!transient || attempt >= 2) return { error: message, rateLimited };
+
+    // Two short retries fit within the workflow budget. Throttling needs a later invocation.
+    warning(`${message}. Retrying GitHub package request.`);
+    await Bun.sleep(1000 * 2 ** attempt);
+  }
 }
 
-/**
- * Fetch ALL package versions with pagination
- * Uses --paginate flag to get all pages automatically
- */
 async function fetchAllPackageVersions(
   org: string,
   packageName: string
 ): Promise<PackageVersion[]> {
-  const apiPath = `/orgs/${org}/packages/container/${packageName}/versions`;
+  const response = await requestPackage([
+    "--paginate",
+    "--slurp",
+    `/orgs/${org}/packages/container/${packageName}/versions?per_page=100`,
+  ]);
+  if ("error" in response) throw new Error(`Cannot list ${org}/${packageName}: ${response.error}`);
 
-  return executeWithRetry(
-    async () => {
-      // CRITICAL: Use --paginate to fetch ALL pages (fixes the 30-item limit bug)
-      const result = await $`gh api --paginate -H "Accept: application/vnd.github+json" ${apiPath}`
-        .nothrow()
-        .quiet();
+  // Partial or ambiguous inventories can change the keep set and hide aliases.
+  const pages = packageVersionPages(JSON.parse(response.body));
+  if (pages instanceof type.errors) throw new Error(`Invalid package inventory: ${pages.summary}`);
 
-      if (result.exitCode !== 0) {
-        const stderr = result.stderr.toString().trim();
-
-        if (stderr.includes("429") || stderr.includes("rate limit")) {
-          throw new Error("GitHub API rate limit exceeded");
-        }
-        if (stderr.includes("404") || stderr.includes("Not Found")) {
-          throw new Error(`Package not found: ${org}/${packageName}`);
-        }
-        throw new Error(`GitHub API request failed: ${stderr}`);
-      }
-
-      // --paginate returns newline-separated JSON arrays, need to handle that
-      const stdout = result.stdout.toString().trim();
-      if (!stdout) {
-        return [];
-      }
-
-      // Try parsing as single array first (small result)
-      try {
-        return JSON.parse(stdout) as PackageVersion[];
-      } catch {
-        // If that fails, it might be multiple JSON arrays from pagination
-        // Concatenate them
-        const versions: PackageVersion[] = [];
-        let skippedLines = 0;
-        const lines = stdout.split("\n").filter((l) => l.trim());
-        for (const line of lines) {
-          try {
-            const parsed = JSON.parse(line);
-            if (Array.isArray(parsed)) {
-              versions.push(...parsed);
-            } else {
-              versions.push(parsed);
-            }
-          } catch {
-            skippedLines++;
-          }
-        }
-        // Warn if significant parsing failures occurred
-        if (skippedLines > 0 && versions.length === 0) {
-          warning(`Failed to parse any of ${lines.length} pagination response lines`);
-        } else if (skippedLines > 0) {
-          warning(`Skipped ${skippedLines} malformed lines during pagination parsing`);
-        }
-        return versions;
-      }
-    },
-    { operation: "Fetch package versions" }
-  );
+  const versions = pages.flat();
+  const ids = new Set<number>();
+  const tags = new Set<string>();
+  for (const version of versions) {
+    if (
+      !Number.isSafeInteger(version.id) ||
+      version.id <= 0 ||
+      !Number.isFinite(Date.parse(version.created_at))
+    ) {
+      throw new Error(`Invalid ID or creation date in package inventory: ${version.id}`);
+    }
+    if (ids.has(version.id))
+      throw new Error(`Duplicate package version ${version.id}. Retry against a stable package.`);
+    ids.add(version.id);
+    for (const tag of version.metadata.container.tags) {
+      if (tags.has(tag))
+        throw new Error(`Duplicate package tag ${tag}. Retry against a stable package.`);
+      tags.add(tag);
+    }
+  }
+  return versions;
 }
 
 /**
@@ -415,56 +309,6 @@ async function fetchPackageVersionsWithTagRetry(
 
   // Should never reach here, but TypeScript requires it
   return [];
-}
-
-/**
- * Delete a package version by ID
- */
-async function deletePackageVersion(
-  org: string,
-  packageName: string,
-  versionId: number,
-  tag: string,
-  dryRun: boolean
-): Promise<boolean> {
-  if (dryRun) {
-    info(`[DRY RUN] Would delete: ${tag} (version ID: ${versionId})`);
-    return true;
-  }
-
-  return executeWithRetry(
-    async () => {
-      const apiPath = `/orgs/${org}/packages/container/${packageName}/versions/${versionId}`;
-      const result = await $`gh api --method DELETE ${apiPath}`.nothrow().quiet();
-
-      if (result.exitCode !== 0) {
-        const stderr = result.stderr.toString().trim();
-
-        if (stderr.includes("429") || stderr.includes("rate limit")) {
-          throw new Error("GitHub API rate limit exceeded");
-        }
-        // 404 = already deleted, treat as success
-        if (stderr.includes("404") || stderr.includes("Not Found")) {
-          warning(`Tag already deleted: ${tag}`);
-          return true;
-        }
-        // Check for "last version" error (misleading "5000 downloads" message)
-        if (stderr.includes("5000 downloads") || stderr.includes("cannot be deleted")) {
-          throw new Error("LAST_VERSION_PROTECTED");
-        }
-        throw new Error(`Failed to delete: ${stderr}`);
-      }
-
-      success(`Deleted: ${tag} (version ID: ${versionId})`);
-
-      if (Bun.env.GITHUB_ACTIONS === "true") {
-        console.log(`::notice::Deleted testing tag ${tag} from ${org}/${packageName}`);
-      }
-
-      return true;
-    },
-    { operation: `Delete ${tag}` }
-  );
 }
 
 // ============================================================================
@@ -591,71 +435,59 @@ async function deleteVersions(
 
   let successCount = 0;
   let retainedCount = 0;
-  let failureCount = 0;
+  let stopped = false;
   const failures: Array<{ name: string; error: string }> = [];
 
   for (const version of sortedVersions) {
     const identifier = version.metadata?.container?.tags?.join(", ") || version.name;
 
-    try {
-      await deletePackageVersion(org, packageName, version.id, identifier, options.dryRun);
+    if (options.dryRun) {
+      info(`[DRY RUN] Would delete: ${identifier} (version ID: ${version.id})`);
+      continue;
+    }
+    const response = await requestPackage([
+      "--method",
+      "DELETE",
+      `/orgs/${org}/packages/container/${packageName}/versions/${version.id}`,
+    ]);
+    if ("body" in response) {
+      success(`Deleted: ${identifier} (version ID: ${version.id})`);
       successCount++;
-    } catch (err) {
-      const errMessage = getErrorMessage(err);
+      continue;
+    }
+    const errMessage = response.error;
 
-      // GHCR returns "LAST_VERSION_PROTECTED" error in two cases:
-      // 1. Actual last-version protection (can't delete the only remaining version)
-      // 2. Package has >5000 downloads (different GHCR limitation, same error string)
-      // Detect case 1: this is the last version we're trying to delete AND all prior succeeded
-      if (errMessage.includes("LAST_VERSION_PROTECTED")) {
-        const processedCount = successCount + retainedCount + failureCount;
-        const thisIsLastInPackage = inventorySize - processedCount === 1;
-        const allPriorSucceeded = failureCount === 0;
-
-        if (thisIsLastInPackage && allPriorSucceeded) {
-          // All other deletions succeeded, only this last one failed → GHCR protection
-          info(`Retained: ${identifier} (last version cannot be deleted - GHCR limitation)`);
-          retainedCount++;
-          continue;
-        }
-
-        // Either not the last version OR prior failures exist → likely >5000 downloads issue
-        warning(
-          `Version ${identifier} failed with "LAST_VERSION_PROTECTED" but is not the last version - likely >5000 downloads limit`
-        );
-      }
-
-      // Real errors (or second+ "last version" error)
-      error(`Failed to delete ${identifier}: ${errMessage}`);
-
-      if (Bun.env.GITHUB_ACTIONS === "true") {
-        console.log(`::error::Failed to delete version ${identifier}: ${errMessage}`);
-      }
-
-      failureCount++;
-      failures.push({ name: identifier, error: errMessage });
-
-      if (!options.continueOnError) {
-        process.exit(1);
-      }
+    // The last selected version need not be the last in the package.
+    if (inventorySize - successCount === 1 && /last version|5,?000 downloads/i.test(errMessage)) {
+      info(`Retained: ${identifier} (${errMessage})`);
+      retainedCount++;
+      continue;
+    }
+    error(`Failed to delete ${identifier}: ${errMessage}`);
+    if (Bun.env.GITHUB_ACTIONS === "true") {
+      console.log(`::error::Failed to delete version ${identifier}: ${errMessage}`);
+    }
+    failures.push({ name: identifier, error: errMessage });
+    if (!options.continueOnError || response.rateLimited) {
+      stopped = true;
+      break;
     }
   }
 
-  // Summary
+  const failureCount = failures.length;
   console.log("");
 
   if (options.dryRun) {
     success(
       `[DRY RUN] Would delete ${versionsToDelete.length} version${versionsToDelete.length !== 1 ? "s" : ""}`
     );
-  } else if (failureCount === 0 && retainedCount > 0) {
-    success(
-      `Deleted ${successCount} version${successCount !== 1 ? "s" : ""} (${retainedCount} retained - GHCR limitation)`
-    );
-  } else if (failureCount === 0) {
-    success(`Deleted ${successCount} version${successCount !== 1 ? "s" : ""}`);
   } else {
-    success(`Deleted ${successCount} version${successCount !== 1 ? "s" : ""}`);
+    info(`Deleted ${successCount} version${successCount !== 1 ? "s" : ""}`);
+  }
+  const unattempted = options.dryRun
+    ? 0
+    : versionsToDelete.length - successCount - retainedCount - failureCount;
+  if (failureCount > 0) {
     error(`Failed to delete ${failureCount} version${failureCount !== 1 ? "s" : ""}:`);
     for (const f of failures) {
       error(`  - ${f.name}: ${f.error}`);
@@ -663,17 +495,19 @@ async function deleteVersions(
   }
 
   // Write to GitHub Actions step summary
-  if (Bun.env.GITHUB_ACTIONS === "true" && Bun.env.GITHUB_STEP_SUMMARY) {
+  const summaryPath = Bun.env.GITHUB_STEP_SUMMARY;
+  if (Bun.env.GITHUB_ACTIONS === "true" && summaryPath) {
     const summary: string[] = [];
     summary.push("### 🧹 Cleanup Results\n");
     summary.push(`| Metric | Count |`);
     summary.push(`|--------|-------|`);
     summary.push(`| Versions selected | ${versionsToDelete.length} |`);
-    summary.push(`| Versions deleted | ${options.dryRun ? 0 : successCount} |`);
+    summary.push(`| Versions deleted | ${successCount} |`);
     if (retainedCount > 0) {
       summary.push(`| Retained (GHCR limit) | ${retainedCount} |`);
     }
     summary.push(`| Failed | ${failureCount} |`);
+    if (unattempted > 0) summary.push(`| Unattempted | ${unattempted} |`);
     if (options.dryRun) {
       summary.push(`\n**Mode**: Dry run (no actual deletions)`);
     }
@@ -686,15 +520,14 @@ async function deleteVersions(
     summary.push("");
 
     try {
-      await appendToGitHubSummary(summary.join("\n") + "\n");
+      await appendFile(summaryPath, summary.join("\n") + "\n");
     } catch {
       // Ignore summary write errors
     }
   }
 
-  if (failureCount > 0 && !options.continueOnError) {
-    process.exit(1);
-  }
+  if (unattempted > 0) warning(`${unattempted} selected versions were not attempted.`);
+  if (stopped) process.exitCode = 1;
 }
 
 /**
@@ -764,8 +597,6 @@ function filterVersionsForKeepLast(versions: PackageVersion[], keepLast: number)
 
 async function cleanup(options: CleanupOptions): Promise<void> {
   const { org, packageName } = parseRepository(options.repository);
-
-  await checkGhCli();
 
   if (options.dryRun && !options.listOnly) {
     info("Running in DRY RUN mode - no deletions will be performed");

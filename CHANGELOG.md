@@ -24,7 +24,7 @@ Development tooling, test infrastructure, and CI/CD changes are noted briefly if
 
 ### Fixed
 
-- **Automatic major upgrades preserve files in a nonempty target and refuse to start after an interrupted transfer.** Keep both clusters and recover before clearing the pending marker named in the startup error.
+- **Automatic major upgrades preserve files in a nonempty target and refuse to start after an interrupted transfer.** Keep both clusters and recover before clearing the pending marker named in the startup error. A finished upgrade can start even when the previous binaries cannot be reclaimed.
 - **An empty PGDATA beside another major's cluster no longer starts a new, empty database.** Starting an image of one major on a volume holding another major's cluster (`/var/lib/postgresql/<major>/docker`) ran initdb and served an empty database while the data sat unused beside it. The container now stops, naming the cluster it found; replicas stop the same way.
 
 - **A second container on a live data volume no longer starts a second server on it.** PostgreSQL's own guard cannot see a server in another container, so a second `docker run`/`compose run` of the server on the same volume ran two postmasters on the same files and corrupted them. The entrypoint now holds a lock on the data directory for the server's life: a second container on the same host logs `another container runs a server on …` and waits, then starts by itself once the first stops. Two hosts sharing one network disk are untested. If the lock call fails, the container logs a warning and starts without the guard. Cost: the image gains util-linux's `flock` binary (77 KB).

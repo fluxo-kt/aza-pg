@@ -50,12 +50,13 @@ const hasUpgrade = async (image: string) =>
 async function start(
   image: string,
   env: string[] = [],
-  dockerArgs: string[] = []
+  dockerArgs: string[] = [],
+  command: string[] = []
 ): Promise<string> {
   const name = generateUniqueContainerName("aza-pg-upgrade");
   created.push(name);
   const envArgs = ["POSTGRES_PASSWORD=upgrade-test", ...env].flatMap((e) => ["-e", e]);
-  await $`docker run -d --name ${name} ${TEST_SERVER_MEMORY} -v ${volume}:/var/lib/postgresql ${dockerArgs} ${envArgs} ${image}`.quiet();
+  await $`docker run -d --name ${name} ${TEST_SERVER_MEMORY} -v ${volume}:/var/lib/postgresql ${dockerArgs} ${envArgs} ${image} ${command}`.quiet();
   return name;
 }
 
@@ -241,10 +242,32 @@ test("the previous release's cluster is upgraded at start, refused where it must
   expect(linked).toContain('v = "42"');
   expect(linked).toContain("interrupt-exit=137");
   expect(linked).toContain("incomplete upgrade recorded");
-  expect(linked).toContain("restart-exit=1");
+  expect(linked).toMatch(/^restart-exit=1$/m);
 
   // POSTGRES_BIND_IP as the stacks set it, so a TCP login reaches the carried pg_hba.conf's scram rule.
-  const upgraded = await start(upgradeImage, [...BACKREST, "POSTGRES_BIND_IP=0.0.0.0"]);
+  const upgraded = await start(
+    upgradeImage,
+    [...BACKREST, "POSTGRES_BIND_IP=0.0.0.0"],
+    ["--entrypoint", "bash"],
+    [
+      "-ec",
+      `
+      mkdir /tmp/shim
+      export REAL_RM="$(command -v rm)"
+      cat > /tmp/shim/rm <<'SH'
+#!/bin/bash
+if [ "${"$"}{!#}" = /var/lib/postgresql/.aza-old-store ]; then
+  echo "fixture: could not reclaim the previous binaries" >&2
+  exit 1
+fi
+exec "$REAL_RM" "$@"
+SH
+      chmod +x /tmp/shim/rm
+      export PATH="/tmp/shim:$PATH"
+      exec /usr/local/bin/tini -- /usr/local/bin/docker-auto-config-entrypoint.sh postgres
+    `,
+    ]
+  );
   await waitForPostgres({ container: upgraded, timeout: 180 });
   expect(await sqlOk(upgraded, "SELECT v FROM kept")).toBe("42");
   expect(await sqlOk(upgraded, "SHOW server_version_num")).toStartWith(String(major));
@@ -264,12 +287,15 @@ test("the previous release's cluster is upgraded at start, refused where it must
   // check switches WAL and waits for the archive: the stanza was upgraded and archive_command works on the new major.
   // The first-start migration's verdict; the whole log on failure names which step skipped or failed.
   const upgradedLog = (await $`docker logs ${upgraded}`.quiet()).stderr.toString();
+  expect(upgradedLog).toContain("fixture: could not reclaim the previous binaries");
+  expect(upgradedLog).toContain("upgrade completed but could not reclaim previous binaries");
   if (!upgradedLog.includes("pgBackRest stanza 'main'"))
     throw new Error(`no stanza-upgrade verdict in the upgraded container's log:\n${upgradedLog}`);
   await pgbackrest(upgraded, "check");
-  // The fetched old server is gone; the marker names this image's server, so the next start migrates nothing.
+  // The cache failure leaves only the previous binaries, while the markers describe a completed upgrade.
   const state = await onVolume(`ls -A /var/lib/postgresql; cat ${newData}/aza-pg-image`);
-  expect(state).not.toContain(".aza-old-store");
+  expect(state).toContain(".aza-old-store");
+  expect(state).not.toContain(".aza-upgrade-pending");
   const server =
     await $`docker run --rm --entrypoint sh ${upgradeImage} -c ${'readlink -f "$(command -v postgres)"'}`
       .quiet()

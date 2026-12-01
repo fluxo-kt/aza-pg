@@ -160,8 +160,12 @@ trap - ERR
 # same server, as in the same-major upgrade suite) would skip that migration: drop it, and the migration runs.
 [ "$(cat "$new_data/aza-pg-image" 2>/dev/null)" != "$(readlink -f "$(command -v postgres)")" ] || rm "$new_data/aza-pg-image"
 [ "$template1_closed" = no ] || set_template1_connections "$new_bin" "$new_data" false
-chmod -R u+w "$STORE" && rm -rf "$STORE" # the old server is never needed again: OLD_PGDATA rolls back with the previous image
+# Commit the transfer before reclaiming binaries. A cache deletion failure cannot invalidate the finalized cluster.
 rm "$upgrade_pending"
+sync "$(dirname "$upgrade_pending")"
+if ! (chmod -R u+w "$STORE" && rm -rf "$STORE"); then
+  log "WARNING: upgrade completed but could not reclaim previous binaries in ${STORE}"
+fi
 # OLD_PGDATA stays: --clone and --link share its blocks or files with NEW_PGDATA, so deleting it frees little, and it is
 # the rollback (with --link only until the new server starts: pg_upgrade docs). Rolling back is guarded at the next start
 # of this image (entrypoint: an older cluster newer than PGDATA stops it).

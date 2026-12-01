@@ -104,7 +104,7 @@ export async function dockerCleanup(containerName: string): Promise<void> {
 export async function hasLocalImage(image: string): Promise<boolean> {
   // Inspect resolves digests and IDs as well as tags, just as docker run does.
   try {
-    const proc = spawn(["docker", "image", "inspect", image], {
+    const proc = spawn(["docker", "image", "inspect", "--", image], {
       stdout: "ignore",
       stderr: "ignore",
     });

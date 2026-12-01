@@ -6,7 +6,7 @@
 # Without it the entry is built from `build.type`, linking `nix.inputs`. Sources come from builtins.fetchGit at the
 # pinned commit, which needs no stored hash: the commit is the content address. Rust crates come from the source's
 # own Cargo.lock for the same reason.
-{ pkgs, lib, postgresql, manifest, inputs, hardeningEnable, stripUnneeded, targetCpu, curl }:
+{ pkgs, lib, postgresql, manifest, inputs, hardeningEnable, stripUnneeded, targetCpu, curl, openssl }:
 let
   ps = postgresql.pkgs;
   # The PGXS builder exists only inside the extension scope, not as an attribute of it.
@@ -84,7 +84,12 @@ let
 
   # Replace nixpkgs' default libraries in every recipe that takes them. libpq is the server's own, without nixpkgs'
   # Kerberos and OAuth client; curl is flake.nix's HTTP(S)-only build, shared with the image's curl binary.
-  libraries = { libpq = postgresql; inherit curl; };
+  libraries = {
+    libpq = postgresql;
+    inherit curl openssl;
+    # libssh2 propagates OpenSSL to pkg-config even when pgBackRest disables SFTP.
+    libssh2 = pkgs.libssh2.override { inherit openssl; };
+  };
 
   fromNixpkgs = e:
     let
@@ -125,7 +130,7 @@ let
       src = sourceOf e;
       # PostgreSQL's server headers include OpenSSL's (libpq-be.h, as this server is built with it), so any extension
       # including them needs its headers. GSSAPI's would be needed too if flake.nix turned gssSupport back on.
-      common = { pname = e.name; version = versionOf e; buildInputs = [ pkgs.openssl ] ++ inputsOf e; };
+      common = { pname = e.name; version = versionOf e; buildInputs = [ openssl ] ++ inputsOf e; };
     in
     if e.build.type == "cargo-pgrx" then
       pkgs.buildPgrxExtension (common // pgrxArgs e src // { cargo-pgrx = pgrxFor src; inherit src postgresql; })

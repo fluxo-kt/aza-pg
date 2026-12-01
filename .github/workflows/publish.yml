@@ -12,8 +12,9 @@ on:
       - release
 
 concurrency:
+  # The testing package is shared. Let the active run finish cleanup before another run writes to it.
   group: publish-single-node
-  cancel-in-progress: true # Cancel any in-progress publish to start fresh
+  cancel-in-progress: false
 
 permissions:
   contents: write # Required for creating GitHub Releases
@@ -64,43 +65,29 @@ jobs:
         id: config
         run: |
           set -euo pipefail
-          echo "testing_image_name=$(jq -r '.organization + "/" + .testingImageName' .github/workflow-config.json)" >> "$GITHUB_OUTPUT"
+          testing_image_name=$(jq -er '.organization + "/" + .testingImageName' .github/workflow-config.json)
+          # Both sweeps delete package versions, so reject an alias of the publication destination before either can run.
+          shopt -s nocasematch
+          if [[ "$testing_image_name" == "$IMAGE_NAME" ]]; then
+            echo "::error::Testing image target $testing_image_name is the production package. Set testingImageName to the dedicated testing package."
+            exit 1
+          fi
+          echo "testing_image_name=$testing_image_name" >> "$GITHUB_OUTPUT"
 
       - name: Set up Bun and dependencies
         uses: ./.github/actions/setup-bun
 
-      # Pre-flight cleanup: Remove orphaned testing tags from cancelled workflows.
-      # This protects against the GitHub Actions limitation where `if: always()`
-      # cleanup jobs don't run for cancelled workflows (cancel-in-progress: true).
-      # Deletes any testing-* tags older than 2 hours (current workflow's tag
-      # won't exist yet, so can't accidentally delete it).
-      - name: Cleanup orphaned testing tags from previous runs
-        id: cleanup-orphans
+      # Cancellation can skip the final sweep. Preflight runs before any candidate in this run exists.
+      - name: Sweep leftover testing images
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          echo "::group::Cleanup Orphaned Tags"
-          echo "Cleaning up testing-* tags from cancelled or failed workflows..."
-
-          # Delete testing-* tags older than 2 hours (catches cancelled workflows)
           bun scripts/release/cleanup-testing-images.ts \
             --repository "${{ steps.config.outputs.testing_image_name }}" \
-            --pattern "testing-*" \
-            --older-than 0.083 \
-            --continue-on-error \
-            || echo "::warning::Orphan cleanup failed - continuing anyway"
-
-          echo "::endgroup::"
-
-      - name: Report orphan cleanup
-        if: steps.cleanup-orphans.outcome == 'failure'
-        run: |
-          set -euo pipefail
-          echo "::warning::Pre-flight cleanup encountered errors"
-          echo "This is non-critical - workflow will continue"
-          echo "Orphaned tags may require manual cleanup"
+            --older-than 0 \
+            --continue-on-error
 
       - name: Derive catalog statistics
         id: catalog
@@ -1172,9 +1159,8 @@ jobs:
     name: Cleanup Testing Artifacts
     runs-on: ubuntu-26.04
     needs: [prep, merge, test, test-complete, scan, release, create-release, verify-public-release]
-    # Run cleanup after all jobs complete — including on test/scan failures.
-    # Skipped when prep is skipped (CI cancelled = nothing was built = no testing images to clean up).
-    if: always() && needs.prep.result != 'skipped'
+    # Keep cleanup reachable after a failed job once prep has validated the target package.
+    if: always() && needs.prep.outputs.testing_image_name != ''
     timeout-minutes: 2
 
     steps:
@@ -1190,7 +1176,6 @@ jobs:
       # Uses --older-than 0 to clean up tagged versions AND orphaned untagged
       # manifests (arch-specific images, SBOMs, attestations) from multi-arch builds
       - name: Delete ALL testing images (post-release cleanup)
-        id: cleanup-step
         continue-on-error: true # Don't fail workflow if cleanup fails
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1200,48 +1185,3 @@ jobs:
             --repository "${{ needs.prep.outputs.testing_image_name }}" \
             --older-than 0 \
             --continue-on-error
-
-      - name: Validate cleanup outcome
-        if: always()
-        run: |
-          set -euo pipefail
-          if [ "${{ steps.cleanup-step.outcome }}" = "success" ]; then
-            echo "✅ Testing images cleaned up successfully"
-          elif [ "${{ steps.cleanup-step.outcome }}" = "failure" ]; then
-            echo "::warning::Cleanup failed - some versions may remain"
-            echo "Repository: ghcr.io/${{ needs.prep.outputs.testing_image_name }}"
-            echo "Weekly cleanup will remove remaining orphaned versions"
-          else
-            echo "::warning::Cleanup skipped or cancelled"
-          fi
-
-      - name: Report cleanup status
-        if: always()
-        run: |
-          set -euo pipefail
-          {
-            echo "### 🧹 Cleanup Status"
-            echo ""
-          } >> "$GITHUB_STEP_SUMMARY"
-
-          if [ "${{ steps.cleanup-step.outcome }}" = "success" ]; then
-            {
-              echo "✅ **Testing images cleaned up successfully**"
-              echo ""
-              echo "All testing images (including orphaned manifests) were deleted."
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            {
-              echo "⚠️ **Cleanup encountered issues**"
-              echo ""
-              echo "- **Repository**: \`ghcr.io/${{ needs.prep.outputs.testing_image_name }}\`"
-              echo "- **Action**: Weekly scheduled cleanup will remove remaining versions"
-              echo ""
-              echo "This does not affect the release. All images are published to production."
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-          {
-            echo ""
-            echo "- **Workflow Run:** ${{ github.run_id }}"
-          } >> "$GITHUB_STEP_SUMMARY"

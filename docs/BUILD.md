@@ -135,7 +135,7 @@ Each platform builds on its own native runner in parallel; no QEMU emulation.
 5. **release** - Waits for every test and scan before signing, promotion, and attestation
 6. **create-release** - GitHub Release with generated notes
 7. **verify-public-release** - Verifies the published GitHub Release, manifests, signatures, SBOM and attestation
-8. **cleanup** - Deletes the run's testing images
+8. **cleanup** - Sweeps the dedicated testing package after the run. The same serialized workflow sweeps leftovers at preflight, before creating its candidate. A cancelled run can leave artifacts until the next publish reaches preflight.
 
 **Key implementation:**
 

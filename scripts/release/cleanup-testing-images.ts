@@ -15,19 +15,22 @@ const productionPackage = `${workflowConfig.organization}/${workflowConfig.produ
 // Types
 // ============================================================================
 
-interface CleanupOptions {
-  repository: string;
-  // Selection mode (mutually exclusive)
-  tags?: string[];
-  olderThan?: number;
-  keepLast?: number;
-  // Filtering
-  pattern: string;
-  // Behavior
+interface DeletionOptions {
   dryRun: boolean;
   continueOnError: boolean;
-  listOnly: boolean;
 }
+
+// Listing carries no deletion policy, so a caller cannot accidentally combine the two modes.
+type CleanupMode =
+  | { kind: "list"; pattern: string }
+  | (DeletionOptions &
+      (
+        | { kind: "tags"; tags: string[] }
+        | { kind: "older-than"; days: number }
+        | { kind: "keep-last"; count: number }
+      ));
+
+type CleanupRequest = CleanupMode & { repository: string };
 
 const packageVersion = type({
   id: "number",
@@ -69,10 +72,8 @@ Common options:
   --continue-on-error   Continue after individual failures; rate limiting still stops the sweep
   --help                Show this help
 
-Multi-arch cleanup note:
-  Multi-arch builds create untagged "orphan" versions (arch-specific manifests,
-  SBOMs, attestations) that remain when parent tags are deleted. The --older-than
-  and --keep-last modes now properly clean these up based on age.
+Age-based cleanup is for disposable packages. A version's age does not tell you
+whether a newer image index or attestation still references it.
 
 Examples:
   # Delete specific tags (post-promotion cleanup)
@@ -115,7 +116,7 @@ function parseLimit(value: string, option: "--older-than" | "--keep-last"): numb
   return limit;
 }
 
-function parseCleanupArgs(): CleanupOptions {
+function parseCleanupArgs(): CleanupRequest {
   const { values, tokens } = parseArgs({
     args: Bun.argv.slice(2),
     tokens: true,
@@ -143,39 +144,47 @@ function parseCleanupArgs(): CleanupOptions {
     supplied.add(token.name);
   }
 
-  const modes = ["list", "tags", "older-than", "keep-last"];
-  if (modes.filter((mode) => supplied.has(mode)).length !== 1) {
+  const deletion = {
+    dryRun: values["dry-run"] ?? false,
+    continueOnError: values["continue-on-error"] ?? false,
+  };
+  const modes: CleanupMode[] = [];
+  if (values.list) modes.push({ kind: "list", pattern: values.pattern ?? "*" });
+  if (values.tags !== undefined) {
+    const tags = values.tags.split(",").map((tag) => tag.trim());
+    if (tags.some((tag) => !/^[\w][\w.-]{0,127}$/.test(tag))) {
+      throw new Error("--tags expects a comma-separated list of valid, non-empty image tags.");
+    }
+    modes.push({ kind: "tags", tags, ...deletion });
+  }
+  if (values["older-than"] !== undefined) {
+    modes.push({
+      kind: "older-than",
+      days: parseLimit(values["older-than"], "--older-than"),
+      ...deletion,
+    });
+  }
+  if (values["keep-last"] !== undefined) {
+    modes.push({
+      kind: "keep-last",
+      count: parseLimit(values["keep-last"], "--keep-last"),
+      ...deletion,
+    });
+  }
+  const [mode] = modes;
+  if (!mode || modes.length !== 1) {
     throw new Error("Choose exactly one mode: --list, --tags, --older-than, or --keep-last.");
   }
-  if (values.pattern !== undefined && !values.list) {
+  if (values.pattern !== undefined && mode.kind !== "list") {
     throw new Error("--pattern is only available with --list. Use --tags for exact deletion.");
-  }
-  const tags = values.tags?.split(",").map((tag) => tag.trim());
-  if (tags?.some((tag) => !/^[\w][\w.-]{0,127}$/.test(tag))) {
-    throw new Error("--tags expects a comma-separated list of valid, non-empty image tags.");
   }
 
   const repository = values.repository ?? testingPackage;
-  if (!values.list && repository.toLowerCase() === productionPackage.toLowerCase()) {
+  if (mode.kind !== "list" && repository.toLowerCase() === productionPackage.toLowerCase()) {
     throw new Error(`Cleanup cannot target the production package. Use ${testingPackage}.`);
   }
 
-  return {
-    repository,
-    tags,
-    olderThan:
-      values["older-than"] === undefined
-        ? undefined
-        : parseLimit(values["older-than"], "--older-than"),
-    keepLast:
-      values["keep-last"] === undefined
-        ? undefined
-        : parseLimit(values["keep-last"], "--keep-last"),
-    pattern: values.pattern ?? "*",
-    dryRun: values["dry-run"] ?? false,
-    continueOnError: values["continue-on-error"] ?? false,
-    listOnly: values.list ?? false,
-  };
+  return { repository, ...mode };
 }
 
 // ============================================================================
@@ -199,9 +208,6 @@ async function requestPackage(args: string[]): Promise<PackageResponse> {
   for (let attempt = 0; ; attempt++) {
     const result = await $`gh api ${args}`.nothrow().quiet();
     if (result.exitCode === 0) return { body: result.stdout.toString() };
-    if (result.exitCode === 127) {
-      return { error: "GitHub CLI (gh) is not available", rateLimited: false };
-    }
 
     const message = result.stderr.toString().trim() || `gh exited with status ${result.exitCode}`;
     const status = Number(/\(HTTP (\d{3})\)$/.exec(message)?.[1]);
@@ -263,16 +269,11 @@ async function fetchAllPackageVersions(
 async function fetchPackageVersionsWithTagRetry(
   org: string,
   packageName: string,
-  requiredTags?: string[],
+  requiredTags: string[],
   maxRetries: number = 3
 ): Promise<PackageVersion[]> {
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     const versions = await fetchAllPackageVersions(org, packageName);
-
-    // If no specific tags required, return immediately
-    if (!requiredTags || requiredTags.length === 0) {
-      return versions;
-    }
 
     // Check if all required tags are present
     const foundTags = new Set<string>();
@@ -425,7 +426,7 @@ async function deleteVersions(
   packageName: string,
   versionsToDelete: PackageVersion[],
   inventorySize: number,
-  options: CleanupOptions
+  options: DeletionOptions
 ): Promise<void> {
   // Sort by creation date (oldest first) so if GHCR's "last version protection"
   // kicks in, the NEWEST version is retained (more useful than keeping oldest)
@@ -551,8 +552,7 @@ function filterVersionsByAge(versions: PackageVersion[], olderThanDays: number):
  * 3. Fewer tags than keepLast: Keep all tagged, delete untagged older than oldest tag
  * 4. Normal case: Delete excess tags + untagged older than oldest KEPT tag
  *
- * Uses oldest KEPT tag as cutoff to avoid corrupting kept tags' dependencies.
- * Trade-off: may leave some orphans from post-cutoff deleted tags (use --older-than for those).
+ * Age is a retention cutoff, not proof of an OCI dependency. Use this policy only with disposable packages.
  */
 function filterVersionsForKeepLast(versions: PackageVersion[], keepLast: number): PackageVersion[] {
   // Case 1: keepLast=0 means delete everything
@@ -595,17 +595,20 @@ function filterVersionsForKeepLast(versions: PackageVersion[], keepLast: number)
 // Main Cleanup Logic
 // ============================================================================
 
-async function cleanup(options: CleanupOptions): Promise<void> {
+async function cleanup(options: CleanupRequest): Promise<void> {
   const { org, packageName } = parseRepository(options.repository);
 
-  if (options.dryRun && !options.listOnly) {
+  if (options.kind !== "list" && options.dryRun) {
     info("Running in DRY RUN mode - no deletions will be performed");
   }
 
   info(`Fetching package versions for ${org}/${packageName}...`);
 
   // Use retry logic when specific tags are requested (handles API eventual consistency)
-  const versions = await fetchPackageVersionsWithTagRetry(org, packageName, options.tags);
+  const versions =
+    options.kind === "tags"
+      ? await fetchPackageVersionsWithTagRetry(org, packageName, options.tags)
+      : await fetchAllPackageVersions(org, packageName);
 
   if (versions.length === 0) {
     warning(`No versions found for package ${org}/${packageName}`);
@@ -620,18 +623,18 @@ async function cleanup(options: CleanupOptions): Promise<void> {
 
   info(`Found ${versions.length} package version${versions.length !== 1 ? "s" : ""}${countDetail}`);
 
-  if (options.listOnly) {
+  if (options.kind === "list") {
     printTagList(extractTagsWithMetadata(versions, options.pattern), untaggedCount);
     return;
   }
 
   let selected = versions;
-  if (options.tags) {
+  if (options.kind === "tags") {
     selected = selectVersionsByTag(versions, options.tags);
-  } else if (options.olderThan) {
-    selected = filterVersionsByAge(versions, options.olderThan);
-  } else if (options.keepLast) {
-    selected = filterVersionsForKeepLast(versions, options.keepLast);
+  } else if (options.kind === "older-than" && options.days > 0) {
+    selected = filterVersionsByAge(versions, options.days);
+  } else if (options.kind === "keep-last") {
+    selected = filterVersionsForKeepLast(versions, options.count);
   }
   if (selected.length === 0) {
     success("No versions matched the cleanup request");

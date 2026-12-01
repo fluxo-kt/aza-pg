@@ -64,10 +64,16 @@ runs:
         echo "Loading Docker image from artifact..."
 
         LOAD_OUTPUT=$(docker load < "$TARBALL")
-        # A CI archive may hold both images. Keep the requested tag when present.
+        # CI archives can contain both the normal and migration images. Only a single-tag archive permits an alias.
         LOADED_IMAGES=$(printf '%s\n' "$LOAD_OUTPUT" | sed -n 's/^Loaded image: //p')
-        LOADED_IMAGE=$(printf '%s\n' "$LOADED_IMAGES" | grep -xF -- "$IMAGE_NAME") ||
-          LOADED_IMAGE=${LOADED_IMAGES%%$'\n'*}
+        if ! LOADED_IMAGE=$(grep -F -x -m 1 -- "$IMAGE_NAME" <<< "$LOADED_IMAGES"); then
+          if [[ "$LOADED_IMAGES" == *$'\n'* ]]; then
+            echo "::error::Archive lacks $IMAGE_NAME. Use a tag below or provide a single-tag archive."
+            printf '%s\n' "$LOADED_IMAGES"
+            exit 1
+          fi
+          LOADED_IMAGE=$LOADED_IMAGES
+        fi
 
         if [ -z "$LOADED_IMAGE" ]; then
           echo "❌ ERROR: Failed to extract loaded image reference from output"

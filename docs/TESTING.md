@@ -258,7 +258,7 @@ await runSQL(`
 
 ## Testing Extension Functionality
 
-Image checks are `test<Name>(container)` functions in `scripts/docker/test-image-lib.ts` returning a `TestResult`, run by `scripts/docker/test-image.ts` against one shared container. Inside them, `psql(container, statements)` returns `{ ok, out, err }` and `sqlOk()` throws with psql's error; statements passed as one array run in one session.
+Add image checks as `test<Name>(container)` functions returning a `TestResult` and register them in `scripts/docker/test-image.ts`. See [Reuse the test server](../scripts/AGENTS.md) for when a check needs its own startup. `psql(container, statements)` returns `{ ok, out, err }` and `sqlOk()` throws with psql's error. Statements passed as one array run in one session.
 
 Each check asserts a value only a working extension produces (a ranked result, a decrypted plaintext, a row a scheduled job wrote). Never assert only that `CREATE EXTENSION` succeeded or that a version is set: the first already fails any behaviour check, and `scripts/docker/extension-version-check.ts` owns versions.
 

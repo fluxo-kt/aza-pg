@@ -17,6 +17,8 @@ OPTIONAL ADDITIONAL NOTES FROM USER: $ARGUMENTS
 
 # Update Process
 
+Apply [Repair Guidance That Failed](#phase-11-repair-guidance-that-failed) when a guidance defect surfaces, before continuing the affected step.
+
 ## Pre-Flight: Docker Availability Check (FIRST)
 
 The round needs a running Docker daemon (Nix runs in a container; builds and suites need it). A stopped daemon is yours to start, never a reason to stop or to report work as open:
@@ -874,10 +876,9 @@ whole index, including renames and files another agent staged.
 
 ## Phase 11: Repair Guidance That Failed
 
-When the round exposes a guidance defect, fix the instruction the next agent sees before repeating
-the affected work. Put reusable rules in the nearest auto-loaded AGENTS.md and keep update-specific
-steps where they run in this procedure. A rule must name the trigger, required act, and evidence
-that closes it. Keep the reason at the decision. Add a check only if it detects the failure itself.
+Apply this step when a guidance defect surfaces, before the affected code or verification. Fix the
+instruction an agent sees at that decision, then update the relevant step of this procedure. A rule
+must name the trigger, act, reason and evidence. Add a check only if it detects the failure itself.
 
 For a structural fix, search the tree for every affected caller or copy and verify the actual match.
 For a validator change, follow its diagnostic on the failing case and prove it leads to a passing result.

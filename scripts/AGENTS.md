@@ -29,7 +29,9 @@ Rules for code under `scripts/`. Root `AGENTS.md` applies too.
 
 **Tool checks**: `testToolsPresent` finds each enabled tool by its manifest entry's `binaryPath` (executable) or `soFileName` (library under `pg_config --pkglibdir`); `validate-manifest.ts` rejects a tool naming neither, so a new tool cannot ship unchecked. Paths containing the PG major come from the running server (`pg_config`, `SHOW server_version_num`) — NEVER hardcode `postgresql/18/`.
 
-**Test Architecture**: `test-all.ts` runs `scripts/docker/test-image.ts`, whose checks are all defined in `scripts/docker/test-image-lib.ts` — one definition per check, so no copy can drift. Add an image check there, not in a new standalone script.
+**Reuse the test server**: Register image checks in `scripts/docker/test-image.ts` and reuse its server whenever the checks need the same image, settings and database state. Run fresh-state checks before mutations and exclude operator-supplied containers when initdb state matters. Start a separate server only when the check requires different settings, state or lifecycle.
+
+**One deadline per local lane**: Stop dispatching and terminate active suite process groups before the lane ceiling. Reserve time for failure logs and the final Docker sweep. A queued suite left unrun or an unread cleanup scope fails the lane. Exercise the real hung-child path and check both queued work and resource removal before changing the deadline.
 
 **All checks in `test-image.ts` share one container**: wrap `ALTER EVENT TRIGGER ... DISABLE` in try/finally with `ENABLE` in `finally`; a missed re-enable breaks every later check in the suite.
 

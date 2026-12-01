@@ -33,11 +33,11 @@ GitHub Actions workflows handle automated builds:
 
 #### CI (ci.yml)
 
-Runs on every push to main/dev/release and every PR: `bun run validate:all`, an amd64 image build, then one job per routine suite group (`bun scripts/test-all.ts --group <group>`).
+Runs `bun run validate:all`, builds an amd64 image, then runs one job per routine suite group (`bun scripts/test-all.ts --group <group>`). PRs from `dev` run workflow lint only because the push to `dev` runs the full lane.
 
 #### Production Releases (publish.yml)
 
-Runs when the `CI` workflow succeeds on the `release` branch (`workflow_run`):
+Runs after a successful `CI` push run on `release` (`workflow_run`). CI supplies static validation for that SHA. Publication tests and scans the new candidate by digest:
 
 - A Nix build per platform on native runners, and an SBOM of each image's exact closure (sbomnix)
 - GitHub build-provenance attestation

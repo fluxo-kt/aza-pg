@@ -100,15 +100,6 @@ jobs:
           echo "This is non-critical - workflow will continue"
           echo "Orphaned tags may require manual cleanup"
 
-      # validate:all runs actionlint and yamllint, flake outputs (reason in setup-nix).
-      - name: Set up Nix
-        uses: ./.github/actions/setup-nix
-        with:
-          restore-store: "false"
-
-      - name: Validate manifest and full checks
-        run: bun run validate:all
-
       - name: Derive catalog statistics
         id: catalog
         run: |

@@ -29,7 +29,7 @@ Work:
 
 [PostgreSQL 19 is stable](https://www.postgresql.org/about/news/postgresql-19-released-3449/). The [TimescaleDB 2.32.1 build](https://github.com/timescale/timescaledb/blob/2.32.1/CMakeLists.txt) rejects PostgreSQL 19 without `EXPERIMENTAL`. Main at [`e1d060b`](https://github.com/timescale/timescaledb/tree/e1d060bf2e12a220c9b3d9acde6442ef035624e1) accepts 19 and declares `2.33.0-dev`, with the [PostgreSQL 19 hypertable foreign-key fix](https://github.com/timescale/timescaledb/pull/11227) still open (read 2026-12-01).
 
-Use a stable TimescaleDB release with that fix, or backport the verified support and fix to the same stable TimescaleDB version for both images. Follow `/update` "PG MAJOR version bump": publish the PostgreSQL 18 bridge with matching versioned libraries, then pass the real 18-to-19 upgrade suite from that digest and the full PostgreSQL 19 gate.
+Use a stable TimescaleDB release with that fix, or backport the verified support and fix to the same stable TimescaleDB version for both images. Port [pgvectorscale 0.9.1](https://github.com/timescale/pgvectorscale/blob/0.9.1/pgvectorscale/Cargo.toml) and [pg_jsonschema 0.3.4](https://github.com/supabase/pg_jsonschema/blob/v0.3.4/Cargo.toml) to a pgrx release supporting `pg19`, or use upstream releases that do so. Follow `/update` "PG MAJOR version bump": if the published PostgreSQL 18 image lacks matching versioned libraries, publish a bridge that carries them. Pass the real 18-to-19 upgrade suite from the matching image's digest and the full PostgreSQL 19 gate.
 
 ## Low
 

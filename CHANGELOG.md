@@ -10,8 +10,14 @@ Development tooling, test infrastructure, and CI/CD changes are noted briefly if
 
 ## [Unreleased]
 
+### Security
+
+- **zlib 1.3.2 → 1.4** fixes CVE-2026-85091 and hardens compression and decompression. PostgreSQL, pgBackRest and Groonga link the new library. Gzip reads now return any data decoded before a read error, then report that error.
+
 ### Changed
 
+- **xxHash 0.8.3 → 0.8.4** fixes unaligned reads under GCC strict aliasing and changes arm64 XXH3 to prefer NEON. Groonga links the new library.
+- **libsodium 1.0.22 stable-branch snapshot** moves from `dc7ca09` to `1e1fcb9`. This includes x86-64 assembly updates for control-flow enforcement. pgsodium links the new library.
 - **pgBackRest's `pg1-path` follows the image's data directory.** The image sets `PGBACKREST_PG1_PATH` to its PGDATA and the entrypoint to the data directory the server runs; the environment overrides a `pg1-path` in `pgbackrest.conf`, which is now ignored. Backups and `archive_command` then follow the next PostgreSQL major instead of the old cluster's path. With a custom `PGDATA`, also set `PGBACKREST_PG1_PATH` to it for `docker exec … pgbackrest` commands.
 - **The first start on a new image also analyses missing statistics and runs `pgbackrest stanza-upgrade` for each configured stanza**, before clients connect (both do nothing when nothing changed). Cost: where pgBackRest is configured, that start needs its repository reachable; otherwise the container stops, naming the error, and the next start retries.
 

@@ -20,9 +20,9 @@
     "description": "PGroonga full-text search (optimized build)"
   },
   "timescaledb_toolkit": {
-    "min": 8.5,
-    "max": 10.8,
-    "description": "TimescaleDB analytical hyperfunctions, Timescale apt 1.26.0 (measured 8.94MB arm64, 10.25MB amd64)"
+    "min": 11.5,
+    "max": 18,
+    "description": "TimescaleDB analytical hyperfunctions, Nix build 1.29.0 (measured 12.88MB arm64, 15.99MB released amd64)"
   },
   "pg_jsonschema": {
     "min": 3.2,

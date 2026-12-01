@@ -959,6 +959,12 @@ fi
 # the rollback of that upgrade and must never treat it as its own past. The path, not PG_VERSION, so a test can place a
 # same-major cluster at the major-below path.
 if [ "$STARTS_SERVER" = true ] && [ -n "$DATA_DIR" ]; then
+    upgrade_pending=/var/lib/postgresql/.aza-upgrade-pending
+    # initdb writes PG_VERSION before pg_upgrade transfers the data. A killed upgrade must never serve that target.
+    if [ -e "$upgrade_pending" ]; then
+        echo "[POSTGRES] [MAJOR-UPGRADE] ERROR: incomplete upgrade recorded in ${upgrade_pending}. Keep both data directories and restore from a verified backup or finish recovery before removing this marker." >&2
+        exit 1
+    fi
     old_data="" old_major=0 newer=""
     for dir in /var/lib/postgresql/*/docker; do
         major=${dir#/var/lib/postgresql/} && major=${major%/docker}
@@ -974,7 +980,7 @@ if [ "$STARTS_SERVER" = true ] && [ -n "$DATA_DIR" ]; then
         [ ! -f "${old_data}/standby.signal" ] || die "$old_data" "a standby is not upgraded; upgrade the primary, then re-clone this replica from it"
         command -v aza-pg-major-upgrade >/dev/null || die "$old_data" "this image does not upgrade from that major; keep running the image that made it"
         as_postgres env SHARED_PRELOAD_LIBRARIES="$SHARED_PRELOAD_LIBRARIES" PGSODIUM_GETKEY_PATH="$PGSODIUM_GETKEY_PATH" \
-            aza-pg-major-upgrade "$old_data" "$DATA_DIR" || exit 1
+            aza-pg-major-upgrade "$old_data" "$DATA_DIR" "$upgrade_pending" || exit 1
     elif [ -n "$old_data" ] && [ "${old_data}/global/pg_control" -nt "${DATA_DIR}/global/pg_control" ]; then
         # The older cluster ran after this one was made: a rollback to the previous image. Starting here would serve the
         # copy taken at the upgrade, silently missing every write made since the rollback. (--link leaves no pg_control there to

@@ -1,17 +1,17 @@
 #!/bin/bash
-# aza-pg-major-upgrade OLD_PGDATA NEW_PGDATA: upgrades a data directory made by the previous release's PostgreSQL
+# aza-pg-major-upgrade OLD_PGDATA NEW_PGDATA PENDING_FILE: upgrades a data directory made by the previous release's PostgreSQL
 # major into NEW_PGDATA (empty or absent) with pg_upgrade, run as the server user. Only the entrypoint calls it, when it
 # finds an older-major cluster beside an empty PGDATA, passing the server settings it owns (below).
 #
 # The old server comes from the release pinned in MANIFEST_METADATA.previousImage. Every store path of it that this
 # image lacks is a symlink into $STORE (nix/image.nix); this script fills $STORE from that release's layers, so the
 # old binaries run from their own absolute /nix/store paths although postgres cannot write the store.
-# Data safety: nothing touches OLD_PGDATA until pg_upgrade's consistency checks passed; --clone keeps it intact, and when only
-# --link works, a failure after linking restores its pg_control so the previous image still starts on it.
+# Data safety: keep startup fenced until transfer and cluster finalization finish. A caught pg_upgrade failure
+# before post-transfer startup rolls back; with --link, the previous cluster is unsafe once the new server starts.
 set -euo pipefail
 
-old_data=${1:?usage: aza-pg-major-upgrade OLD_PGDATA NEW_PGDATA}
-new_data=${2:?usage: aza-pg-major-upgrade OLD_PGDATA NEW_PGDATA}
+: "${1:?usage: aza-pg-major-upgrade OLD_PGDATA NEW_PGDATA PENDING_FILE}" "${2:?missing NEW_PGDATA}" "${3:?missing PENDING_FILE}"
+old_data=$1 new_data=$2 upgrade_pending=$3
 STORE=/var/lib/postgresql/.aza-old-store
 # Line 1: <registry>/<repo>; line 2: the old server's store path; then "<layer digest> <store path>" (nix/image.nix).
 LAYERS=/usr/local/share/aza-pg/previous-layers
@@ -78,14 +78,18 @@ restore_old() {
   for report in "$new_data"/pg_upgrade_output.d/*/*.txt "$new_data"/pg_upgrade_output.d/*/log/*.log; do
     [ -f "$report" ] && { echo "--- ${report##*/}:"; tail -n 40 "$report"; } >&2
   done
-  find "$new_data" -mindepth 1 -delete # the directory itself is the entrypoint's lock
-  [ -f "$old_data/global/pg_control.old" ] && [ ! -f "$old_data/global/pg_control" ] &&
-    mv "$old_data/global/pg_control.old" "$old_data/global/pg_control" || true # under set -e a failed mv would end the script before the verdict below
+  # Keep the startup fence if any cleanup step fails. The directory itself is the entrypoint's lock.
+  trap - ERR
+  find "$new_data" -mindepth 1 -delete
+  if [ -f "$old_data/global/pg_control.old" ] && [ ! -f "$old_data/global/pg_control" ]; then
+    mv "$old_data/global/pg_control.old" "$old_data/global/pg_control"
+  fi
   [ "${template1_closed:-no}" = no ] || set_template1_connections "$old_bin" "$old_data" false
   # Say what the cluster's state is, never what the restore meant to do: a rename that failed leaves a cluster no
   # server opens, and the operator then needs the one manual step, not a promise.
   if [ -f "$old_data/global/pg_control" ]; then
-    log "ERROR: upgrade failed; ${old_data} is unchanged and the previous image still starts on it"
+    rm "$upgrade_pending"
+    log "ERROR: upgrade failed; discarded the incomplete target and restored ${old_data} for the previous image"
   else
     log "ERROR: upgrade failed and ${old_data}/global/pg_control.old was not renamed back; rename it to pg_control, then start the previous image"
   fi
@@ -101,11 +105,20 @@ old_major=$(sed -n 2p "$LAYERS") && old_major=${old_major##*-} && old_major=${ol
 }
 exec {old_lock}<"$old_data"
 flock -n "$old_lock" || { log "ERROR: another container uses ${old_data}; stop it first"; exit 1; }
+# An initdb failure invokes cleanup. Only an initially empty target belongs to this attempt.
+mkdir -p "$new_data"
+target_entry=$(find "$new_data" -mindepth 1 -maxdepth 1 -print -quit)
+[ -z "$target_entry" ] || { log "ERROR: upgrade target is not empty: ${new_data}; move it aside before retrying"; exit 1; }
 fetch_old_store
 old_bin="/nix/store/$(sed -n 2p "$LAYERS")/bin"
 new_bin=$(dirname "$(readlink -f "$(command -v postgres)")")
+control_data=$(LC_ALL=C "$old_bin/pg_controldata" "$old_data")
 checksums=--no-data-checksums
-"$old_bin/pg_controldata" "$old_data" | grep -q '^Data page checksum version: *[1-9]' && checksums=--data-checksums
+grep -q '^Data page checksum version: *[1-9]' <<<"$control_data" && checksums=--data-checksums
+
+# Commit the fence before changing either cluster. It lives outside PGDATA so initdb still gets an empty directory.
+(set -o noclobber; printf '%s\n%s\n' "$old_data" "$new_data" > "$upgrade_pending")
+sync "$upgrade_pending" "$(dirname "$upgrade_pending")"
 
 trap restore_old ERR
 template1_closed=$(echo "SELECT datallowconn FROM pg_database WHERE datname = 'template1'" |
@@ -148,6 +161,7 @@ trap - ERR
 [ "$(cat "$new_data/aza-pg-image" 2>/dev/null)" != "$(readlink -f "$(command -v postgres)")" ] || rm "$new_data/aza-pg-image"
 [ "$template1_closed" = no ] || set_template1_connections "$new_bin" "$new_data" false
 chmod -R u+w "$STORE" && rm -rf "$STORE" # the old server is never needed again: OLD_PGDATA rolls back with the previous image
+rm "$upgrade_pending"
 # OLD_PGDATA stays: --clone and --link share its blocks or files with NEW_PGDATA, so deleting it frees little, and it is
 # the rollback (with --link only until the new server starts: pg_upgrade docs). Rolling back is guarded at the next start
 # of this image (entrypoint: an older cluster newer than PGDATA stops it).

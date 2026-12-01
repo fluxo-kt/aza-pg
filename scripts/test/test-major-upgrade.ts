@@ -125,6 +125,7 @@ test("the previous release's cluster is upgraded at start, refused where it must
   );
   const oldData = `/var/lib/postgresql/${oldMajor === major ? major - 1 : oldMajor}/docker`;
   const newData = `/var/lib/postgresql/${major}/docker`;
+  const pending = "/var/lib/postgresql/.aza-upgrade-pending";
 
   // A cluster of a major this image cannot upgrade from stops at once, naming the major it needs; left in place, it is
   // the older decoy the upgrade below must pass over for the newest cluster.
@@ -183,6 +184,14 @@ test("the previous release's cluster is upgraded at start, refused where it must
   expect(await onVolume(`ls -A ${newData}`)).toBe("");
   await $`sh -c ${fill.replace("<your data volume>", volume)}`.quiet();
 
+  // An unrecognized file in the target can be operator data. An initdb failure must never delete it.
+  await onVolume(`printf retained > ${newData}/operator-file`);
+  const nonempty = await stopped(await start(upgradeImage, [], ["--network", "none"]));
+  expect(nonempty.code).toBe(1);
+  expect(await onVolume(`cat ${newData}/operator-file`)).toBe("retained");
+  expect(nonempty.log).toContain("upgrade target is not empty");
+  await onVolume(`rm ${newData}/operator-file`);
+
   const failed = await stopped(await start(upgradeImage, [], ["--network", "none"]));
   expect(failed.code).toBe(1);
   expect(failed.log).toContain("upgrade failed");
@@ -208,11 +217,20 @@ test("the previous release's cluster is upgraded at start, refused where it must
       mkdir /tmp/shim && printf '#!/bin/bash\\n"%s" "$@" || exit\\necho "linked upgrade completed before forced failure"\\nexit 1\\n' "$(command -v pg_upgrade)" > /tmp/shim/pg_upgrade && chmod +x /tmp/shim/pg_upgrade
       spl=$(sed -n 's/^readonly DEFAULT_SHARED_PRELOAD_LIBRARIES="\\(.*\\)"$/\\1/p' /usr/local/bin/docker-auto-config-entrypoint.sh)
       PATH=/tmp/shim:$PATH SHARED_PRELOAD_LIBRARIES=$spl PGSODIUM_GETKEY_PATH=/usr/share/postgresql/$PG_MAJOR/extension/pgsodium_getkey \\
-        aza-pg-major-upgrade ${oldData} ${newData} 2>&1
+        aza-pg-major-upgrade ${oldData} ${newData} ${pending} 2>&1
       echo "upgrade-exit=$? new-entries=$(ls -A ${newData} | wc -l) control=$(ls ${oldData}/global | grep pg_control | paste -sd, -)"
       touch /tmp/empty.conf
       echo "SELECT v FROM kept" | /nix/store/$(sed -n 2p /usr/local/share/aza-pg/previous-layers)/bin/postgres --single \\
         -c config_file=/tmp/empty.conf -c hba_file=/tmp/empty.conf -c ident_file=/tmp/empty.conf -D ${oldData} postgres 2>&1
+      # Kill the actual upgrade process when it calls pg_upgrade. initdb has already made PG_VERSION,
+      # so the ordinary startup must reject the volume even though the target looks initialized.
+      printf '#!/bin/bash\\nkill -KILL "$PPID"\\n' > /tmp/shim/pg_upgrade
+      PATH=/tmp/shim:$PATH SHARED_PRELOAD_LIBRARIES=$spl PGSODIUM_GETKEY_PATH=/usr/share/postgresql/$PG_MAJOR/extension/pgsodium_getkey \\
+        aza-pg-major-upgrade ${oldData} ${newData} ${pending} 2>&1
+      echo "interrupt-exit=$?"
+      test -s ${newData}/PG_VERSION && test -s ${pending} || exit 1
+      POSTGRES_PASSWORD=upgrade-test timeout 8 /usr/local/bin/docker-auto-config-entrypoint.sh postgres 2>&1
+      echo "restart-exit=$?"
     `}`
       .nothrow()
       .quiet()
@@ -221,6 +239,9 @@ test("the previous release's cluster is upgraded at start, refused where it must
   expect(linked).toContain("linked upgrade completed before forced failure");
   expect(linked).toContain("upgrade-exit=1 new-entries=0 control=pg_control\n");
   expect(linked).toContain('v = "42"');
+  expect(linked).toContain("interrupt-exit=137");
+  expect(linked).toContain("incomplete upgrade recorded");
+  expect(linked).toContain("restart-exit=1");
 
   // POSTGRES_BIND_IP as the stacks set it, so a TCP login reaches the carried pg_hba.conf's scram rule.
   const upgraded = await start(upgradeImage, [...BACKREST, "POSTGRES_BIND_IP=0.0.0.0"]);

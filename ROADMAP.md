@@ -25,9 +25,11 @@ Work:
 
 `test-pgbouncer-healthcheck.ts` and `test-pgbouncer-failures.ts` both failed in one full `test-all` run (b953fd4, host load ~29 from another project's processes). They passed alone, as their `stacks` group in parallel, and in the next full run. Their error output was not kept. A flaky suite teaches readers to rerun instead of read. Fix: on the next failure, keep the run's whole output (`test-all` prints each failed suite's errors) and find the cause before rerunning.
 
-### PostgreSQL 19 waits for its stable release and for TimescaleDB support
+### PostgreSQL 19 needs a TimescaleDB fix and a published PostgreSQL 18 bridge
 
-The upgrade from 18 is built and proven every round (`test-major-upgrade.ts`); the 19 round itself follows `/update` "PG MAJOR version bump". TimescaleDB 2.32.1's CMake stops with "TimescaleDB only supports PostgreSQL 15, 16, 17 and 18" unless built `EXPERIMENTAL`, although its `src/compat/compat.h` already accepts 19, and its release notes name 18.7 as the newest compatible server, beside the PostgreSQL announcement of 19 RC 2 (read 2026-11-26). The round starts once PostgreSQL 19 is a stable release (we ship only stable ones); if TimescaleDB still has no release that builds on it then, its main-branch support ships as `build.patches` per root `AGENTS.md` "Latest stable versions everywhere". nixpkgs packages `postgresql_19`, and pgrx 0.20 builds `pg19`.
+[PostgreSQL 19 is stable](https://www.postgresql.org/about/news/postgresql-19-released-3449/). The [TimescaleDB 2.32.1 build](https://github.com/timescale/timescaledb/blob/2.32.1/CMakeLists.txt) rejects PostgreSQL 19 without `EXPERIMENTAL`. Main at [`e1d060b`](https://github.com/timescale/timescaledb/tree/e1d060bf2e12a220c9b3d9acde6442ef035624e1) accepts 19 and declares `2.33.0-dev`, with the [PostgreSQL 19 hypertable foreign-key fix](https://github.com/timescale/timescaledb/pull/11227) still open (read 2026-12-01).
+
+Use a stable TimescaleDB release with that fix, or backport the verified support and fix to the same stable TimescaleDB version for both images. Follow `/update` "PG MAJOR version bump": publish the PostgreSQL 18 bridge with matching versioned libraries, then pass the real 18-to-19 upgrade suite from that digest and the full PostgreSQL 19 gate.
 
 ## Low
 

@@ -12,7 +12,7 @@ Development tooling, test infrastructure, and CI/CD changes are noted briefly if
 
 ### Security
 
-- **zlib 1.3.2 → 1.4** fixes CVE-2026-85091 and hardens compression and decompression. PostgreSQL, pgBackRest and Groonga link the new library. Gzip reads now return any data decoded before a read error, then report that error.
+- **zlib 1.3.2 → 1.4** fixes additional bounds-checking and uninitialized-memory bugs in compression and decompression. PostgreSQL, pgBackRest and Groonga link the new library. Gzip reads now return any data decoded before a read error, then report that error.
 
 ### Changed
 

@@ -425,8 +425,8 @@ To stop instead, report the failure and ask Art to run `! git reset --hard HEAD 
 
 `publish.yml` runs from the default branch when CI on `release` succeeds. Use [Waiting for hosted checks](../../docs/BUILD.md#waiting-for-hosted-checks) for each known run ID.
 
-1. Find the push CI run for the full release SHA and wait for its successful conclusion.
-2. Discover publish runs after that CI completes. Filter by creation time to discard older runs, then verify the release SHA from the candidate run's checkout before accepting its verdict. GitHub lists this workflow under the default branch SHA, so a `--commit <release SHA>` filter misses it.
+1. Find the push CI run for the full release SHA. Include `databaseId,attempt` in the waiter's `gh run view` fields and retain them from the successful verdict.
+2. List `gh run list --workflow publish.yml --event workflow_run --json databaseId,displayTitle`. Select the exact title `Publish from CI <ci-id> attempt <attempt>`. Wait for registration if it is absent. If multiple runs match, stop and resolve the ambiguity before accepting a verdict. The publish run's `headSha` belongs to the default branch and does not identify its release input.
 
 If a transient failure clears and the same commit can ship, rerun the whole publish workflow with `gh run rerun <id>`. Cleanup runs after failures and can delete the testing images from successful jobs. A failed-jobs rerun can reuse their digest files after those images are gone.
 

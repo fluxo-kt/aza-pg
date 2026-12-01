@@ -1,4 +1,6 @@
 name: Publish Single-Node Image
+# GitHub lists this workflow under the default branch SHA. Expose the triggering attempt for exact lookup.
+run-name: Publish from CI ${{ github.event.workflow_run.id }} attempt ${{ github.event.workflow_run.run_attempt }}
 
 on:
   workflow_run:

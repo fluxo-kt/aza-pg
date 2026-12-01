@@ -522,13 +522,23 @@ jobs:
           echo "✅ All test groups passed - image ready for production"
 
   scan:
-    name: Security Scanning
-    runs-on: ubuntu-26.04
-    needs: [prep, merge, test-complete]
+    name: Security Scanning (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    # Tests and scanners read the same immutable index. Promotion waits for both verdicts.
+    needs: [prep, merge]
     timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     env:
       # Registry-relative: a job's env cannot read the env context; steps prefix the workflow's $REGISTRY.
       SCAN_REF: "${{ needs.prep.outputs.testing_image_name }}@${{ needs.merge.outputs.image_digest }}"
+      SCAN_ARCH: ${{ matrix.arch }}
 
     steps:
       - name: Checkout repository
@@ -558,12 +568,34 @@ jobs:
         with:
           restore-store: "false"
 
+      # Trivy's version override builds outside cache.nixos.org. Cache the scanner's closure alone.
+      - name: Resolve Trivy derivation
+        id: trivy
+        run: |
+          set -euo pipefail
+          drv=$(nix eval --raw .#trivy.drvPath)
+          echo "derivation=${drv##*/}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Trivy closure
+        uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-trivy-${{ steps.trivy.outputs.derivation }}
+          gc-max-store-size-linux: "0" # Drop all unrooted paths, including build tools.
+
+      - name: Root Trivy for the cache
+        run: nix build .#trivy --out-link "$RUNNER_TEMP/aza-pg-trivy"
+
       # The testing package is private: pulled with the runner's login, Trivy reads it from the daemon and never
       # holds registry credentials (scripts/security/trivy.ts).
       - name: Pull image for scanning
         run: |
           set -euo pipefail
-          docker pull "$REGISTRY/$SCAN_REF"
+          docker pull --platform "linux/$SCAN_ARCH" "$REGISTRY/$SCAN_REF"
+          actual=$(docker image inspect --format '{{.Architecture}}' "$REGISTRY/$SCAN_REF")
+          if [ "$actual" != "$SCAN_ARCH" ]; then
+            echo "::error::Requested linux/$SCAN_ARCH but pulled architecture '$actual' for $SCAN_REF"
+            exit 1
+          fi
           # Dockle rejects the index digest when it opens the platform image from Docker.
           # Tag the image Docker already verified against SCAN_REF so Dockle can scan it locally.
           docker tag "$REGISTRY/$SCAN_REF" aza-pg-dockle:scan
@@ -572,11 +604,12 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .trivy-cache
-          key: trivy-db-${{ runner.os }}-${{ hashFiles('.github/workflows/publish.yml') }}
+          key: trivy-db-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('.github/workflows/publish.yml') }}
           restore-keys: |
-            trivy-db-${{ runner.os }}-
+            trivy-db-${{ runner.os }}-${{ matrix.arch }}-
 
       - name: Best practices scan (Dockle)
+        if: matrix.arch == 'amd64'
         uses: erzz/dockle-action@e8a7c41f36f1236ca3282b298d425ffbfdb2e922 # v1.4.1
         with:
           image: aza-pg-dockle:scan
@@ -596,6 +629,7 @@ jobs:
         if: always() && hashFiles('trivy-results.sarif') != ''
         with:
           sarif_file: "trivy-results.sarif"
+          category: trivy-${{ matrix.arch }}
 
       - name: Security scan (blocking on failures)
         # The same scanner and flags as `bun run security:scan` (GATE_FLAGS in scripts/security/trivy.ts).
@@ -636,7 +670,8 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: scan-failure-diagnostics-${{ env.RELEASE_SHA }}
+          name: scan-failure-diagnostics-${{ matrix.arch }}-${{ env.RELEASE_SHA }}
+          overwrite: true
           path: ${{ runner.temp }}/scan-diagnostics/*
           if-no-files-found: warn
           retention-days: 7

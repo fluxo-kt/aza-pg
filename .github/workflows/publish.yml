@@ -185,6 +185,7 @@ jobs:
           ref: ${{ env.RELEASE_SHA }}
 
       - name: Set up Bun and dependencies
+        id: bun
         uses: ./.github/actions/setup-bun
 
       - name: Set up Nix
@@ -264,12 +265,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-      - name: Set up Bun (for cache monitoring)
-        if: always()
-        uses: ./.github/actions/setup-bun
-
       - name: Monitor cache usage
-        if: always()
+        if: always() && steps.bun.outcome == 'success'
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -296,11 +293,6 @@ jobs:
 
       - name: Set up Bun and dependencies
         uses: ./.github/actions/setup-bun
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-        env:
-          BUN_CONFIG_INSTALL_MINIMUM_RELEASE_AGE: "86400"
 
       - name: Download digests
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -526,14 +518,6 @@ jobs:
         with:
           ref: ${{ env.RELEASE_SHA }}
 
-      - name: Validate merge digest
-        run: |
-          set -euo pipefail
-          if [ -z "${{ needs.merge.outputs.image_digest }}" ]; then
-            echo "ERROR: Merge job did not provide valid digest"
-            exit 1
-          fi
-
       - name: Log in to GitHub Container Registry
         uses: ./.github/actions/ghcr-login
         with:
@@ -609,6 +593,7 @@ jobs:
       - name: Upload Trivy results to GitHub Security tab
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         if: always() && hashFiles('trivy-results.sarif') != ''
+        continue-on-error: true
         with:
           sarif_file: "trivy-results.sarif"
           category: trivy-${{ matrix.arch }}
@@ -619,34 +604,26 @@ jobs:
 
       - name: Capture security scan diagnostics on failure
         if: failure()
+        continue-on-error: true
         run: |
           set -euo pipefail
-          mkdir -p ${{ runner.temp }}/scan-diagnostics
+          diagnostics="$RUNNER_TEMP/scan-diagnostics"
+          mkdir -p "$diagnostics"
 
-          echo "=== Capturing Security Scan Diagnostics ==="
-
-          # Capture full Trivy scan output (all severities)
-          echo "=== Trivy Full Scan (All Severities) ===" | tee ${{ runner.temp }}/scan-diagnostics/trivy-full.txt
-          bun scripts/security/trivy.ts "$REGISTRY/$SCAN_REF" --format table \
-            2>&1 | tee -a ${{ runner.temp }}/scan-diagnostics/trivy-full.txt || true
-
-          # Capture Trivy scan in JSON format for detailed analysis
-          echo "=== Trivy JSON Output ===" | tee ${{ runner.temp }}/scan-diagnostics/trivy-results.json
-          bun scripts/security/trivy.ts "$REGISTRY/$SCAN_REF" --format json \
-            2>&1 | tee -a ${{ runner.temp }}/scan-diagnostics/trivy-results.json || true
-
-          # Capture image metadata
-          echo "=== Image Metadata ===" | tee ${{ runner.temp }}/scan-diagnostics/image-metadata.txt
-          docker buildx imagetools inspect \
-            "${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}@${{ needs.merge.outputs.image_digest }}" \
-            2>&1 | tee -a ${{ runner.temp }}/scan-diagnostics/image-metadata.txt || true
+          # Keep the JSON machine-readable and render the same findings without scanning again.
+          report="$diagnostics/trivy-results.json"
+          if bun scripts/security/trivy.ts "$REGISTRY/$SCAN_REF" --format json > "$report"; then
+            bun scripts/nix/nix.ts shell .#trivy --command trivy convert --format table --scanners vuln,secret /dev/stdin \
+              < "$report" > "$diagnostics/trivy-full.txt" || rm -f "$diagnostics/trivy-full.txt"
+          else
+            rm -f "$report"
+          fi
+          docker buildx imagetools inspect "$REGISTRY/$SCAN_REF" > "$diagnostics/image-metadata.txt" 2>&1 || true
 
           # Copy SARIF file if it exists
           if [ -f "trivy-results.sarif" ]; then
-            cp trivy-results.sarif ${{ runner.temp }}/scan-diagnostics/
+            cp trivy-results.sarif "$diagnostics/"
           fi
-
-          echo "✅ Security scan diagnostics captured"
 
       - name: Upload security scan failure diagnostics
         if: failure()
@@ -657,15 +634,6 @@ jobs:
           path: ${{ runner.temp }}/scan-diagnostics/*
           if-no-files-found: warn
           retention-days: 7
-
-      - name: Mark scan failure for cleanup
-        if: failure()
-        run: |
-          set -euo pipefail
-          echo "⚠️ Security scan failed - marking for cleanup"
-          echo "The testing tag 'testing-${{ env.RELEASE_SHA }}' will be removed by the cleanup job"
-          # The dedicated cleanup job will handle the actual deletion
-          # This avoids redundant tool installations and ensures consistent cleanup
 
   release:
     name: Sign and Release

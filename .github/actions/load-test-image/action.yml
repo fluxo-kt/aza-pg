@@ -8,6 +8,9 @@ inputs:
   image-name:
     description: Docker image name/tag to use
     required: true
+  expected-revision:
+    description: Required OCI revision label for a loaded archive when supplied
+    required: false
   artifact-name:
     description: Artifact name (required if source=artifact)
     required: false
@@ -55,6 +58,7 @@ runs:
       env:
         TARBALL: ${{ inputs.artifact-path }}/aza-pg-ci-image.tar.gz
         IMAGE_NAME: ${{ inputs.image-name }}
+        EXPECTED_REVISION: ${{ inputs.expected-revision }}
       run: |
         set -euo pipefail
         echo "Loading Docker image from artifact..."
@@ -72,6 +76,15 @@ runs:
         fi
 
         echo "Loaded image: $LOADED_IMAGE"
+
+        if [ -n "$EXPECTED_REVISION" ]; then
+          REVISION=$(docker image inspect "$LOADED_IMAGE" \
+            --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')
+          if [ "$REVISION" != "$EXPECTED_REVISION" ]; then
+            echo "::error::Loaded image $LOADED_IMAGE has revision '${REVISION:-missing}', expected $EXPECTED_REVISION"
+            exit 1
+          fi
+        fi
 
         # Tag with requested name if different from loaded image
         if [ "$LOADED_IMAGE" != "$IMAGE_NAME" ]; then

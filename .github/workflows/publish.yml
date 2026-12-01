@@ -241,6 +241,7 @@ jobs:
         with:
           name: digests-${{ matrix.artifact }}
           path: ${{ runner.temp }}/digests/*
+          overwrite: true
           if-no-files-found: error
           retention-days: 1
 
@@ -475,6 +476,7 @@ jobs:
           source: artifact
           artifact-name: publish-migration
           artifact-path: ${{ runner.temp }}
+          expected-revision: ${{ env.RELEASE_SHA }}
           image-name: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}:testing-${{ env.RELEASE_SHA }}-major-upgrade
 
       - name: Run ${{ matrix.group }} suites

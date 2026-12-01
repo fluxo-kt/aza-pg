@@ -181,9 +181,8 @@ function parseArgs(argv: string[]): {
  * for a failed suite before the sweep deletes its containers: afterwards nothing can show why a server died.
  */
 async function scopeLogs(scope: RegExp, drainBy: number): Promise<string> {
-  const logBy = Math.min(drainBy, performance.now() + FAILURE_LOG_TIMEOUT_MS);
   const capture = async (cmd: string[]) => {
-    const remaining = Math.ceil(logBy - performance.now());
+    const remaining = Math.min(FAILURE_LOG_TIMEOUT_MS, Math.ceil(drainBy - performance.now()));
     if (remaining <= 0) return "";
     const proc = Bun.spawn(cmd, {
       stdout: "pipe",

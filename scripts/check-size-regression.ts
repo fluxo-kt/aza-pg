@@ -54,11 +54,7 @@ export interface SharedObjectFile {
  */
 let SIZE_BASELINES: Record<string, SizeBaseline> = {};
 
-/**
- * Maximum allowed size increase threshold (as percentage)
- * Exported so tests can use the same threshold constant.
- */
-export const MAX_SIZE_INCREASE_PERCENT = 20;
+const MAX_SIZE_INCREASE_PERCENT = 20;
 
 /**
  * Load size baselines from config file.
@@ -189,13 +185,11 @@ async function readSharedObjects(imageName: string): Promise<SharedObjectFile[]>
  * @param extensionName  Extension name (for message formatting only)
  * @param size           Measured .so size in MB, or null if not found
  * @param baseline       Expected size range from size-baselines.json
- * @param maxIncreasePercent  Tolerance above baseline.max before failing (default: MAX_SIZE_INCREASE_PERCENT)
  */
 export function classifySize(
   extensionName: string,
   size: number | null,
-  baseline: SizeBaseline,
-  maxIncreasePercent = MAX_SIZE_INCREASE_PERCENT
+  baseline: SizeBaseline
 ): SizeCheckResult {
   if (size === null) {
     return {
@@ -206,13 +200,13 @@ export function classifySize(
     };
   }
 
-  const maxAllowed = baseline.max * (1 + maxIncreasePercent / 100);
+  const maxAllowed = baseline.max * (1 + MAX_SIZE_INCREASE_PERCENT / 100);
 
   if (size > maxAllowed) {
     return {
       passed: false,
       category: "exceeded",
-      message: `${extensionName}: ${size.toFixed(2)}MB exceeds baseline max ${baseline.max.toFixed(2)}MB + ${maxIncreasePercent}% (${maxAllowed.toFixed(2)}MB)`,
+      message: `${extensionName}: ${size.toFixed(2)}MB exceeds baseline max ${baseline.max.toFixed(2)}MB + ${MAX_SIZE_INCREASE_PERCENT}% (${maxAllowed.toFixed(2)}MB)`,
     };
   } else if (size < baseline.min) {
     return {
@@ -233,7 +227,7 @@ export function classifySize(
       passed: true,
       warn: true,
       category: "tolerance",
-      message: `${extensionName}: ${size.toFixed(2)}MB (above baseline max ${baseline.max.toFixed(2)}MB but within ${maxIncreasePercent}% tolerance — update baseline if this is the new normal)`,
+      message: `${extensionName}: ${size.toFixed(2)}MB (above baseline max ${baseline.max.toFixed(2)}MB but within ${MAX_SIZE_INCREASE_PERCENT}% tolerance — update baseline if this is the new normal)`,
     };
   }
 }

@@ -6,7 +6,6 @@
 import { describe, expect, test } from "bun:test";
 import {
   classifySize,
-  MAX_SIZE_INCREASE_PERCENT,
   selectSharedObjectSize,
   type SizeBaseline,
   type SharedObjectFile,
@@ -64,21 +63,6 @@ describe("classifySize — branch coverage", () => {
     expect(result.warn).toBe(true);
     expect(result.category).toBe("below-min");
   });
-
-  test("size within [min, max] → ok pass (no warn)", () => {
-    const result = classifySize("myext", 1.5, baseline);
-    expect(result.passed).toBe(true);
-    expect(result.warn).toBeUndefined();
-    expect(result.category).toBe("ok");
-  });
-
-  test("size in (max, maxAllowed] → tolerance advisory (warn, not fail)", () => {
-    const aboveMax = 2.1; // > max=2.0 but < maxAllowed=2.4
-    const result = classifySize("myext", aboveMax, baseline);
-    expect(result.passed).toBe(true);
-    expect(result.warn).toBe(true);
-    expect(result.category).toBe("tolerance");
-  });
 });
 
 describe("classifySize — boundary conditions", () => {
@@ -94,18 +78,15 @@ describe("classifySize — boundary conditions", () => {
     expect(result.category).toBe("ok");
   });
 
-  test("size exactly at maxAllowed → tolerance advisory (inclusive tolerance bound)", () => {
-    const maxAllowed = baseline.max * (1 + MAX_SIZE_INCREASE_PERCENT / 100); // 2.4
-    const result = classifySize("myext", maxAllowed, baseline);
-    // size > max but size <= maxAllowed → tolerance, not exceeded
+  test("a 5 MB baseline allows 6 MB with an advisory", () => {
+    const result = classifySize("myext", 6, { ...baseline, max: 5 });
     expect(result.passed).toBe(true);
+    expect(result.warn).toBe(true);
     expect(result.category).toBe("tolerance");
   });
 
-  test("the first whole-byte size above the tolerance fails", () => {
-    const maxAllowed = baseline.max * (1 + MAX_SIZE_INCREASE_PERCENT / 100); // 2.4
-    const firstByteAbove = (Math.floor(maxAllowed * mb) + 1) / mb;
-    const result = classifySize("myext", firstByteAbove, baseline);
+  test("one byte beyond the 6 MB allowance exceeds the baseline", () => {
+    const result = classifySize("myext", 6 + 1 / mb, { ...baseline, max: 5 });
     expect(result.passed).toBe(false);
     expect(result.warn).toBeUndefined();
     expect(result.category).toBe("exceeded");
@@ -129,21 +110,5 @@ describe("classifySize — precision display (toFixed(2) not toFixed(1))", () =>
     expect(result.category).toBe("ok");
     expect(result.message).toContain("0.35"); // must not show as "0.3"
     expect(result.message).toContain("0.20"); // must not show as "0.2" ambiguously
-  });
-});
-
-describe("classifySize — custom maxIncreasePercent", () => {
-  test("stricter threshold (10%) fails what default (20%) would pass", () => {
-    const size = 2.21; // > 10%-allowed=2.2 but < 20%-allowed=2.4
-    const defaultResult = classifySize("myext", size, baseline); // default 20%
-    const strictResult = classifySize("myext", size, baseline, 10); // 10% → maxAllowed=2.2
-    expect(defaultResult.category).toBe("tolerance"); // passes under default
-    expect(strictResult.category).toBe("exceeded"); // fails under strict
-  });
-
-  test("zero threshold: any size above max fails immediately", () => {
-    const result = classifySize("myext", 2.01, baseline, 0);
-    expect(result.passed).toBe(false);
-    expect(result.category).toBe("exceeded");
   });
 });

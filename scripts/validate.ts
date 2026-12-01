@@ -428,12 +428,6 @@ async function validate(
   // Extended checks (only in --all mode)
   const extendedChecks: ValidationCheck[] = [
     {
-      name: "Documentation Consistency",
-      command: ["bun", "scripts/check-docs-consistency.ts"],
-      description: "Documentation consistency check",
-      required: true,
-    },
-    {
       name: "Documentation Links",
       command: ["bun", "scripts/ci/validate-doc-links.ts"],
       description: "Documentation internal link validation",

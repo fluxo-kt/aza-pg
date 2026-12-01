@@ -352,8 +352,7 @@ docker exec postgres psql -U postgres -c \
 
 ### Preloaded Extensions (Shared Libraries)
 
-- auto_explain, pg_cron, pg_net, pg_stat_monitor, pg_stat_statements
-- pgaudit, pgsodium, safeupdate, supabase_vault, timescaledb
+See the ordered defaults under **Preloaded Modules** in the [generated image inventory](docker/postgres/IMAGE-CONTENTS.txt).
 
 ### Available Extensions
 

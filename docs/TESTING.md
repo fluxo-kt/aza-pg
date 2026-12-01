@@ -366,15 +366,7 @@ await runSQL(`
 
 **Cause**: The library is missing from `shared_preload_libraries`. `safeupdate` (pg_safeupdate) is in the image's default list, so it goes missing only when an override drops it; `supautils` and `plan_filter` are optional preloads.
 
-**Fix**: The variable replaces the default list, so keep it whole and append the optional library:
-
-```bash
-# pg_plan_filter (preload library plan_filter)
-POSTGRES_SHARED_PRELOAD_LIBRARIES="timescaledb,auto_explain,pg_cron,pg_net,pg_stat_monitor,pg_stat_statements,pgaudit,pgsodium,safeupdate,supabase_vault,plan_filter"
-
-# supautils requires shared_preload_libraries for GUC parameters
-POSTGRES_SHARED_PRELOAD_LIBRARIES="timescaledb,auto_explain,pg_cron,pg_net,pg_stat_monitor,pg_stat_statements,pgaudit,pgsodium,safeupdate,supabase_vault,supautils"
-```
+**Fix**: Copy the [generated defaults](../docker/postgres/IMAGE-CONTENTS.txt) in order and omit spaces. Append `,plan_filter` or `,supautils` and set `POSTGRES_SHARED_PRELOAD_LIBRARIES` to the full result.
 
 **Note**: Hook-based extensions don't use CREATE EXTENSION - they load via preload libraries.
 

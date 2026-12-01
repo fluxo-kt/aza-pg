@@ -130,7 +130,7 @@ For example, with 2 CPUs the default `mixed` workload gets `max_connections` 36 
 | More clients than connections fit       | PgBouncer (the `primary` stack)          | Thousands of clients over few connections                                     | One more service                                                                                                                                     |
 | Swap on the host                        | none (the tuning ignores swap)           | A margin before any backend is killed                                         | Queries slow sharply while swapping                                                                                                                  |
 
-Preloaded: auto_explain (module), pg_cron, pg_net, pg_stat_monitor, pg_stat_statements, pgaudit, pgsodium, safeupdate, supabase_vault, timescaledb (add optional via `POSTGRES_SHARED_PRELOAD_LIBRARIES`).
+To enable an optional preload, copy the [generated defaults](docker/postgres/IMAGE-CONTENTS.txt) in order, omit spaces, and append the library in `POSTGRES_SHARED_PRELOAD_LIBRARIES`. The override replaces the entire list.
 
 **PgBouncer:** Set `PGBOUNCER_AUTH_PASS` in .env. Escape `:` and `\` only.
 

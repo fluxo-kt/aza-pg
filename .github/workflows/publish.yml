@@ -50,7 +50,6 @@ jobs:
       catalog_total: ${{ steps.catalog.outputs.total }}
       catalog_enabled: ${{ steps.catalog.outputs.enabled }}
       catalog_disabled: ${{ steps.catalog.outputs.disabled }}
-      bun_version: ${{ steps.bun-version.outputs.bun-version }}
       testing_image_name: ${{ steps.config.outputs.testing_image_name }}
 
     steps:
@@ -66,13 +65,7 @@ jobs:
           echo "testing_image_name=$(jq -r '.organization + "/" + .testingImageName' .github/workflow-config.json)" >> "$GITHUB_OUTPUT"
 
       - name: Set up Bun and dependencies
-        id: bun-version
         uses: ./.github/actions/setup-bun
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-        env:
-          BUN_CONFIG_INSTALL_MINIMUM_RELEASE_AGE: "86400" # 1 day delay for supply chain security
 
       # Pre-flight cleanup: Remove orphaned testing tags from cancelled workflows.
       # This protects against the GitHub Actions limitation where `if: always()`
@@ -654,11 +647,6 @@ jobs:
       - name: Set up Bun and dependencies
         uses: ./.github/actions/setup-bun
 
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-        env:
-          BUN_CONFIG_INSTALL_MINIMUM_RELEASE_AGE: "86400"
-
       - name: Set up Docker Buildx
         uses: ./.github/actions/setup-buildx
 
@@ -990,15 +978,8 @@ jobs:
         with:
           ref: ${{ env.RELEASE_SHA }}
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: ${{ needs.prep.outputs.bun_version }}
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-        env:
-          BUN_CONFIG_INSTALL_MINIMUM_RELEASE_AGE: "86400"
+      - name: Set up Bun and dependencies
+        uses: ./.github/actions/setup-bun
 
       - name: Get GHCR package version ID
         id: package_version
@@ -1116,11 +1097,6 @@ jobs:
       - name: Set up Bun and dependencies
         uses: ./.github/actions/setup-bun
 
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-        env:
-          BUN_CONFIG_INSTALL_MINIMUM_RELEASE_AGE: "86400"
-
       - name: Set up Docker Buildx
         uses: ./.github/actions/setup-buildx
 
@@ -1223,11 +1199,6 @@ jobs:
 
       - name: Set up Bun and dependencies
         uses: ./.github/actions/setup-bun
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-        env:
-          BUN_CONFIG_INSTALL_MINIMUM_RELEASE_AGE: "86400"
 
       # Post-release: Delete ALL testing images (testing repo is ephemeral)
       # Uses --older-than 0 to clean up tagged versions AND orphaned untagged

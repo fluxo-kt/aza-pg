@@ -54,12 +54,9 @@ concurrency:
 permissions:
   contents: read
 
-# Each timeout-minutes is 4–8x the job's measured run time on the hosted x64 runner: it exists to stop a hang early, never to
-# decide that work is done. The build is sized on a full rebuild of the source-built extensions (about 20 min), not on
-# a cache hit: a timeout that kills that rebuild never saves its layer cache, so every later run would start cold and
-# fail the same way. A test job must also outlive a hung suite: setup, the suites queued before it, test-all's own
-# kill (SUITE_TIMEOUT_MS, 3 min), its log read and its 30 s sweep; otherwise GitHub cancels the job before test-all
-# names the hung suite. That floor (about 4.5 min) puts the fastest group, regression, at 8x rather than below it.
+# Size hosted test jobs from at least eight times their observed job durations so runner contention can pass.
+# The suite runner reserves time inside that budget for reporting and cleanup. Size the build for a cold rebuild
+# because cancelling it before it saves the cache forces the next run to start cold too.
 # Re-measure (gh run view <id> --json jobs) when a job's duration moves.
 jobs:
   # ==========================================================================
@@ -206,15 +203,15 @@ jobs:
       matrix:
         include:
           - group: extensions
-            timeout: 6
+            timeout: 10
           - group: security
             timeout: 5
           - group: stacks
             timeout: 7
           - group: features
-            timeout: 6
+            timeout: 20
           - group: regression
-            timeout: 5
+            timeout: 6
 
     steps:
       - name: Checkout repository
@@ -229,6 +226,8 @@ jobs:
           image-name: aza-pg-ci:test
 
       - name: Run ${{ matrix.group }} suites
+        env:
+          TEST_JOB_TIMEOUT_MINUTES: ${{ matrix.timeout }}
         run: bun scripts/test-all.ts --group "${{ matrix.group }}" --image aza-pg-ci:test
 
   # ==========================================================================

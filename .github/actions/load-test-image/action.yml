@@ -59,12 +59,11 @@ runs:
         set -euo pipefail
         echo "Loading Docker image from artifact..."
 
-        # Parse docker load output to get exact loaded image reference (deterministic)
-        # Avoids race condition from grepping image list when multiple matches exist
         LOAD_OUTPUT=$(docker load < "$TARBALL")
-        # The CI tarball also holds the <image>-major-upgrade variant: take the requested name when it was loaded as is.
-        LOADED_IMAGE=$(echo "$LOAD_OUTPUT" | grep -oP 'Loaded image: \K.*' | grep -xF "$IMAGE_NAME" ||
-          echo "$LOAD_OUTPUT" | grep -oP 'Loaded image: \K.*' | head -1)
+        # A CI archive may hold both images. Keep the requested tag when present.
+        LOADED_IMAGES=$(printf '%s\n' "$LOAD_OUTPUT" | sed -n 's/^Loaded image: //p')
+        LOADED_IMAGE=$(printf '%s\n' "$LOADED_IMAGES" | grep -xF -- "$IMAGE_NAME") ||
+          LOADED_IMAGE=${LOADED_IMAGES%%$'\n'*}
 
         if [ -z "$LOADED_IMAGE" ]; then
           echo "❌ ERROR: Failed to extract loaded image reference from output"

@@ -4,10 +4,6 @@ Known defects and missing work, most severe first. Each entry says why it matter
 
 ## High
 
-### The publish features job needs the migration test image
-
-When `shipMajorUpgrade` is false, supply the matching migration image to the publish workflow's features job. The registry setup loads the testing candidate alone, while `test-major-upgrade.ts` needs its `-major-upgrade` variant. Transfer the variant from the same commit's amd64 build as a workflow artifact, then verify both images in the features job. CI already transfers both in its test-image archive.
-
 ### Build the final image with Nix, not Debian
 
 Goal: the image holds only what PostgreSQL and our extensions need at runtime, each at its latest patched version, with no language runtime we can avoid. These are the goals in the private infrastructure repository's `docs/architecture.md` ("Choose responsibilities independently"); they cover container images too.

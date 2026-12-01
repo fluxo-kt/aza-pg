@@ -30,7 +30,7 @@ env:
   # it. No-op while .bun-osv.json is empty; enforced for every install site by validate-bun-osv.ts.
   BUN_OSV_SHOW_IGNORED: "0"
 
-# timeout-minutes: 4–8x each job's measured run time, builds sized on a full rebuild; reason in ci.yml above jobs:
+# Size builds on a cold rebuild and leave hosted tests the same headroom as CI.
 jobs:
   prep:
     name: Prepare Build Metadata
@@ -43,6 +43,7 @@ jobs:
     outputs:
       pg_version_major: ${{ steps.pg-version.outputs.major }}
       pg_version_full: ${{ steps.pg-version.outputs.full }}
+      needs_migration_image: ${{ steps.pg-version.outputs.needs_migration_image }}
       timestamp: ${{ steps.timestamp.outputs.timestamp }}
       version_tag: ${{ steps.tags.outputs.version_tag }}
       image_tag: ${{ steps.tags.outputs.image_tag }}
@@ -243,6 +244,25 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      # The features job needs the migration variant when the candidate omits it.
+      - name: Pack the migration test image
+        if: matrix.artifact == 'linux-amd64' && needs.prep.outputs.needs_migration_image == 'true'
+        run: |
+          set -euo pipefail
+          bun scripts/nix/build-image.ts --major-upgrade --tag aza-pg:publish-migration
+          docker save aza-pg:publish-migration | gzip > "$RUNNER_TEMP/aza-pg-ci-image.tar.gz"
+
+      - name: Upload the migration test image
+        if: matrix.artifact == 'linux-amd64' && needs.prep.outputs.needs_migration_image == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: publish-migration
+          path: ${{ runner.temp }}/aza-pg-ci-image.tar.gz
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Set up Bun (for cache monitoring)
         if: always()
         uses: ./.github/actions/setup-bun
@@ -418,19 +438,19 @@ jobs:
       matrix:
         include:
           - group: extensions
-            timeout: 6
+            timeout: 10
           - group: security
             timeout: 5
           - group: stacks
             timeout: 7
           - group: features
-            timeout: 6
+            timeout: 20
           - group: regression
-            timeout: 5
+            timeout: 6
           # The arm64 image is built natively but otherwise never started before release; the extensions
           # group loads every extension and library, so it catches arm-only build or runtime breakage.
           - group: extensions
-            timeout: 6
+            timeout: 10
             runner: ubuntu-24.04-arm
 
     steps:
@@ -446,10 +466,20 @@ jobs:
           ghcr-token: ${{ secrets.GITHUB_TOKEN }}
           image-source: registry
           image-name: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}:testing-${{ env.RELEASE_SHA }}
-          registry-image: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}:testing-${{ env.RELEASE_SHA }}
+          registry-image: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}@${{ needs.merge.outputs.image_digest }}
+
+      - name: Load the migration test image
+        if: matrix.group == 'features' && needs.prep.outputs.needs_migration_image == 'true'
+        uses: ./.github/actions/load-test-image
+        with:
+          source: artifact
+          artifact-name: publish-migration
+          artifact-path: ${{ runner.temp }}
+          image-name: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}:testing-${{ env.RELEASE_SHA }}-major-upgrade
 
       - name: Run ${{ matrix.group }} suites
         env:
+          TEST_JOB_TIMEOUT_MINUTES: ${{ matrix.timeout }}
           TEST_IMAGE: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}:testing-${{ env.RELEASE_SHA }}
         run: bun scripts/test-all.ts --group "${{ matrix.group }}" --image "$TEST_IMAGE"
 

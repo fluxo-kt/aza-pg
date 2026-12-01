@@ -41,7 +41,7 @@ afterAll(async () => {
 
 const hasUpgrade = async (image: string) =>
   (
-    await $`docker run --rm --entrypoint sh ${image} -c ${"command -v aza-pg-major-upgrade"}`
+    await $`docker run --rm --pull=never --entrypoint sh ${image} -c ${"command -v aza-pg-major-upgrade"}`
       .nothrow()
       .quiet()
   ).exitCode === 0;

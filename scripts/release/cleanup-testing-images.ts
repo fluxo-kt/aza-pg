@@ -54,8 +54,13 @@ async function appendToGitHubSummary(content: string): Promise<void> {
  */
 
 import { $ } from "bun";
+import { parseArgs } from "node:util";
+import workflowConfig from "../../.github/workflow-config.json";
 import { error, success, info, warning } from "../utils/logger";
 import { getErrorMessage } from "../utils/errors";
+
+const testingPackage = `${workflowConfig.organization}/${workflowConfig.testingImageName}`;
+const productionPackage = `${workflowConfig.organization}/${workflowConfig.productionImageName}`;
 
 // ============================================================================
 // Types
@@ -105,17 +110,17 @@ Usage:
   bun scripts/release/cleanup-testing-images.ts [OPTIONS]
 
 Selection modes (mutually exclusive):
-  --tags TAG1,TAG2      Delete specific tags by name
-  --older-than N        Delete ALL versions older than N days (0 = delete ALL)
+  --list                Show tags with creation dates (+ untagged count)
+  --tags TAG1,TAG2      Delete the versions carrying these tags
+  --older-than N        Delete versions older than N days (use literal 0 to delete all)
                         Includes untagged orphans (arch manifests, SBOMs, attestations)
   --keep-last N         Keep N newest tags + their untagged dependencies
 
 Common options:
-  --repository REPO     Target repository (default: fluxo-kt/aza-pg-testing)
+  --repository REPO     Target testing package (default: ${testingPackage})
   --pattern PATTERN     Tag pattern for --list mode only (default: *)
   --dry-run             Preview deletions without executing
   --continue-on-error   Don't stop on individual failures
-  --list                Show all tags with creation dates (+ untagged count)
   --help                Show this help
 
 Multi-arch cleanup note:
@@ -146,127 +151,85 @@ Exit codes:
   console.log(help);
 }
 
-function parseArgs(): CleanupOptions {
-  const args = Bun.argv.slice(2);
-
-  const options: CleanupOptions = {
-    repository: "fluxo-kt/aza-pg-testing",
-    pattern: "*",
-    dryRun: false,
-    continueOnError: false,
-    listOnly: false,
-  };
-
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-
-    switch (arg) {
-      case "--help":
-      case "-h":
-        printHelp();
-        process.exit(0);
-        break;
-
-      case "--repository": {
-        const value = args[++i];
-        if (!value) {
-          error("--repository requires an argument");
-          process.exit(1);
-        }
-        options.repository = value;
-        break;
-      }
-
-      case "--tags": {
-        const value = args[++i];
-        if (!value) {
-          error("--tags requires comma-separated tag names");
-          process.exit(1);
-        }
-        options.tags = value
-          .split(",")
-          .map((t) => t.trim())
-          .filter(Boolean);
-        break;
-      }
-
-      case "--older-than": {
-        const value = args[++i];
-        if (!value) {
-          error("--older-than requires a number (days)");
-          process.exit(1);
-        }
-        const days = parseFloat(value);
-        if (isNaN(days) || days < 0) {
-          error(`Invalid --older-than value: ${value} (must be >= 0)`);
-          process.exit(1);
-        }
-        options.olderThan = days;
-        break;
-      }
-
-      case "--keep-last": {
-        const value = args[++i];
-        if (!value) {
-          error("--keep-last requires a number");
-          process.exit(1);
-        }
-        const count = parseInt(value, 10);
-        if (isNaN(count) || count < 0) {
-          error(`Invalid --keep-last value: ${value} (must be >= 0)`);
-          process.exit(1);
-        }
-        options.keepLast = count;
-        break;
-      }
-
-      case "--pattern": {
-        const value = args[++i];
-        if (!value) {
-          error("--pattern requires a glob pattern");
-          process.exit(1);
-        }
-        options.pattern = value;
-        break;
-      }
-
-      case "--dry-run":
-        options.dryRun = true;
-        break;
-
-      case "--continue-on-error":
-        options.continueOnError = true;
-        break;
-
-      case "--list":
-        options.listOnly = true;
-        break;
-
-      default:
-        error(`Unknown option: ${arg}`);
-        printHelp();
-        process.exit(1);
-    }
+function parseLimit(value: string, option: "--older-than" | "--keep-last"): number {
+  const isDays = option === "--older-than";
+  const syntax = isDays ? /^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i : /^\d+$/;
+  const limit = Number(value);
+  // An accidental zero selects the whole package. Require that intent to be explicit.
+  if (
+    !syntax.test(value) ||
+    !Number.isFinite(limit) ||
+    (!isDays && !Number.isSafeInteger(limit)) ||
+    (limit === 0 && value !== "0")
+  ) {
+    throw new Error(
+      `${option} expects ${isDays ? "a positive number of days" : "a positive integer"}. Use 0 to select all versions.`
+    );
   }
+  return limit;
+}
 
-  // Validate mutual exclusivity
-  const modeCount = [options.tags, options.olderThan, options.keepLast].filter(
-    (x) => x !== undefined
-  ).length;
-
-  if (modeCount > 1) {
-    error("--tags, --older-than, and --keep-last are mutually exclusive");
-    process.exit(1);
-  }
-
-  // Require a mode unless listing
-  if (!options.listOnly && modeCount === 0) {
-    error("Specify a selection mode: --tags, --older-than, or --keep-last");
+function parseCleanupArgs(): CleanupOptions {
+  const { values, tokens } = parseArgs({
+    args: Bun.argv.slice(2),
+    tokens: true,
+    options: {
+      help: { type: "boolean", short: "h" },
+      list: { type: "boolean" },
+      tags: { type: "string" },
+      "older-than": { type: "string" },
+      "keep-last": { type: "string" },
+      repository: { type: "string" },
+      pattern: { type: "string" },
+      "dry-run": { type: "boolean" },
+      "continue-on-error": { type: "boolean" },
+    },
+  });
+  if (values.help) {
     printHelp();
-    process.exit(1);
+    process.exit(0);
   }
 
-  return options;
+  const supplied = new Set<string>();
+  for (const token of tokens) {
+    if (token.kind !== "option") continue;
+    if (supplied.has(token.name)) throw new Error(`Specify --${token.name} only once.`);
+    supplied.add(token.name);
+  }
+
+  const modes = ["list", "tags", "older-than", "keep-last"];
+  if (modes.filter((mode) => supplied.has(mode)).length !== 1) {
+    throw new Error("Choose exactly one mode: --list, --tags, --older-than, or --keep-last.");
+  }
+  if (values.pattern !== undefined && !values.list) {
+    throw new Error("--pattern is only available with --list. Use --tags for exact deletion.");
+  }
+  const tags = values.tags?.split(",").map((tag) => tag.trim());
+  if (tags?.some((tag) => !/^[\w][\w.-]{0,127}$/.test(tag))) {
+    throw new Error("--tags expects a comma-separated list of valid, non-empty image tags.");
+  }
+
+  const repository = values.repository ?? testingPackage;
+  if (!values.list && repository.toLowerCase() === productionPackage.toLowerCase()) {
+    throw new Error(`Cleanup cannot target the production package. Use ${testingPackage}.`);
+  }
+
+  return {
+    repository,
+    tags,
+    olderThan:
+      values["older-than"] === undefined
+        ? undefined
+        : parseLimit(values["older-than"], "--older-than"),
+    keepLast:
+      values["keep-last"] === undefined
+        ? undefined
+        : parseLimit(values["keep-last"], "--keep-last"),
+    pattern: values.pattern ?? "*",
+    dryRun: values["dry-run"] ?? false,
+    continueOnError: values["continue-on-error"] ?? false,
+    listOnly: values.list ?? false,
+  };
 }
 
 // ============================================================================
@@ -274,12 +237,13 @@ function parseArgs(): CleanupOptions {
 // ============================================================================
 
 function parseRepository(repo: string): { org: string; packageName: string } {
-  const parts = repo.split("/");
-  if (parts.length !== 2 || !parts[0] || !parts[1]) {
-    error(`Invalid repository format: ${repo} (expected "owner/repo")`);
-    process.exit(1);
+  const [org, packageName, ...rest] = repo.split("/");
+  const component = /^[a-z\d][a-z\d_.-]*$/i;
+  // These names become URL path components. Reject escapes and delimiters that can change the target.
+  if (!org || !packageName || rest.length || !component.test(org) || !component.test(packageName)) {
+    throw new Error(`Invalid package name: ${repo} (expected owner/package).`);
   }
-  return { org: parts[0], packageName: parts[1] };
+  return { org, packageName };
 }
 
 async function checkGhCli(): Promise<void> {
@@ -1019,14 +983,12 @@ async function cleanup(options: CleanupOptions): Promise<void> {
 // ============================================================================
 
 async function main(): Promise<void> {
-  const options = parseArgs();
-
   try {
-    await cleanup(options);
+    await cleanup(parseCleanupArgs());
   } catch (err) {
-    error(`Unexpected error: ${getErrorMessage(err)}`);
+    error(`Testing image cleanup failed: ${getErrorMessage(err)}`);
     if (Bun.env.GITHUB_ACTIONS === "true") {
-      console.log(`::error::Unexpected error: ${getErrorMessage(err)}`);
+      console.log(`::error::Testing image cleanup failed: ${getErrorMessage(err)}`);
     }
     process.exit(1);
   }

@@ -35,6 +35,8 @@ Use a stable TimescaleDB release with that fix, or backport the verified support
 
 ### Two replica containers cloning onto one empty volume at once
 
+- [ ] **Replay interrupted replica bootstrap at the shared-volume handoff.** Candidate follow-up to the shared-volume clone race. Compare the planned two-container proof with controlled interruption and restart at lock acquisition, backup completion and handoff to PostgreSQL. The operator-visible history should distinguish a usable replica, a recoverable partial clone and an explicit refusal. A scripted process or boundary fake can make the order repeatable. Real disposable containers and a volume must retain coverage of flock, `pg_basebackup`, filesystem state and recovery semantics. Source: [Deterministic Simulation Testing](https://martinfowler.com/articles/deterministic-simulation-testing.html). Vault: `06-topics/programming/Replay fault interleavings by controlling when effects become visible.md`.
+
 The entrypoint's data-directory lock is taken after `stacks/replica/scripts/replica-entrypoint.sh` has cloned with `pg_basebackup`, so two replica containers started together on one empty volume can both clone into it (one started later stops: `pg_basebackup` refuses a non-empty directory). Fix: take the same `flock` on the data directory in the replica script before cloning and keep it through the handover; prove with two replica containers started together on one volume.
 
 ### Report an unavailable image size check as skipped

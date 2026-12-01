@@ -337,7 +337,8 @@ version, so a bumped package's entry no longer matches: re-check its CVEs, then 
 Judge a hit from the CVE record and the nixpkgs source (applied patches, affected code path), never vulnix's version
 match alone: it reports name collisions and already-patched builds. vulnix sees only CVEs NVD has matched to a package
 name, so also read the security pages of PostgreSQL, OpenSSL and glibc for the shipped versions.
-After `bun run build` and before (never beside) `test:all`, `bun run security:scan HEAD aza-pg:pg18` runs both scanners on what this round will release:
+After `bun run build` and before the Phase 12 suites, record the candidate's ID with
+`docker image inspect aza-pg:pg18 --format '{{.Id}}'` and run `bun run security:scan HEAD aza-pg:pg18`:
 vulnix on HEAD's closure, Trivy on the local image (Rust crates, bundled JS). Without the image argument Trivy scans
 the last release, not HEAD.
 Read every surface's verdict. Repair and retry a `SCAN FAILED` result before deciding exposure.
@@ -701,12 +702,9 @@ bun run generate
 
 # Fast validation: static checks + unit tests; runs without Docker
 bun run validate
-
-# MANDATORY full validation: + shellcheck, yamllint
-bun run validate:all
 ```
 
-Use affected checks for each focused commit, then run `validate:all` for the completed shell and YAML changes. It catches ShellCheck and yamllint defects that fast validation misses. Commit before long verification; a failed gate gets a follow-up repair commit.
+Use affected checks for each focused commit. Run full validation, including ShellCheck and yamllint, in Phase 12. Commit before long verification and repair a failed gate in a follow-up commit.
 
 ## Phase 8: Gather Image and Upgrade Evidence
 
@@ -732,9 +730,8 @@ never raising a limit.
 
 **Multi-arch verification**: Image builds for both amd64 and arm64 are verified in GitHub Actions after the user pushes changes. Agents should ensure local tests pass before committing.
 
-**NOTE**: `bun run test` (quick test) exists but should NOT be used for updates — always run full
-`test:all` to verify comprehensive compatibility. Build success alone is NOT sufficient: a broken
-image can build cleanly if `set -e` is bypassed by `|| true` patterns.
+Phase 12 combines full validation and every routine suite against this candidate. This exercises the
+running PostgreSQL server and its extensions after the build succeeds.
 
 ### Build Failure Troubleshooting
 
@@ -805,10 +802,6 @@ command grep -rn -E 'includes\(|startsWith\(' scripts/ | command grep -E '[0-9]+
 # 4. Verify no branch-pinned reusable workflow refs remain
 command grep -rn "uses:.*\.yml@[a-zA-Z]" .github/workflows/ | command grep -v "@[0-9a-f]\{40\}"
 # (non-empty output = action required)
-
-# 5. Run full static validation for the finished affected surface, not again for unchanged inputs
-bun run validate:all
-
 ```
 
 **Then review these qualitative questions** — try to break your own work:
@@ -823,7 +816,7 @@ bun run validate:all
 - Does the test verify the actual bug mode, or just that no crash occurred?
 - Did secret scanning run on changed scripts, and did it flag false positives from ambiguous names
   (`token`, `secret`, `password`) used as ordinary local variables? Prefer explicit non-secret names
-  (`versionChunk`, `authHeader`) and re-run `bun run test:all`.
+  (`versionChunk`, `authHeader`) and rerun Phase 12.
 
 **File completeness**
 - When touching a file that documents required changes (README, validator error messages,
@@ -907,29 +900,25 @@ due in this round, not the next:
 - Generated files and `CHANGELOG.md` when any image-facing source changed
 - A fresh `check-updates.ts` run right before the final gate: a round takes hours, and a release published since pre-flight is this round's work
 
-After all candidate and guidance commits, run the full suite once on the committed inputs:
+After all candidate and guidance commits, run full validation and every routine suite on the scanned candidate.
+Check the Docker image ID against the ID recorded at the scan before and after the gate. If image inputs changed
+since the scan, rebuild and rescan first. The suite runner also checks local image inputs before it starts.
 
 ```bash
-bun run test:all
+bun run validate:all && bun scripts/test-all.ts --image aza-pg:pg18
 ```
 
-**This is a gate, not a formality.** Rules:
-
-- ✅ **If it passes**: Finish the required extended memory check when Phase 8 calls for it, then reclaim artifacts in Phase 13.
-- ❌ **If it fails**: DO NOT stop. DO NOT declare work done. Fix the issue, commit the fix,
-  and re-run `bun run test:all` from the top of Phase 12. Repeat until clean.
+Fix failures, commit the fix, and rerun Phase 12 until it passes with zero failures on the committed code.
+Then finish any required extended memory check before reclaiming artifacts in Phase 13.
 
 **Why this matters**: `bun run build` succeeding is NOT sufficient — it only verifies the image
 compiles. A broken image can build successfully if `set -e` is circumvented (e.g., the `|| true`
-pattern). Only `test:all` starts PostgreSQL, loads all extensions, and runs functional tests —
+pattern). The Phase 12 suites start PostgreSQL, load all extensions, and run functional tests —
 verifying the image is actually correct at runtime.
 
-**No exceptions. No "CI will catch it". No "close enough".** The only acceptable end state is
-`bun run test:all` passing clean with zero failures on the committed code.
-
 ```
-test:all → pass → required extended memory check → cleanup
-test:all → fail → fix → commit fix → test:all (loop)
+Phase 12 → pass → required extended memory check → cleanup
+Phase 12 → fail → fix → commit fix → Phase 12 (loop)
 ```
 
 ## Phase 13: Reclaim Test Artifacts (MANDATORY — after the gate passes)

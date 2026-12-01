@@ -18,12 +18,7 @@ import { $ } from "bun";
 import { afterAll, expect, test } from "bun:test";
 import { MANIFEST_METADATA } from "../extensions/manifest-data";
 import { sqlOk } from "../utils/psql";
-import {
-  TEST_SERVER,
-  TEST_SERVER_MEMORY,
-  generateUniqueContainerName,
-  waitForPostgres,
-} from "../utils/docker";
+import { TEST_SERVER_MEMORY, generateUniqueContainerName, waitForPostgres } from "../utils/docker";
 import { staleImageReason } from "../nix/image-inputs";
 import { resolveImageTag } from "./image-resolver";
 
@@ -206,10 +201,11 @@ test("the previous release's cluster is upgraded at start, refused where it must
   // only if restore_old renames it back. tmpfs cannot reflink, so the mode ladder must take --link there. The wrapper
   // lets the real pg_upgrade finish every step (the most linking any failure can leave) and only then fails; the old
   // server, already fetched into the volume's store, must then open the old cluster and read its row.
+  // Docker's default tmpfs is noexec. The previous server's binaries are on this mount, so allow execution here.
   const linked = (
-    await $`docker run --rm -u postgres ${TEST_SERVER} -v ${volume}:/src:ro --entrypoint bash ${upgradeImage} -c ${`
+    await $`docker run --rm -u postgres ${TEST_SERVER_MEMORY} --tmpfs /var/lib/postgresql:exec -v ${volume}:/src:ro --entrypoint bash ${upgradeImage} -c ${`
       cp -a /src/.aza-old-store /var/lib/postgresql/ && mkdir -p ${dirname(oldData)} && cp -a /src${oldData.slice("/var/lib/postgresql".length)} ${oldData}
-      mkdir /tmp/shim && printf '#!/bin/bash\\n"%s" "$@" || exit\\nexit 1\\n' "$(command -v pg_upgrade)" > /tmp/shim/pg_upgrade && chmod +x /tmp/shim/pg_upgrade
+      mkdir /tmp/shim && printf '#!/bin/bash\\n"%s" "$@" || exit\\necho "linked upgrade completed before forced failure"\\nexit 1\\n' "$(command -v pg_upgrade)" > /tmp/shim/pg_upgrade && chmod +x /tmp/shim/pg_upgrade
       spl=$(sed -n 's/^readonly DEFAULT_SHARED_PRELOAD_LIBRARIES="\\(.*\\)"$/\\1/p' /usr/local/bin/docker-auto-config-entrypoint.sh)
       PATH=/tmp/shim:$PATH SHARED_PRELOAD_LIBRARIES=$spl PGSODIUM_GETKEY_PATH=/usr/share/postgresql/$PG_MAJOR/extension/pgsodium_getkey \\
         aza-pg-major-upgrade ${oldData} ${newData} 2>&1
@@ -222,6 +218,7 @@ test("the previous release's cluster is upgraded at start, refused where it must
       .quiet()
   ).stdout.toString();
   expect(linked).toContain("(pg_upgrade --link)");
+  expect(linked).toContain("linked upgrade completed before forced failure");
   expect(linked).toContain("upgrade-exit=1 new-entries=0 control=pg_control\n");
   expect(linked).toContain('v = "42"');
 

@@ -35,6 +35,10 @@ GitHub Actions workflows handle automated builds:
 
 Runs `bun run validate:all`, builds an amd64 image, then runs one job per routine suite group (`bun scripts/test-all.ts --group <group>`). PRs from `dev` run workflow lint only because the push to `dev` runs the full lane.
 
+#### Waiting for hosted checks
+
+Resolve the pushed commit's full SHA and use `gh run list --commit <full-sha>` to find the expected runs. An empty list leaves registration pending. Bound discovery and check workflow triggers if registration does not resolve. Once the IDs are known, let one background waiter query `gh run view <id> --json status,conclusion` at a spaced interval. Read each verdict only when `status` is `completed`. A watcher exit or API error leaves the run unverified. Report actionable failures and completion without making separate status calls while the waiter is active.
+
 #### Production Releases (publish.yml)
 
 Runs after a successful `CI` push run on `release` (`workflow_run`). CI supplies static validation for that SHA. Publication tests and scans the new candidate by digest:
@@ -142,7 +146,9 @@ Each platform builds on its own native runner in parallel; no QEMU emulation.
 
 ### Image build cache
 
-CI restores a finished test-image archive by its exact image-input key. A hit bypasses Nix. On an archive miss, `setup-nix` can still restore an older store for the same runner platform. Nix then reuses matching derivations and builds the missing ones. Read the cache key and Nix build plan together: a successful store restore can still leave most of the build to do after a dependency update.
+CI looks up the test-image archive by its exact image-input key. A hit bypasses Nix on the build runner. On a miss, `setup-nix` can still restore an older store for that platform. Nix reuses matching derivations and builds the missing ones.
+
+Before interpreting a CI timing difference, compare the runner platform, step durations, restored keys and Nix build plans. A finished-image miss explains why the builder ran. The derivation plan shows what it had to build. Attribute rebuild cost to an input only after comparing plans that isolate that input.
 
 The cache-usage step runs before the new image and store are saved. Use the repository cache API after the job finishes when deciding whether there is room for another cache generation.
 

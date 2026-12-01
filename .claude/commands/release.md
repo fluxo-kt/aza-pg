@@ -423,10 +423,10 @@ To stop instead, report the failure and ask Art to run `! git reset --hard HEAD 
 
 ## Watching publish, and when it fails after the push
 
-publish.yml is a `workflow_run` of CI, so GitHub files it under dev's branch and head SHA, never the release commit: `gh run list --commit <release SHA> --workflow publish.yml` stays empty forever. Wait in two steps, each on a state field, never on `gh run watch --exit-status` (it can exit 1 while the run is still going, which reads as a failure):
+`publish.yml` runs from the default branch when CI on `release` succeeds. Use [Waiting for hosted checks](../../docs/BUILD.md#waiting-for-hosted-checks) for each known run ID.
 
-1. CI on release: `until [ "$(gh run view <ci-id> --json status --jq .status)" = completed ]; do sleep 30; done`, then read its `conclusion`.
-2. publish: select it by time, never as "the latest" (until CI on release finishes, the latest publish run is the previous release's, and it reads as this one succeeding): `gh run list --workflow publish.yml --json databaseId,createdAt --jq '[.[] | select(.createdAt > "<CI createdAt>")][-1].databaseId'`, retried until it prints an id, then wait on its `status` the same way.
+1. Find the push CI run for the full release SHA and wait for its successful conclusion.
+2. Discover publish runs after that CI completes. Filter by creation time to discard older runs, then verify the release SHA from the candidate run's checkout before accepting its verdict. GitHub lists this workflow under the default branch SHA, so a `--commit <release SHA>` filter misses it.
 
 If a transient failure clears and the same commit can ship, rerun the whole publish workflow with `gh run rerun <id>`. Cleanup runs after failures and can delete the testing images from successful jobs. A failed-jobs rerun can reuse their digest files after those images are gone.
 

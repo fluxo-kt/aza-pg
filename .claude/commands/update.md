@@ -797,7 +797,7 @@ git diff --name-only -- scripts/extensions/manifest-data.ts docker/postgres stac
 # 2. Verify no stale version strings in tests
 command grep -rn -E 'includes\(|startsWith\(' scripts/ | command grep -E '[0-9]+\.[0-9]' | command grep -v "\.bun/"
 
-# 3. Companion image pins propagated: covered by validate ("Companion Image Pins"), step 5
+# 3. Companion image pins propagated: covered by "Companion Image Pins" in Phase 12
 
 # 4. Verify no branch-pinned reusable workflow refs remain
 command grep -rn "uses:.*\.yml@[a-zA-Z]" .github/workflows/ | command grep -v "@[0-9a-f]\{40\}"
@@ -972,7 +972,6 @@ git revert HEAD  # Or HEAD~N..HEAD for multiple
 
 # Rebuild
 bun run generate
-bun run build
 bun run test:all
 
 # Agent stops here - user handles remote

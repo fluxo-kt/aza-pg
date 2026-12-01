@@ -79,9 +79,6 @@ runs:
           echo "Tagged $LOADED_IMAGE as $IMAGE_NAME"
         fi
 
-        docker images | grep aza-pg-ci || docker images
-        echo "✅ Image loaded successfully"
-
     - name: Set up Bun and dependencies (for registry pull)
       if: inputs.source == 'registry'
       uses: ./.github/actions/setup-bun

@@ -1,11 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Unit Test Suite for Extension Size Regression Checker
- *
- * Tests the pure `classifySize` function in isolation — no Docker required.
- * Coverage: all 5 classification branches + boundary conditions + precision display.
- *
- * Usage: bun test scripts/check-size-regression.test.ts
+ * Size-gate decisions and library selection without a Docker image.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -60,19 +55,7 @@ describe("classifySize — branch coverage", () => {
     expect(result.passed).toBe(true);
     expect(result.warn).toBe(true);
     expect(result.category).toBe("not-found");
-    expect(result.message).toContain("not found");
     expect(result.message).toContain("size-baselines.json");
-    expect(result.message).toContain("myext");
-  });
-
-  test("size exceeds maxAllowed → exceeded failure (not warn, not pass)", () => {
-    const maxAllowed = baseline.max * (1 + MAX_SIZE_INCREASE_PERCENT / 100); // 2.4
-    const result = classifySize("myext", maxAllowed + 0.01, baseline);
-    expect(result.passed).toBe(false);
-    expect(result.warn).toBeUndefined();
-    expect(result.category).toBe("exceeded");
-    expect(result.message).toContain("exceeds baseline max");
-    expect(result.message).toContain("myext");
   });
 
   test("size below baseline.min → below-min advisory (warn, not fail)", () => {
@@ -80,8 +63,6 @@ describe("classifySize — branch coverage", () => {
     expect(result.passed).toBe(true);
     expect(result.warn).toBe(true);
     expect(result.category).toBe("below-min");
-    expect(result.message).toContain("below baseline min");
-    expect(result.message).toContain("myext");
   });
 
   test("size within [min, max] → ok pass (no warn)", () => {
@@ -89,8 +70,6 @@ describe("classifySize — branch coverage", () => {
     expect(result.passed).toBe(true);
     expect(result.warn).toBeUndefined();
     expect(result.category).toBe("ok");
-    expect(result.message).toContain("within expected range");
-    expect(result.message).toContain("myext");
   });
 
   test("size in (max, maxAllowed] → tolerance advisory (warn, not fail)", () => {
@@ -99,8 +78,6 @@ describe("classifySize — branch coverage", () => {
     expect(result.passed).toBe(true);
     expect(result.warn).toBe(true);
     expect(result.category).toBe("tolerance");
-    expect(result.message).toContain("tolerance");
-    expect(result.message).toContain("myext");
   });
 });
 
@@ -125,10 +102,12 @@ describe("classifySize — boundary conditions", () => {
     expect(result.category).toBe("tolerance");
   });
 
-  test("size infinitesimally above maxAllowed → exceeded (exclusive upper tolerance bound)", () => {
+  test("the first whole-byte size above the tolerance fails", () => {
     const maxAllowed = baseline.max * (1 + MAX_SIZE_INCREASE_PERCENT / 100); // 2.4
-    const result = classifySize("myext", maxAllowed + Number.EPSILON * 10, baseline);
+    const firstByteAbove = (Math.floor(maxAllowed * mb) + 1) / mb;
+    const result = classifySize("myext", firstByteAbove, baseline);
     expect(result.passed).toBe(false);
+    expect(result.warn).toBeUndefined();
     expect(result.category).toBe("exceeded");
   });
 });

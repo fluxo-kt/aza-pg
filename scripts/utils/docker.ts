@@ -450,6 +450,8 @@ export function sweepOrphanedTestResources(dryRun = false) {
   );
 }
 
+export const TEST_SCOPE_SWEEP_MS = 30_000;
+
 /**
  * Removes every container, volume and network whose name `names` accepts (see TEST_SCOPE_ENV); `dryRun` only lists
  * them. Returns every name it
@@ -466,16 +468,17 @@ export function sweepOrphanedTestResources(dryRun = false) {
  */
 export async function sweepTestScope(
   names: { test(name: string): boolean },
-  { deadlineMs = 30_000, dryRun = false } = {}
+  { deadlineMs = TEST_SCOPE_SWEEP_MS, dryRun = false } = {}
 ): Promise<{ found: string[]; remaining: string[] }> {
-  const deadline = Date.now() + deadlineMs;
-  const untilDeadline = () => Math.max(1, deadline - Date.now());
+  const deadline = performance.now() + deadlineMs;
+  const untilDeadline = () => Math.max(1, Math.ceil(deadline - performance.now()));
   // `docker ps` names its field Names; volume and network ls name it Name. A failed listing yields its error text.
   const list = async (cmd: string[], field = "Name") => {
     const proc = spawn(["docker", ...cmd, "--format", `{{.${field}}}`], {
       stdout: "pipe",
       stderr: "pipe",
       timeout: untilDeadline(),
+      killSignal: "SIGKILL",
     });
     const [out, err, code] = await Promise.all([
       new Response(proc.stdout).text(),
@@ -496,6 +499,7 @@ export async function sweepTestScope(
         stdout: "ignore",
         stderr: "ignore",
         timeout: untilDeadline(),
+        killSignal: "SIGKILL",
       }).exited;
   };
   const found = new Set<string>();
@@ -509,11 +513,11 @@ export async function sweepTestScope(
     const failures = listings.flatMap((l) => (l.failure ? [l.failure] : []));
     const present = [...containers, ...volumes, ...networks];
     if (dryRun) return { found: present, remaining: failures };
-    if ((present.length === 0 && failures.length === 0) || Date.now() >= deadline)
+    if ((present.length === 0 && failures.length === 0) || performance.now() >= deadline)
       return { found: [...found], remaining: [...present, ...failures] };
     for (const name of present) found.add(name);
     // Poll pace only: a removal that just failed under load rarely succeeds at once.
-    if (pass > 0) await Bun.sleep(1000);
+    if (pass > 0) await Bun.sleep(Math.min(1000, untilDeadline()));
     await remove(["rm", "-f", "-v"], containers);
     await Promise.all([
       remove(["volume", "rm", "-f"], volumes),

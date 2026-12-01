@@ -201,7 +201,7 @@ docker rm -f -v pg-test
 
 1. **Test isolation**: all files share one server's `postgres` database, so each creates uniquely named objects and drops them at the end
 2. **Deterministic data**: Use fixed timestamps, sorted results
-3. **No versions in expected output**: `scripts/test/test-extension-versions.ts` owns versions
+3. **No versions in expected output**: `scripts/docker/extension-version-check.ts` owns versions
 
 ### Maintenance
 

@@ -50,7 +50,6 @@ const MAJOR_UPGRADE_SUITE = "scripts/test/test-major-upgrade.ts";
 
 export const SUITES: Suite[] = [
   { path: "scripts/docker/test-image.ts", group: "extensions" },
-  { path: "scripts/test/test-extension-versions.ts", group: "extensions" },
   { path: "scripts/test/test-timescaledb-tsl.ts", group: "extensions" },
   { path: "scripts/test/test-pg-partman-bgw.ts", group: "extensions" },
   { path: "scripts/test/test-healthcheck-init.ts", group: "features" },

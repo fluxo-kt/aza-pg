@@ -26,6 +26,7 @@ import { error, formatDuration, info, section, testSummary } from "../utils/logg
 import type { TestResult } from "../utils/logger";
 import { parseContainerName, resolveImageTag } from "../test/image-resolver";
 import * as lib from "./test-image-lib";
+import { testExtensionVersions } from "./extension-version-check";
 
 const KNOWN_FLAGS = ["--image=", "--container="];
 
@@ -135,6 +136,8 @@ async function main(): Promise<number> {
     }
 
     const results: TestResult[] = [];
+    // An operator-supplied container may have upgraded extensions since initdb.
+    if (!existing) results.push(await testExtensionVersions(container));
     for (const [phase, checks] of PHASES) {
       info(phase);
       for (const run of checks) results.push(await run(container));

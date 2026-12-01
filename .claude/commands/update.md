@@ -104,7 +104,7 @@ Check:
    # Hardcoded PG major in paths breaks on a PG major bump (tool checks read binaryPath/soFileName and pg_config)
    command grep -rn -E "postgresql/[0-9]+/lib" scripts/ | command grep -v "\.bun/"
    ```
-   Regression expected outputs hold no version strings (`scripts/test/test-extension-versions.ts` owns versions).
+   Regression expected outputs hold no version strings (`scripts/docker/extension-version-check.ts` owns versions).
    These WILL break tests if not updated alongside the extension. This is the #1 missed item.
 
 6. **Upstream build changes**: for each extension being updated, check the upstream build system and

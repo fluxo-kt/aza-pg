@@ -260,7 +260,7 @@ await runSQL(`
 
 Image checks are `test<Name>(container)` functions in `scripts/docker/test-image-lib.ts` returning a `TestResult`, run by `scripts/docker/test-image.ts` against one shared container. Inside them, `psql(container, statements)` returns `{ ok, out, err }` and `sqlOk()` throws with psql's error; statements passed as one array run in one session.
 
-Each check asserts a value only a working extension produces (a ranked result, a decrypted plaintext, a row a scheduled job wrote). Never assert only that `CREATE EXTENSION` succeeded or that a version is set: the first already fails any behaviour check, and `scripts/test/test-extension-versions.ts` owns versions.
+Each check asserts a value only a working extension produces (a ranked result, a decrypted plaintext, a row a scheduled job wrote). Never assert only that `CREATE EXTENSION` succeeded or that a version is set: the first already fails any behaviour check, and `scripts/docker/extension-version-check.ts` owns versions.
 
 `docker/postgres/docker-entrypoint-initdb.d/01-extensions.sql` creates the precreated extensions in dependency order.
 

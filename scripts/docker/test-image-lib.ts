@@ -63,7 +63,7 @@ function expect(condition: boolean, message: string): asserts condition {
 }
 
 /** Wrap one check so a thrown assertion becomes a failed TestResult with its message. */
-async function check(name: string, body: () => Promise<string | void>): Promise<TestResult> {
+export async function check(name: string, body: () => Promise<string | void>): Promise<TestResult> {
   const start = Date.now();
   try {
     const detail = await body();

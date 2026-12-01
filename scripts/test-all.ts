@@ -66,6 +66,7 @@ export const SUITES: Suite[] = [
   { path: "scripts/test/test-memory-fit.ts", group: "features" },
   { path: "scripts/test/test-backup-restore.ts", group: "features" },
   { path: "scripts/test/test-negative-scenarios.ts", group: "features" },
+  { path: "scripts/test/test-load-test-image.ts", group: "features" },
   { path: "scripts/test/test-data-dir-lock.ts", group: "features" },
   { path: MAJOR_UPGRADE_SUITE, group: "features" },
   { path: "scripts/test/test-pg-cron-postgres-db.ts", group: "features" },

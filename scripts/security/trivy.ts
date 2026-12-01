@@ -26,8 +26,7 @@ import { runTool } from "../nix/tools";
 // Trivy itself exits 1 on fatal errors. Reserve a different code for completed scans with findings.
 const FINDINGS_EXIT = 10;
 const BLOCKING_SEVERITIES = "CRITICAL,HIGH";
-const SCANNERS = "vuln,secret";
-const FIXABLE_FLAGS = ["--quiet", "--scanners", SCANNERS, "--ignore-unfixed"];
+const FIXABLE_FLAGS = ["--quiet", "--ignore-unfixed"];
 export const trivyGateStatus = (code: number): 0 | 1 | 2 =>
   code === 0 ? 0 : code === FINDINGS_EXIT ? 1 : 2;
 
@@ -71,13 +70,14 @@ export function scanImage(image: string, flags: string[], stdio: Stdio = "inheri
 // table verdict and SARIF, so they cannot disagree because the database changed between scans.
 const SCAN_FOR_PUBLISH = [
   "set -eu",
-  "scanners=$1 severity=$2 findings=$3 image=$4; shift 4",
+  "severity=$1 findings=$2 image=$3; shift 3",
   "report=$(mktemp)",
   'trap \'rm -f "$report" "$report.sarif"\' EXIT',
   'trivy "$@" --format json --output "$report" "$image"',
   'trivy convert --quiet --format sarif --output "$report.sarif" "$report" && cat "$report.sarif" ||',
   '  echo "Trivy scan completed but could not render SARIF" >&2',
-  'trivy convert --quiet --scanners "$scanners" --severity "$severity" --exit-code "$findings" "$report" >&2',
+  // convert uses --scanners for the summary table only. The image scan still uses Trivy's configuration.
+  'trivy convert --quiet --scanners vuln,secret --severity "$severity" --exit-code "$findings" "$report" >&2',
 ].join("\n");
 
 async function scanForPublish(image: string, sarif: string) {
@@ -92,7 +92,6 @@ async function scanForPublish(image: string, sarif: string) {
       "-c",
       SCAN_FOR_PUBLISH,
       "sh",
-      SCANNERS,
       BLOCKING_SEVERITIES,
       String(FINDINGS_EXIT),
       image,

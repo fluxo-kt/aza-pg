@@ -136,9 +136,15 @@ Each platform builds on its own native runner in parallel; no QEMU emulation.
 **Key implementation:**
 
 - **Push by digest:** each platform image is pushed under a run-scoped tag and recorded by its registry digest
-- **Store cache:** `.github/actions/setup-nix` restores and saves the Nix store per OS and architecture
+- **Store cache:** `.github/actions/setup-nix` restores and saves the [Nix store per OS and architecture](#image-build-cache)
 - **Native ARM64:** `ubuntu-24.04-arm` runner (NO QEMU during build)
 - **Parallel execution:** Both platforms build simultaneously
+
+### Image build cache
+
+CI restores a finished test-image archive by its exact image-input key. A hit bypasses Nix. On an archive miss, `setup-nix` can still restore an older store for the same runner platform. Nix then reuses matching derivations and builds the missing ones. Read the cache key and Nix build plan together: a successful store restore can still leave most of the build to do after a dependency update.
+
+The cache-usage step runs before the new image and store are saved. Use the repository cache API after the job finishes when deciding whether there is room for another cache generation.
 
 ### Technical Details
 

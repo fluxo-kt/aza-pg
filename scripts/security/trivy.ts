@@ -20,19 +20,21 @@ import { nixSystem, spawnNix } from "../nix/nix";
 import { runTool } from "../nix/tools";
 
 /**
- * The release gate, `--gate` on the command line: fixable CRITICAL/HIGH fails. An unfixed CVE has no action, and a
- * fixable MEDIUM is /update work, not a release blocker. publish.yml and security:scan both use it.
+ * The release gate blocks CRITICAL/HIGH secrets and vulnerabilities with a fix.
+ * Unfixed vulnerabilities are diagnostic evidence, and fixable MEDIUM vulnerabilities belong in update reports.
  */
 // Trivy itself exits 1 on fatal errors. Reserve a different code for completed scans with findings.
 const FINDINGS_EXIT = 10;
+const BLOCKING_SEVERITIES = "CRITICAL,HIGH";
+const SCANNERS = "vuln,secret";
+const FIXABLE_FLAGS = ["--quiet", "--scanners", SCANNERS, "--ignore-unfixed"];
 export const trivyGateStatus = (code: number): 0 | 1 | 2 =>
   code === 0 ? 0 : code === FINDINGS_EXIT ? 1 : 2;
 
 export const GATE_FLAGS = [
-  "--quiet",
+  ...FIXABLE_FLAGS,
   "--severity",
-  "CRITICAL,HIGH",
-  "--ignore-unfixed",
+  BLOCKING_SEVERITIES,
   "--exit-code",
   String(FINDINGS_EXIT),
 ];
@@ -43,20 +45,72 @@ const COMMON = ["--cache-dir", ".trivy-cache", "--skip-dirs", "nix/store/*-sourc
 
 type Stdio = "inherit" | "pipe";
 
+function imageSource(image: string) {
+  const local =
+    Bun.spawnSync(["docker", "image", "inspect", "--", image], {
+      stdout: "ignore",
+      stderr: "ignore",
+    }).exitCode === 0;
+  return {
+    args: ["image", ...(local ? ["--image-src", "docker"] : []), ...COMMON],
+    dockerArgs: local ? ["-v", "/var/run/docker.sock:/var/run/docker.sock"] : [],
+  };
+}
+
 /** Scans `image`; `flags` are Trivy `image` flags. */
 export function scanImage(image: string, flags: string[], stdio: Stdio = "inherit") {
-  const local =
-    Bun.spawnSync(["docker", "image", "inspect", image], { stdout: "ignore", stderr: "ignore" })
-      .exitCode === 0;
-  return runTool(
-    "trivy",
-    ["image", ...(local ? ["--image-src", "docker"] : []), ...COMMON, ...flags, image],
-    {
-      dockerArgs: local ? ["-v", "/var/run/docker.sock:/var/run/docker.sock"] : [],
-      stdout: stdio,
-      stderr: stdio,
-    }
+  const { args, dockerArgs } = imageSource(image);
+  return runTool("trivy", [...args, ...flags, image], {
+    dockerArgs,
+    stdout: stdio,
+    stderr: stdio,
+  });
+}
+
+// Run both renderers inside the scanner's Nix shell. The temporary report is shared evidence for the
+// table verdict and SARIF, so they cannot disagree because the database changed between scans.
+const SCAN_FOR_PUBLISH = [
+  "set -eu",
+  "scanners=$1 severity=$2 findings=$3 image=$4; shift 4",
+  "report=$(mktemp)",
+  'trap \'rm -f "$report" "$report.sarif"\' EXIT',
+  'trivy "$@" --format json --output "$report" "$image"',
+  'trivy convert --quiet --format sarif --output "$report.sarif" "$report" && cat "$report.sarif" ||',
+  '  echo "Trivy scan completed but could not render SARIF" >&2',
+  'trivy convert --quiet --scanners "$scanners" --severity "$severity" --exit-code "$findings" "$report" >&2',
+].join("\n");
+
+async function scanForPublish(image: string, sarif: string) {
+  const { args, dockerArgs } = imageSource(image);
+  const proc = spawnNix(
+    [
+      "nix",
+      "shell",
+      `.#packages.${nixSystem}.trivy`,
+      "--command",
+      "sh",
+      "-c",
+      SCAN_FOR_PUBLISH,
+      "sh",
+      SCANNERS,
+      BLOCKING_SEVERITIES,
+      String(FINDINGS_EXIT),
+      image,
+      ...args,
+      ...FIXABLE_FLAGS,
+    ],
+    { dockerArgs: [...dockerArgs, "--tmpfs", "/tmp"], stdout: "pipe" }
   );
+  const [report, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+  // The host writes SARIF even when Trivy runs in Docker and cannot see the caller's output directory.
+  if (report) {
+    try {
+      await Bun.write(sarif, report);
+    } catch (error) {
+      console.error(`Could not write Trivy SARIF to ${sarif}: ${error}`);
+    }
+  }
+  return trivyGateStatus(code);
 }
 
 // Copies the closure into one directory: Trivy scans a single root, and skipping everything else in a shared store
@@ -119,8 +173,18 @@ export async function scanClosure(
 if (import.meta.main) {
   const [image, ...flags] = Bun.argv.slice(2);
   if (image === undefined || image.startsWith("-")) {
-    console.error("usage: bun scripts/security/trivy.ts <image> [--gate] [trivy image flags…]");
+    console.error(
+      "usage: bun scripts/security/trivy.ts <image> [--publish-sarif <file> | [--gate] [trivy image flags…]]"
+    );
     process.exit(2);
+  }
+  if (flags[0] === "--publish-sarif") {
+    const sarif = flags[1];
+    if (!sarif || flags.length !== 2) {
+      console.error("usage: bun scripts/security/trivy.ts <image> --publish-sarif <file>");
+      process.exit(2);
+    }
+    process.exit(await scanForPublish(image, sarif));
   }
   const expanded = flags.flatMap((f) => (f === "--gate" ? GATE_FLAGS : [f]));
   const code = await scanImage(image, expanded).exited;

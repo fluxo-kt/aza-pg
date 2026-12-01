@@ -577,11 +577,8 @@ jobs:
           accept-keywords: key
           accept-filenames: /docker-entrypoint-initdb.d
 
-      - name: Security scan (SARIF for GitHub Security)
-        continue-on-error: true # SARIF upload is informational; blocking gate is the next step
-        # Only CVEs a rebuild or update can fix: findings with no fix fill the Security tab with alerts nobody can act
-        # on. All severities stay, so a fixable MEDIUM still shows up as update work.
-        run: bun scripts/security/trivy.ts "$REGISTRY/$SCAN_REF" --quiet --format sarif --output trivy-results.sarif --ignore-unfixed
+      - name: Security scan (blocking on failures)
+        run: bun scripts/security/trivy.ts "$REGISTRY/$SCAN_REF" --publish-sarif trivy-results.sarif
 
       - name: Upload Trivy results to GitHub Security tab
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
@@ -590,10 +587,6 @@ jobs:
         with:
           sarif_file: "trivy-results.sarif"
           category: trivy-${{ matrix.arch }}
-
-      - name: Security scan (blocking on failures)
-        # The same scanner and flags as `bun run security:scan` (GATE_FLAGS in scripts/security/trivy.ts).
-        run: bun scripts/security/trivy.ts "$REGISTRY/$SCAN_REF" --gate
 
       - name: Capture security scan diagnostics on failure
         if: failure()

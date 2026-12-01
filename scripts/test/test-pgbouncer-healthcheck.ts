@@ -25,7 +25,7 @@ const image = resolveImageTag();
 const suffix = crypto.randomUUID().slice(0, 8);
 const POSTGRES_PASSWORD = `pg_${suffix}`;
 // ':' and '\' are the two characters .pgpass needs escaped; the rest of the stack must pass them through verbatim.
-const AUTH_PASS = `pgb:auth\\${suffix}`;
+const AUTH_PASS = String.raw`pgb:auth\:@&'rd$ *%${suffix}`;
 // Non-default, so a template or entrypoint that drops the variable shows PgBouncer's 200 instead.
 const MAX_CLIENT_CONN = "37";
 // Renamed, because the stack's .env offers POSTGRES_USER: init through the stack's pg_hba.conf, the healthcheck that
@@ -168,7 +168,13 @@ try {
     }
   });
 
-  await step("auth_user with ':' and '\\' in its password logs in from .pgpass", async () => {
+  await step("auth_user logs in with the expected .pgpass escaping", async () => {
+    // Login alone also accepts unnecessary escapes, so check the bytes the entrypoint actually wrote.
+    const pgpass = await stage.compose("exec", "-T", "pgbouncer", "cat", "/tmp/.pgpass").text();
+    const expected = String.raw`localhost:6432:postgres:pgbouncer_auth:pgb\:auth\\\:@&'rd$ *%${suffix}`;
+    if (!pgpass.split("\n").includes(expected)) {
+      throw new Error(".pgpass must escape only colons and backslashes in the password");
+    }
     // No PGPASSWORD: libpq must read the entrypoint's escaped /tmp/.pgpass line back to the original password.
     await sqlOk(pgbouncer, "SELECT 1", {
       host: "localhost",

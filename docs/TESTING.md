@@ -460,6 +460,8 @@ The extension catalogue is the generated table in [EXTENSIONS.md](EXTENSIONS.md)
 
 `SUITES` in `scripts/test-all.ts` is the only list of Docker suites; each suite belongs to one group. CI, publish and the manual build workflow run suites only as `bun scripts/test-all.ts --group <group> --image <ref>`.
 
+When the local default image does not ship the major-upgrade machinery, the runner rebuilds a missing or stale migration image before starting suites that need it. A custom image selected with `--image` must provide its matching variant under the same tag with `-major-upgrade` appended.
+
 ```bash
 bun run test                                  # every routine group against the local build (aza-pg:pg18)
 bun run test:all                              # build + validate:all + every routine group

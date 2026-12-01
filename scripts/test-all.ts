@@ -32,6 +32,7 @@ import {
 } from "./utils/docker";
 import { DEFAULT_TEST_IMAGE } from "./test/image-resolver";
 import { staleImageReason } from "./nix/image-inputs";
+import { MANIFEST_METADATA } from "./extensions/manifest-data";
 
 export const GROUPS = ["extensions", "security", "stacks", "features", "regression"] as const;
 export type Group = (typeof GROUPS)[number];
@@ -42,6 +43,8 @@ export interface Suite {
   group: Group;
   args?: string[];
 }
+
+const MAJOR_UPGRADE_SUITE = "scripts/test/test-major-upgrade.ts";
 
 export const SUITES: Suite[] = [
   { path: "scripts/docker/test-image.ts", group: "extensions" },
@@ -64,7 +67,7 @@ export const SUITES: Suite[] = [
   { path: "scripts/test/test-backup-restore.ts", group: "features" },
   { path: "scripts/test/test-negative-scenarios.ts", group: "features" },
   { path: "scripts/test/test-data-dir-lock.ts", group: "features" },
-  { path: "scripts/test/test-major-upgrade.ts", group: "features" },
+  { path: MAJOR_UPGRADE_SUITE, group: "features" },
   { path: "scripts/test/test-pg-cron-postgres-db.ts", group: "features" },
   { path: "scripts/test/test-pgflow.ts", group: "features" },
   { path: "scripts/test/test-pgflow-upgrade.ts", group: "features" },
@@ -330,6 +333,29 @@ async function main(): Promise<void> {
   if (stale !== null) {
     console.error(stale);
     process.exit(1);
+  }
+  if (
+    image === DEFAULT_TEST_IMAGE &&
+    !MANIFEST_METADATA.shipMajorUpgrade &&
+    queue.some((suite) => suite.path === MAJOR_UPGRADE_SUITE)
+  ) {
+    const variant = `${image}-major-upgrade`;
+    const exists =
+      Bun.spawnSync(["docker", "image", "inspect", variant], {
+        stdout: "ignore",
+        stderr: "ignore",
+      }).exitCode === 0;
+    if (!exists || (await staleImageReason(variant)) !== null) {
+      const build = Bun.spawn(
+        ["bun", "scripts/nix/build-image.ts", "--major-upgrade", "--tag", variant],
+        {
+          cwd: ROOT,
+          stdout: "inherit",
+          stderr: "inherit",
+        }
+      );
+      if ((await build.exited) !== 0) process.exit(1);
+    }
   }
   const orphans = await sweepOrphanedTestResources();
   if (orphans.found.length > 0)

@@ -9,15 +9,14 @@
 #
 # PIPELINE STRUCTURE:
 # ------------------
-# 1. lint-workflows - Workflow syntax/expression validation
-# 2. validate       - bun run validate:all (static checks, unit tests, shell/YAML lint), repo health
+# 1. validate       - bun run validate:all (static checks, unit tests, workflow/shell/YAML lint), repo health
+# 2. lint-workflows - Workflow lint for PRs from dev, where the full lane is skipped
 # 3. build          - Build the image unless actions/cache already holds one with its image-input key
 # 4. test           - One job per suite group of scripts/test-all.ts (the only list of Docker suites)
 # 5. ci-complete    - Final gate, summary
 #
 # PARALLELIZATION:
 # ---------------
-# - lint-workflows runs first, then validate
 # - build depends on validate
 # - test-* jobs run in parallel after build completes
 # - ci-complete waits for all tests
@@ -65,6 +64,7 @@ jobs:
   # ==========================================================================
   lint-workflows:
     name: Lint Workflows
+    if: github.event_name == 'pull_request' && github.head_ref == 'dev'
     runs-on: ubuntu-26.04
     timeout-minutes: 2
 
@@ -91,7 +91,6 @@ jobs:
   validate:
     name: Validate & Unit Tests
     runs-on: ubuntu-26.04
-    needs: lint-workflows
     timeout-minutes: 3
     # Skip pull_request events from dev branch (push trigger already handles dev)
     if: github.event_name != 'pull_request' || github.head_ref != 'dev'
@@ -236,16 +235,14 @@ jobs:
   ci-complete:
     name: CI Complete
     runs-on: ubuntu-26.04
-    needs: [lint-workflows, validate, build, test]
+    needs: [validate, build, test]
     timeout-minutes: 1
-    # Skipped only where validate is skipped on purpose (a PR from dev; the push run checks dev). Keying on the event,
-    # not on validate's result, keeps the gate running when a failed lint-workflows is what skipped validate.
+    # PRs from dev run lint only. Every prerequisite must succeed on the full CI route.
     if: always() && !(github.event_name == 'pull_request' && github.head_ref == 'dev')
 
     steps:
       - name: Check all jobs status
         env:
-          LINT_WORKFLOWS: ${{ needs.lint-workflows.result }}
           VALIDATE: ${{ needs.validate.result }}
           BUILD: ${{ needs.build.result }}
           TEST: ${{ needs.test.result }}
@@ -256,18 +253,14 @@ jobs:
             echo ""
             echo "| Job | Result |"
             echo "|-----|--------|"
-            echo "| Lint Workflows | $LINT_WORKFLOWS |"
             echo "| Validate | $VALIDATE |"
             echo "| Build | $BUILD |"
             echo "| Test (all groups) | $TEST |"
           } >> "$GITHUB_STEP_SUMMARY"
-          # A failed or cancelled job fails the gate; skipped jobs do not.
-          for result in "$LINT_WORKFLOWS" "$VALIDATE" "$BUILD" "$TEST"; do
-            case "$result" in
-              failure | cancelled)
-                echo "::error::A CI job ended with: $result"
-                exit 1
-                ;;
-            esac
+          for job in VALIDATE BUILD TEST; do
+            if [ "${!job}" != success ]; then
+              echo "::error::$job ended with: ${!job}"
+              exit 1
+            fi
           done
           echo "✅ All CI checks passed!"

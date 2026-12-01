@@ -35,6 +35,17 @@
             # there need a REINDEX).
             overlays = [
               (final: prev: {
+                # Keep the LTS security patch current while nixpkgs still ships 3.5.9.
+                openssl_3_5 = let version = "3.5.10"; in
+                  assert nixpkgs.lib.versionOlder prev.openssl_3_5.version version;
+                  prev.openssl_3_5.overrideAttrs {
+                    inherit version;
+                    # The normal fetchurl links OpenSSL. Its source must enter the store before that tool can build.
+                    src = builtins.fetchurl {
+                      url = "https://github.com/openssl/openssl/releases/download/openssl-${version}/openssl-${version}.tar.gz";
+                      sha256 = "sha256-gJxzAi372l3HxsaQjLg41Zy7rOYcAvTmtcvws8RWygM=";
+                    };
+                  };
                 groonga = prev.groonga.overrideAttrs (o: {
                   buildInputs = nixpkgs.lib.subtractLists [ prev.kytea prev.mecab ] o.buildInputs;
                   nativeBuildInputs = nixpkgs.lib.remove prev.mecab o.nativeBuildInputs;

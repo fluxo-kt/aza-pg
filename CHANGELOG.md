@@ -12,6 +12,7 @@ Development tooling, test infrastructure, and CI/CD changes are noted briefly if
 
 ### Security
 
+- **OpenSSL 3.5.9 → 3.5.10** fixes TLS 1.3 key-share bounds checks, X.509 certificate and revocation-list handling, and defects in QUIC, DANE, CMS, and the AES-SIV and AES-GCM-SIV ciphers.
 - **zlib 1.3.2 → 1.4** fixes additional bounds-checking and uninitialized-memory bugs in compression and decompression. PostgreSQL, pgBackRest and Groonga link the new library. Gzip reads now return any data decoded before a read error, then report that error.
 
 ### Changed

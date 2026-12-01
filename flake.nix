@@ -179,32 +179,20 @@
           # images: those images bundle a distro (Alpine git, an old Go) whose fixable CVEs only upstream can rebuild
           # away, while these follow flake.lock, so every nixpkgs bump refreshes them. check-updates.ts compares each
           # version with its upstream release.
-          # Rebuild the checkers with the Go release that fixes CVE-2026-97054.
-          # Go's release compiler keeps its source bootstrap off the cold workflow lint path.
-          # Drop the override once nixpkgs ships Go 1.27.4 or later.
-          inherit (let
-            go = assert nixpkgs.lib.versionOlder pkgs.go_1_27.version "1.27.4";
-              pkgs.stdenvNoCC.mkDerivation (final: {
-                pname = "go-checker-compiler";
-                version = "1.27.4";
-                src = pkgs.fetchurl {
-                  url = "https://go.dev/dl/go${final.version}.linux-${pkgs.stdenv.hostPlatform.go.GOARCH}.tar.gz";
-                  sha256 = {
-                    aarch64-linux = "3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92";
-                    x86_64-linux = "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840";
-                  }.${system};
-                };
-                dontBuild = true;
-                dontFixup = true;
-                installPhase = ''mkdir -p "$out"; cp -a . "$out/"'';
-                passthru.CGO_ENABLED = 1;
-              });
-            buildGoModule = pkgs.buildGo127Module.override { inherit go; };
-          in {
-            actionlint = pkgs.actionlint.override { inherit buildGoModule; };
-            trivy = pkgs.trivy.override { buildGo127Module = buildGoModule; };
-          }) actionlint trivy;
-          inherit (pkgs) yamllint;
+          inherit (pkgs) actionlint yamllint;
+          trivy = let version = "0.77.0"; in
+            assert nixpkgs.lib.versionOlder pkgs.trivy.version version;
+            pkgs.trivy.overrideAttrs {
+              inherit version;
+              src = pkgs.fetchFromGitHub {
+                owner = "aquasecurity";
+                repo = "trivy";
+                tag = "v${version}";
+                hash = "sha256-ukyrvDvjTu9SZeP9dAX0EVPy/xwpcwg5mf5Os0Jzyi0=";
+              };
+              vendorHash = "sha256-khUhBngLiZwt1/BAe/55hodjbkRzvdued6FHdB6+uF8=";
+              ldflags = [ "-s" "-X=github.com/aquasecurity/trivy/pkg/version/app.ver=${version}" ];
+            };
         };
     in
     {

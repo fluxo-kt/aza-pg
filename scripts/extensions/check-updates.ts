@@ -20,6 +20,7 @@
 import { type } from "arktype";
 import { MANIFEST_ENTRIES, MANIFEST_METADATA } from "./manifest-data";
 import type { ManifestEntry } from "./manifest-data";
+import { workingTreeTrackedFiles } from "../utils/git-files";
 import { pinnedImages } from "../utils/stack-images";
 import { TOOLS, TOOL_NAMES, toolVersions } from "../nix/tools";
 
@@ -789,8 +790,7 @@ async function main() {
     }
   }
 
-  const tracked = (await Bun.$`git ls-files`.quiet().text()).split("\n").filter(Boolean);
-  for (const image of await pinnedImages(tracked)) {
+  for (const image of await pinnedImages(await workingTreeTrackedFiles())) {
     const upstream = IMAGE_SOURCES[image.repo];
     const pinnedIn = `pinned in ${image.files.join(", ")}`;
     if (image.tag === "") {

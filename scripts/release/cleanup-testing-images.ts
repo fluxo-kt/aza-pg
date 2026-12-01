@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import workflowConfig from "../../.github/workflow-config.json";
 import { error, success, info, warning } from "../utils/logger";
 import { getErrorMessage } from "../utils/errors";
+import { inspectRetainedVersions } from "./registry-retention";
 
 const testingPackage = `${workflowConfig.organization}/${workflowConfig.testingImageName}`;
 const productionPackage = `${workflowConfig.organization}/${workflowConfig.productionImageName}`;
@@ -63,7 +64,7 @@ Selection modes (mutually exclusive):
   --tags TAG1,TAG2      Delete the versions carrying these tags (name every alias)
   --older-than N        Delete versions older than N days (use literal 0 to delete all)
                         Includes untagged orphans (arch manifests, SBOMs, attestations)
-  --keep-last N         Keep N newest tagged versions; prune older untagged versions by age
+  --keep-last N         Keep N newest tagged versions plus their manifest dependencies
 
 Common options:
   --repository REPO     Target testing package (default: ${testingPackage})
@@ -72,8 +73,8 @@ Common options:
   --continue-on-error   Continue after individual failures; rate limiting still stops the sweep
   --help                Show this help
 
-Age-based cleanup is for disposable packages. A version's age does not tell you
-whether a newer image index or attestation still references it.
+Partial cleanup uses Docker Buildx and registry pull access to protect manifest
+dependencies and attestations. Run it while no other process writes to the package.
 
 Examples:
   # Delete specific tags (post-promotion cleanup)
@@ -206,7 +207,7 @@ type PackageResponse = { body: string } | { error: string; rateLimited: boolean 
 async function requestPackage(args: string[]): Promise<PackageResponse> {
   // The actual request tests credentials and scope. A separate auth status can succeed with insufficient scope.
   for (let attempt = 0; ; attempt++) {
-    const result = await $`gh api ${args}`.nothrow().quiet();
+    const result = await $`gh api --hostname github.com ${args}`.nothrow().quiet();
     if (result.exitCode === 0) return { body: result.stdout.toString() };
 
     const message = result.stderr.toString().trim() || `gh exited with status ${result.exitCode}`;
@@ -552,7 +553,7 @@ function filterVersionsByAge(versions: PackageVersion[], olderThanDays: number):
  * 3. Fewer tags than keepLast: Keep all tagged, delete untagged older than oldest tag
  * 4. Normal case: Delete excess tags + untagged older than oldest KEPT tag
  *
- * Age is a retention cutoff, not proof of an OCI dependency. Use this policy only with disposable packages.
+ * This cutoff selects candidates. Manifest references decide which candidates can be removed.
  */
 function filterVersionsForKeepLast(versions: PackageVersion[], keepLast: number): PackageVersion[] {
   // Case 1: keepLast=0 means delete everything
@@ -635,6 +636,27 @@ async function cleanup(options: CleanupRequest): Promise<void> {
     selected = filterVersionsByAge(versions, options.days);
   } else if (options.kind === "keep-last") {
     selected = filterVersionsForKeepLast(versions, options.count);
+  }
+  if (selected.length > 0 && selected.length < versions.length) {
+    const aliases = new Map(
+      versions.map((version) => [version.name, version.metadata.container.tags])
+    );
+    if (aliases.size !== versions.length) {
+      throw new Error(
+        "Duplicate manifest digests in the package inventory. Retry against a stable package."
+      );
+    }
+    const candidates = new Set(selected.map((version) => version.name));
+    const retained = await inspectRetainedVersions(
+      `${workflowConfig.registry}/${org}/${packageName}`,
+      aliases,
+      candidates
+    );
+    const prunable = selected.filter((version) => !retained.has(version.name));
+    const protectedCount = selected.length - prunable.length;
+    if (protectedCount > 0)
+      info(`Protected ${protectedCount} versions referenced by retained manifests`);
+    selected = prunable;
   }
   if (selected.length === 0) {
     success("No versions matched the cleanup request");

@@ -370,9 +370,7 @@ async function probeConfig(row: Row, seed: string, dir: string): Promise<void> {
   containers.add(name);
   try {
     const env = Object.entries(row.env ?? {}).flatMap(([k, v]) => ["-e", `${k}=${v}`]);
-    const result = await run([
-      "docker",
-      "run",
+    const args = [
       "--name",
       name,
       // Read-only sharing prevents probes from changing one another's cluster; -C allocates no shared buffers.
@@ -382,12 +380,25 @@ async function probeConfig(row: Row, seed: string, dir: string): Promise<void> {
       "none",
       ...row.docker,
       ...env,
-      ...(row.include === "/x.conf" ? ["-v", `${join(dir, "operator.conf")}:/x.conf:ro`] : []),
       IMAGE,
       ...(row.args ?? ["postgres"]),
       "-C",
       row.effective?.setting ?? "config_file",
-    ]);
+    ];
+    let result: Awaited<ReturnType<typeof run>>;
+    if (row.include === "/x.conf") {
+      // Copy the fixture into the stopped container before its shipped entrypoint runs. OrbStack can hold
+      // bind-mounted host tmpfs files open after container removal and unlink, exhausting shared scratch.
+      const created = await run(["docker", "create", ...args]);
+      if (created.code !== 0)
+        throw new Error(`cannot create configuration probe: ${created.stderr}`);
+      const copied = await run(["docker", "cp", join(dir, "operator.conf"), `${name}:/x.conf`]);
+      if (copied.code !== 0)
+        throw new Error(`cannot install operator configuration: ${copied.stderr}`);
+      result = await run(["docker", "start", "--attach", name]);
+    } else {
+      result = await run(["docker", "run", ...args]);
+    }
     let config: string | null = null;
     if (result.code === 0 && (row.exit ?? 0) === 0) {
       const copied = await run(["docker", "cp", `${name}:${AUTO_CONFIG_FILE}`, configFile]);

@@ -93,7 +93,6 @@ interface PackageVersion {
 
 interface TagInfo {
   tag: string;
-  versionId: number;
   createdAt: Date;
   ageDays: number;
 }
@@ -111,10 +110,10 @@ Usage:
 
 Selection modes (mutually exclusive):
   --list                Show tags with creation dates (+ untagged count)
-  --tags TAG1,TAG2      Delete the versions carrying these tags
+  --tags TAG1,TAG2      Delete the versions carrying these tags (name every alias)
   --older-than N        Delete versions older than N days (use literal 0 to delete all)
                         Includes untagged orphans (arch manifests, SBOMs, attestations)
-  --keep-last N         Keep N newest tags + their untagged dependencies
+  --keep-last N         Keep N newest tagged versions; prune older untagged versions by age
 
 Common options:
   --repository REPO     Target testing package (default: ${testingPackage})
@@ -472,25 +471,21 @@ async function deletePackageVersion(
 // Tag Selection Logic
 // ============================================================================
 
-function matchesPattern(tag: string, pattern: string): boolean {
-  const regexPattern = pattern.replace(/\*/g, ".*").replace(/\?/g, ".");
-  return new RegExp(`^${regexPattern}$`).test(tag);
-}
-
 function extractTagsWithMetadata(versions: PackageVersion[], pattern: string): TagInfo[] {
-  const now = new Date();
+  const glob = new Bun.Glob(pattern);
+  const now = Date.now();
   const tags: TagInfo[] = [];
 
   for (const version of versions) {
     if (!version.metadata?.container?.tags) continue;
 
     const createdAt = new Date(version.created_at);
-    const ageMs = now.getTime() - createdAt.getTime();
+    const ageMs = now - createdAt.getTime();
     const ageDays = ageMs / (1000 * 60 * 60 * 24); // Decimal days for precision
 
     for (const tag of version.metadata.container.tags) {
-      if (matchesPattern(tag, pattern)) {
-        tags.push({ tag, versionId: version.id, createdAt, ageDays });
+      if (glob.match(tag)) {
+        tags.push({ tag, createdAt, ageDays });
       }
     }
   }
@@ -498,42 +493,27 @@ function extractTagsWithMetadata(versions: PackageVersion[], pattern: string): T
   return tags;
 }
 
-/**
- * Find tags for deletion by exact name match (--tags mode only)
- * Searches all versions regardless of --pattern filter (pattern is for --list only)
- */
-function selectTagsForDeletion(versions: PackageVersion[], options: CleanupOptions): TagInfo[] {
-  if (!options.tags) {
-    return [];
-  }
+function selectVersionsByTag(versions: PackageVersion[], tags: string[]): PackageVersion[] {
+  const requested = new Set(tags);
+  const missing = new Set(requested);
+  const selected: PackageVersion[] = [];
 
-  const requestedSet = new Set(options.tags);
-  const found: TagInfo[] = [];
-
-  // Find version IDs for requested tags (exact name match)
   for (const version of versions) {
-    if (!version.metadata?.container?.tags) continue;
-    for (const tag of version.metadata.container.tags) {
-      if (requestedSet.has(tag)) {
-        found.push({
-          tag,
-          versionId: version.id,
-          createdAt: new Date(version.created_at),
-          ageDays: 0,
-        });
-      }
+    const aliases = version.metadata?.container?.tags ?? [];
+    if (!aliases.some((tag) => requested.has(tag))) continue;
+
+    // GHCR deletes the whole version by ID. Authorize every alias before the first deletion.
+    if (aliases.some((tag) => !requested.has(tag))) {
+      throw new Error(
+        `Version ${version.id} is shared by ${aliases.join(", ")}. To delete it, explicitly select all those tags.`
+      );
     }
+    for (const tag of aliases) missing.delete(tag);
+    selected.push(version);
   }
 
-  // Warn about missing tags
-  const foundSet = new Set(found.map((t) => t.tag));
-  for (const requested of options.tags) {
-    if (!foundSet.has(requested)) {
-      warning(`Tag not found: ${requested}`);
-    }
-  }
-
-  return found;
+  for (const tag of missing) warning(`Tag not found: ${tag}`);
+  return selected;
 }
 
 // ============================================================================
@@ -600,6 +580,7 @@ async function deleteVersions(
   org: string,
   packageName: string,
   versionsToDelete: PackageVersion[],
+  inventorySize: number,
   options: CleanupOptions
 ): Promise<void> {
   // Sort by creation date (oldest first) so if GHCR's "last version protection"
@@ -614,8 +595,7 @@ async function deleteVersions(
   const failures: Array<{ name: string; error: string }> = [];
 
   for (const version of sortedVersions) {
-    // Use first tag as identifier, or digest/name for untagged versions
-    const identifier = version.metadata?.container?.tags?.[0] || version.name;
+    const identifier = version.metadata?.container?.tags?.join(", ") || version.name;
 
     try {
       await deletePackageVersion(org, packageName, version.id, identifier, options.dryRun);
@@ -629,10 +609,10 @@ async function deleteVersions(
       // Detect case 1: this is the last version we're trying to delete AND all prior succeeded
       if (errMessage.includes("LAST_VERSION_PROTECTED")) {
         const processedCount = successCount + retainedCount + failureCount;
-        const thisIsLastInList = versionsToDelete.length - processedCount === 1;
+        const thisIsLastInPackage = inventorySize - processedCount === 1;
         const allPriorSucceeded = failureCount === 0;
 
-        if (thisIsLastInList && allPriorSucceeded) {
+        if (thisIsLastInPackage && allPriorSucceeded) {
           // All other deletions succeeded, only this last one failed → GHCR protection
           info(`Retained: ${identifier} (last version cannot be deleted - GHCR limitation)`);
           retainedCount++;
@@ -688,8 +668,8 @@ async function deleteVersions(
     summary.push("### 🧹 Cleanup Results\n");
     summary.push(`| Metric | Count |`);
     summary.push(`|--------|-------|`);
-    summary.push(`| Versions to delete | ${versionsToDelete.length} |`);
-    summary.push(`| Versions deleted | ${successCount} |`);
+    summary.push(`| Versions selected | ${versionsToDelete.length} |`);
+    summary.push(`| Versions deleted | ${options.dryRun ? 0 : successCount} |`);
     if (retainedCount > 0) {
       summary.push(`| Retained (GHCR limit) | ${retainedCount} |`);
     }
@@ -809,173 +789,25 @@ async function cleanup(options: CleanupOptions): Promise<void> {
 
   info(`Found ${versions.length} package version${versions.length !== 1 ? "s" : ""}${countDetail}`);
 
-  // Handle --older-than N (includes untagged versions for proper cleanup)
-  // CRITICAL FIX: Previously only processed tagged versions, leaving orphans
-  if (options.olderThan !== undefined) {
-    if (options.olderThan === 0) {
-      // Delete ALL versions
-      info(
-        `Deleting ALL ${versions.length} version${versions.length !== 1 ? "s" : ""} (--older-than 0)`
-      );
-      await deleteVersions(org, packageName, versions, options);
-    } else {
-      // Delete versions older than N days (tagged + untagged)
-      const versionsToDelete = filterVersionsByAge(versions, options.olderThan);
-      if (versionsToDelete.length === 0) {
-        success(
-          `No versions older than ${options.olderThan} day${options.olderThan !== 1 ? "s" : ""}`
-        );
-        return;
-      }
-      const taggedDelCount = versionsToDelete.filter(
-        (v) => v.metadata?.container?.tags?.length
-      ).length;
-      const untaggedDelCount = versionsToDelete.length - taggedDelCount;
-      const delDetail =
-        untaggedDelCount > 0
-          ? ` (${taggedDelCount} tagged, ${untaggedDelCount} untagged/orphaned)`
-          : "";
-      info(
-        `Deleting ${versionsToDelete.length} version${versionsToDelete.length !== 1 ? "s" : ""} older than ${options.olderThan} day${options.olderThan !== 1 ? "s" : ""}${delDetail}`
-      );
-      await deleteVersions(org, packageName, versionsToDelete, options);
-    }
-    return;
-  }
-
-  // Handle --keep-last N (includes untagged versions for proper cleanup)
-  // CRITICAL FIX: Previously only processed tagged versions, leaving orphans
-  if (options.keepLast !== undefined) {
-    const versionsToDelete = filterVersionsForKeepLast(versions, options.keepLast);
-    if (versionsToDelete.length === 0) {
-      const tagCount = versions.filter((v) => v.metadata?.container?.tags?.length).length;
-      success(
-        `All ${tagCount} tagged version${tagCount !== 1 ? "s" : ""} within keep-last ${options.keepLast} limit`
-      );
-      return;
-    }
-    const taggedDelCount = versionsToDelete.filter(
-      (v) => v.metadata?.container?.tags?.length
-    ).length;
-    const untaggedDelCount = versionsToDelete.length - taggedDelCount;
-    const delDetail =
-      untaggedDelCount > 0
-        ? ` (${taggedDelCount} tagged, ${untaggedDelCount} untagged/orphaned)`
-        : "";
-    info(
-      `Deleting ${versionsToDelete.length} version${versionsToDelete.length !== 1 ? "s" : ""} (keeping ${options.keepLast} newest tagged)${delDetail}`
-    );
-    await deleteVersions(org, packageName, versionsToDelete, options);
-    return;
-  }
-
-  // Extract tags matching pattern (for --tags and --list modes)
-  const allTags = extractTagsWithMetadata(versions, options.pattern);
-
-  if (allTags.length === 0) {
-    info(`No tags matching pattern "${options.pattern}" found`);
-    return;
-  }
-
-  info(
-    `Found ${allTags.length} tag${allTags.length !== 1 ? "s" : ""} matching "${options.pattern}"`
-  );
-
-  // List mode - show all tags and exit
   if (options.listOnly) {
-    printTagList(allTags, untaggedCount);
+    printTagList(extractTagsWithMetadata(versions, options.pattern), untaggedCount);
     return;
   }
 
-  // Handle --tags mode (specific tag deletion)
+  let selected = versions;
   if (options.tags) {
-    const toDelete = selectTagsForDeletion(versions, options);
-    if (toDelete.length === 0) {
-      success("No tags to delete");
-      return;
-    }
-    info(`Deleting ${toDelete.length} specified tag${toDelete.length !== 1 ? "s" : ""}`);
-
-    // Delete specified tags
-    let successCount = 0;
-    let failureCount = 0;
-    const failures: Array<{ tag: string; error: string }> = [];
-
-    for (const tagInfo of toDelete) {
-      try {
-        await deletePackageVersion(
-          org,
-          packageName,
-          tagInfo.versionId,
-          tagInfo.tag,
-          options.dryRun
-        );
-        successCount++;
-      } catch (err) {
-        const errMessage = getErrorMessage(err);
-        error(`Failed to delete ${tagInfo.tag}: ${errMessage}`);
-
-        if (Bun.env.GITHUB_ACTIONS === "true") {
-          console.log(`::error::Failed to delete tag ${tagInfo.tag}: ${errMessage}`);
-        }
-
-        failureCount++;
-        failures.push({ tag: tagInfo.tag, error: errMessage });
-
-        if (!options.continueOnError) {
-          process.exit(1);
-        }
-      }
-    }
-
-    // Summary
-    console.log("");
-
-    if (options.dryRun) {
-      success(`[DRY RUN] Would delete ${toDelete.length} tag${toDelete.length !== 1 ? "s" : ""}`);
-    } else if (failureCount === 0) {
-      success(`Deleted ${successCount} tag${successCount !== 1 ? "s" : ""}`);
-    } else {
-      success(
-        `Deleted ${successCount} of ${toDelete.length} tag${toDelete.length !== 1 ? "s" : ""}`
-      );
-      error(`Failed to delete ${failureCount} tag${failureCount !== 1 ? "s" : ""}:`);
-      for (const f of failures) {
-        error(`  - ${f.tag}: ${f.error}`);
-      }
-    }
-
-    // Write to GitHub Actions step summary
-    if (Bun.env.GITHUB_ACTIONS === "true" && Bun.env.GITHUB_STEP_SUMMARY) {
-      const summary: string[] = [];
-      summary.push("### 🧹 Cleanup Results\n");
-      summary.push(`| Metric | Count |`);
-      summary.push(`|--------|-------|`);
-      summary.push(`| Tags to delete | ${toDelete.length} |`);
-      summary.push(`| Tags deleted | ${successCount} |`);
-      summary.push(`| Failed | ${failureCount} |`);
-      if (options.dryRun) {
-        summary.push(`\n**Mode**: Dry run (no actual deletions)`);
-      }
-      if (failureCount > 0) {
-        summary.push(`\n**Failed tags**:`);
-        for (const f of failures) {
-          summary.push(`- \`${f.tag}\`: ${f.error}`);
-        }
-      }
-      summary.push("");
-
-      try {
-        await appendToGitHubSummary(summary.join("\n") + "\n");
-      } catch {
-        // Ignore summary write errors
-      }
-    }
-
-    if (failureCount > 0 && !options.continueOnError) {
-      process.exit(1);
-    }
+    selected = selectVersionsByTag(versions, options.tags);
+  } else if (options.olderThan) {
+    selected = filterVersionsByAge(versions, options.olderThan);
+  } else if (options.keepLast) {
+    selected = filterVersionsForKeepLast(versions, options.keepLast);
   }
+  if (selected.length === 0) {
+    success("No versions matched the cleanup request");
+    return;
+  }
+  info(`Selected ${selected.length} of ${versions.length} package versions`);
+  await deleteVersions(org, packageName, selected, versions.length, options);
 }
 
 // ============================================================================

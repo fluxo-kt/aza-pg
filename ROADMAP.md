@@ -33,6 +33,10 @@ Use a stable TimescaleDB release with that fix, or backport the verified support
 
 ## Low
 
+### The Mac Nix container's build tmpfs has no bound
+
+- [ ] **Bound the `/nix/var/nix/builds` tmpfs in `scripts/nix/nix.ts`'s Mac container.** It has no `size=` and the container no `--memory`, so one build may hold half the Docker VM's memory (16 GB of OrbStack's 32 GB on the owner's Mac) in RAM, on a Mac whose memory pressure caused a watchdog panic on 2026-12-02. tmpfs pages are charged to the container's cgroup (1 GB written raised `memory.current` by 1 GB of `shmem`, measured in a `nixos/nix` 2.35 container, 2026-12-02), so a `size=` alone, set without `--memory`, bounds RAM, while a `--memory` cap below the largest build plus its compilers would OOM-kill the build instead of failing with ENOSPC; a cap must be compilers plus the tmpfs size. CI is unaffected (native Nix).
+
 ### Two replica containers cloning onto one empty volume at once
 
 - [ ] **Replay interrupted replica bootstrap at the shared-volume handoff.** Candidate follow-up to the shared-volume clone race. Compare the planned two-container proof with controlled interruption and restart at lock acquisition, backup completion and handoff to PostgreSQL. The operator-visible history should distinguish a usable replica, a recoverable partial clone and an explicit refusal. A scripted process or boundary fake can make the order repeatable. Real disposable containers and a volume must retain coverage of flock, `pg_basebackup`, filesystem state and recovery semantics. Source: [Deterministic Simulation Testing](https://martinfowler.com/articles/deterministic-simulation-testing.html). Vault: `06-topics/programming/Replay fault interleavings by controlling when effects become visible.md`.

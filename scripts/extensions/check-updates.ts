@@ -529,9 +529,8 @@ async function checkExtensionUpdates(
  * files that pin it, so nothing else would ever report one as outdated; each is checked like an extension against
  * the GitHub repository whose release tags name its versions. Docker image names do not say which repository that
  * is, hence this table. Wrapper releases can lag published images: `tags` selects the registry in that case.
- * An image missing from it is reported as "could not check", never skipped. `tagPrefix` is
- * what the repository puts before the image tag: Grafana tags images 13.2.3 but releases v13.2.3, and comparing
- * the bare form picks up Grafana's old unprefixed tags instead.
+ * An image missing from it is reported as "could not check", never skipped. Use registry tags when a release has
+ * several image variants. The pinned tag's shape keeps the check on the selected variant.
  */
 /**
  * How to find each pinned image's upstream releases. `branch` and `base` cover a pin on upstream's own unreleased build
@@ -542,7 +541,7 @@ async function checkExtensionUpdates(
  */
 const IMAGE_SOURCES: Record<
   string,
-  { repository: string; tagPrefix?: string; tags?: "registry"; branch?: string; base?: string }
+  { repository: string; tags?: "registry"; branch?: string; base?: string }
 > = {
   // Local Nix: its tag must equal CI's (the nix_version in install-nix-action's install-nix.sh), see /update.
   "nixos/nix": { repository: "https://github.com/NixOS/nix", tags: "registry" },
@@ -563,7 +562,7 @@ const IMAGE_SOURCES: Record<
     repository: "https://github.com/prometheus-community/postgres_exporter",
   },
   "prom/prometheus": { repository: "https://github.com/prometheus/prometheus" },
-  "grafana/grafana": { repository: "https://github.com/grafana/grafana", tagPrefix: "v" },
+  "grafana/grafana": { repository: "https://github.com/grafana/grafana", tags: "registry" },
 };
 
 const RegistryTagList = type({ tags: "string[] | null" });
@@ -833,13 +832,12 @@ async function main() {
       results.push({ ...update, files: image.files, notes: `${update.notes} (${pinnedIn})` });
       continue;
     }
-    const prefix = upstream.tagPrefix ?? "";
     const onBranch = upstream.branch !== undefined && image.tag === upstream.branch;
     if (onBranch && upstream.base === undefined)
       throw new Error(
         `IMAGE_SOURCES["${image.repo}"]: a branch pin needs base (the release it is newer than)`
       );
-    const compared = onBranch ? upstream.base! : `${prefix}${image.tag}`;
+    const compared = onBranch ? upstream.base! : image.tag;
     const update = await checkExtensionUpdates({
       name: image.repo,
       source: { type: "git", repository: upstream.repository, tag: compared },

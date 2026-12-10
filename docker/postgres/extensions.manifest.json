@@ -889,7 +889,12 @@
     {
       "name": "timescaledb",
       "nix": {
-        "package": "timescaledb"
+        "package": "timescaledb",
+        "pgMajors": [
+          16,
+          17,
+          18
+        ]
       },
       "kind": "extension",
       "soFileName": "timescaledb.so",

@@ -931,7 +931,7 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
   },
   {
     name: "timescaledb",
-    nix: { package: "timescaledb" },
+    nix: { package: "timescaledb", pgMajors: [16, 17, 18] },
     kind: "extension",
     soFileName: "timescaledb.so",
     category: "timeseries",

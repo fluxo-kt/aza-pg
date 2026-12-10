@@ -186,7 +186,10 @@ test("the previous release's cluster is upgraded at start, refused where it must
   if (sameMajorLibraryMismatch) {
     // Test the real minor upgrade on a copy before removing the versioned extension from the synthetic transfer.
     // pg_upgrade must resolve the old library name, which a minor release intentionally replaces.
-    await onVolume(`mkdir -p ${dirname(newData)} && cp -a ${oldData} ${newData}`);
+    // The failed startup above can already have made the target directory. Copy its contents into the exact PGDATA.
+    await onVolume(
+      `mkdir -p ${newData} && rmdir ${newData} && cp -a ${oldData} ${newData} && test -s ${newData}/PG_VERSION`
+    );
     const minor = await start(
       IMAGE,
       [`PGDATA=${newData}`],

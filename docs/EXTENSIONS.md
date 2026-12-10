@@ -44,7 +44,7 @@ The tables below are generated from `extensions.manifest.json`. Columns indicate
 
 | Extension                                                                   | Version                                                                | Enabled by Default | Shared Preload | Documentation                                             | Notes                                                                  |
 | --------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------ | -------------- | --------------------------------------------------------- | ---------------------------------------------------------------------- |
-| [`vector (pgvector)`](https://github.com/pgvector/pgvector)                 | [v0.8.7](https://github.com/pgvector/pgvector/releases/tag/v0.8.7)     | Yes                | No             | [Docs](https://github.com/pgvector/pgvector#readme)       | Vector similarity search with IVF/HNSW indexes and distance operators. |
+| [`vector (pgvector)`](https://github.com/pgvector/pgvector)                 | [v1.0.0](https://github.com/pgvector/pgvector/releases/tag/v1.0.0)     | Yes                | No             | [Docs](https://github.com/pgvector/pgvector#readme)       | Vector similarity search with IVF/HNSW indexes and distance operators. |
 | [`vectorscale (pgvectorscale)`](https://github.com/timescale/pgvectorscale) | [0.9.1](https://github.com/timescale/pgvectorscale/releases/tag/0.9.1) | Yes                | No             | [Docs](https://github.com/timescale/pgvectorscale#readme) | DiskANN-inspired ANN index and quantization for pgvector embeddings.   |
 
 ### analytics
@@ -98,14 +98,14 @@ The tables below are generated from `extensions.manifest.json`. Columns indicate
 
 | Extension                                                    | Version                                                                 | Enabled by Default | Shared Preload | Documentation                                                              | Notes                                                               |
 | ------------------------------------------------------------ | ----------------------------------------------------------------------- | ------------------ | -------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| [`hypopg`](https://github.com/HypoPG/hypopg)                 | [1.4.5](https://github.com/HypoPG/hypopg/releases/tag/1.4.5)            | No                 | No             | [Docs](https://hypopg.readthedocs.io)                                      | Simulate hypothetical indexes for planner what-if analysis.         |
+| [`hypopg`](https://github.com/HypoPG/hypopg)                 | [1.4.6](https://github.com/HypoPG/hypopg/releases/tag/1.4.6)            | No                 | No             | [Docs](https://hypopg.readthedocs.io)                                      | Simulate hypothetical indexes for planner what-if analysis.         |
 | [`index_advisor`](https://github.com/supabase/index_advisor) | [v0.2.1](https://github.com/supabase/index_advisor/releases/tag/v0.2.1) | No                 | No             | [Docs](https://supabase.com/docs/guides/database/extensions/index_advisor) | Suggest indexes by pairing HypoPG simulations with cost heuristics. |
 
 ### quality
 
 | Extension                                                 | Version                                                                | Enabled by Default | Shared Preload | Documentation                                         | Notes                                                |
 | --------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------ | -------------- | ----------------------------------------------------- | ---------------------------------------------------- |
-| [`plpgsql_check`](https://github.com/okbob/plpgsql_check) | [v2.11.1](https://github.com/okbob/plpgsql_check/releases/tag/v2.11.1) | No                 | No             | [Docs](https://github.com/okbob/plpgsql_check#readme) | Static analyzer for PL/pgSQL functions and triggers. |
+| [`plpgsql_check`](https://github.com/okbob/plpgsql_check) | [v2.12.1](https://github.com/okbob/plpgsql_check/releases/tag/v2.12.1) | No                 | No             | [Docs](https://github.com/okbob/plpgsql_check#readme) | Static analyzer for PL/pgSQL functions and triggers. |
 
 ### queueing
 
@@ -126,7 +126,7 @@ The tables below are generated from `extensions.manifest.json`. Columns indicate
 
 | Extension                                          | Version                                                          | Enabled by Default | Shared Preload | Documentation                                     | Notes                                                           |
 | -------------------------------------------------- | ---------------------------------------------------------------- | ------------------ | -------------- | ------------------------------------------------- | --------------------------------------------------------------- |
-| [`pgroonga`](https://github.com/pgroonga/pgroonga) | [4.1.0](https://github.com/pgroonga/pgroonga/releases/tag/4.1.0) | No                 | No             | [Docs](https://pgroonga.github.io)                | Full-text search powered by Groonga for multilingual workloads. |
+| [`pgroonga`](https://github.com/pgroonga/pgroonga) | [4.1.1](https://github.com/pgroonga/pgroonga/releases/tag/4.1.1) | No                 | No             | [Docs](https://pgroonga.github.io)                | Full-text search powered by Groonga for multilingual workloads. |
 | [`rum`](https://github.com/postgrespro/rum)        | [1.3.15](https://github.com/postgrespro/rum/releases/tag/1.3.15) | No                 | No             | [Docs](https://github.com/postgrespro/rum#readme) | RUM GiST access method for ranked full-text search.             |
 
 ### security
@@ -142,8 +142,8 @@ The tables below are generated from `extensions.manifest.json`. Columns indicate
 
 | Extension                                                                 | Version                                                                        | Enabled by Default | Shared Preload | Documentation                                                           | Notes                                                                                                                 |
 | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ------------------ | -------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| [`timescaledb`](https://github.com/timescale/timescaledb)                 | [2.32.1](https://github.com/timescale/timescaledb/releases/tag/2.32.1)         | Yes                | Yes            | [Docs](https://docs.timescale.com/)                                     | Hypertables, compression, and continuous aggregates for time-series workloads. Full version, Timescale License (TSL). |
-| [`timescaledb_toolkit`](https://github.com/timescale/timescaledb-toolkit) | [1.29.0](https://github.com/timescale/timescaledb-toolkit/releases/tag/1.29.0) | No                 | No             | [Docs](https://github.com/timescale/timescaledb-toolkit/tree/main/docs) | Analytical hyperfunctions and sketches extending TimescaleDB.                                                         |
+| [`timescaledb`](https://github.com/timescale/timescaledb)                 | [2.32.3](https://github.com/timescale/timescaledb/releases/tag/2.32.3)         | Yes                | Yes            | [Docs](https://docs.timescale.com/)                                     | Hypertables, compression, and continuous aggregates for time-series workloads. Full version, Timescale License (TSL). |
+| [`timescaledb_toolkit`](https://github.com/timescale/timescaledb-toolkit) | [1.30.0](https://github.com/timescale/timescaledb-toolkit/releases/tag/1.30.0) | No                 | No             | [Docs](https://github.com/timescale/timescaledb-toolkit/tree/main/docs) | Analytical hyperfunctions and sketches extending TimescaleDB.                                                         |
 
 ### utilities
 

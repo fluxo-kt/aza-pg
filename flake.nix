@@ -8,6 +8,7 @@
     # extension locks (nix/extensions.nix picks nixpkgs' attribute first); a pure build fetches only pinned sources,
     # so each missing release is an input that flake.lock pins. Drop one once nixpkgs packages it.
     pgrx-0_19_2 = { url = "github:pgcentralfoundation/pgrx/v0.19.2"; flake = false; };
+    pgrx-0_19_5 = { url = "github:pgcentralfoundation/pgrx/v0.19.5"; flake = false; };
     # The official image's docker-entrypoint.sh (initdb, POSTGRES_* variables, /docker-entrypoint-initdb.d), which
     # our entrypoint sources.
     docker-library-postgres = { url = "github:docker-library/postgres"; flake = false; };
@@ -189,20 +190,7 @@
           # images: those images bundle a distro (Alpine git, an old Go) whose fixable CVEs only upstream can rebuild
           # away, while these follow flake.lock, so every nixpkgs bump refreshes them. check-updates.ts compares each
           # version with its upstream release.
-          inherit (pkgs) actionlint yamllint;
-          trivy = let version = "0.77.0"; in
-            assert nixpkgs.lib.versionOlder pkgs.trivy.version version;
-            pkgs.trivy.overrideAttrs {
-              inherit version;
-              src = pkgs.fetchFromGitHub {
-                owner = "aquasecurity";
-                repo = "trivy";
-                tag = "v${version}";
-                hash = "sha256-ukyrvDvjTu9SZeP9dAX0EVPy/xwpcwg5mf5Os0Jzyi0=";
-              };
-              vendorHash = "sha256-khUhBngLiZwt1/BAe/55hodjbkRzvdued6FHdB6+uF8=";
-              ldflags = [ "-s" "-X=github.com/aquasecurity/trivy/pkg/version/app.ver=${version}" ];
-            };
+          inherit (pkgs) actionlint trivy yamllint;
         };
     in
     {

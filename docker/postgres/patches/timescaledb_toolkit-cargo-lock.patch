@@ -1,6 +1,7 @@
+diff --git a/Cargo.lock b/Cargo.lock
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -309,7 +309,7 @@
+@@ -299,7 +299,7 @@
  dependencies = [
   "num-complex",
   "num-traits",
@@ -9,7 +10,7 @@
   "serde",
  ]
  
-@@ -1282,7 +1282,7 @@
+@@ -1274,7 +1274,7 @@
   "num-complex",
   "num-rational",
   "num-traits",
@@ -18,7 +19,7 @@
   "rand_distr 0.4.3",
   "simba",
   "typenum",
-@@ -1324,7 +1324,7 @@
+@@ -1316,7 +1316,7 @@
  checksum = "73f88a1307638156682bada9d7604135552957b7818057dcef22705b4d509495"
  dependencies = [
   "num-traits",
@@ -27,7 +28,7 @@
   "serde",
  ]
  
-@@ -1452,7 +1452,7 @@
+@@ -1444,7 +1444,7 @@
  checksum = "b7d950ca161dc355eaf28f82b11345ed76c6e1f6eb1f4f4479e0323b9e2fbd0e"
  dependencies = [
   "num-traits",
@@ -36,7 +37,7 @@
   "serde",
  ]
  
-@@ -1821,7 +1821,7 @@
+@@ -1813,7 +1813,7 @@
  dependencies = [
   "env_logger",
   "log",
@@ -45,7 +46,7 @@
  ]
  
  [[package]]
-@@ -1858,9 +1858,9 @@
+@@ -1850,9 +1850,9 @@
  
  [[package]]
  name = "rand"
@@ -57,7 +58,7 @@
  dependencies = [
   "libc",
   "rand_chacha 0.3.1",
-@@ -1922,7 +1922,7 @@
+@@ -1914,7 +1914,7 @@
  checksum = "32cb0b9bc82b0a0876c2dd994a7e7a2683d3e7390ca40e6886785ef0c7e3ee31"
  dependencies = [
   "num-traits",
@@ -66,7 +67,7 @@
  ]
  
  [[package]]
-@@ -2280,7 +2280,7 @@
+@@ -2267,7 +2267,7 @@
   "approx",
   "nalgebra",
   "num-traits",

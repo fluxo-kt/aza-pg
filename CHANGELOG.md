@@ -10,13 +10,22 @@ Development tooling, test infrastructure, and CI/CD changes are noted briefly if
 
 ## [Unreleased]
 
+### Breaking
+
+- **vector 0.8.7 → 1.0.0** enables iterative HNSW scans by default and changes the default IVFFlat probes to `sqrt(lists)`. Before upgrading, move distance filters outside a materialized nearest-neighbor query or set `hnsw.iterative_scan = off` if those filters need the previous behavior. Set `ivfflat.probes = 1` to restore the previous IVFFlat default. The release adds asynchronous index reads, index vacuum progress, sparse-vector dimensions and scan settings in `EXPLAIN (SETTINGS)`. It fixes parallel index builds on broken HOT chains, approximate index ordering for NaN distances, scans without a limit, and HNSW scan errors during vacuuming. See [the upstream upgrade notes](https://github.com/pgvector/pgvector/tree/v1.0.0#10).
+
 ### Security
 
+- **hypopg 1.4.5 → 1.4.6** prevents hypothetical indexes from exposing protected data, fixes use after close in index size estimation, and clears hypothetical indexes on `DISCARD ALL`.
+- **timescaledb 2.32.1 → 2.32.3** checks ownership before hypertable creation and checks ownership or privileges before chunk operations, hypertable `TRUNCATE`, and continuous aggregate DDL. It blocks background jobs owned by a superuser in databases owned by a non-superuser. It also fixes snapshot races, job cancellation and update races, scheduler interference with database rename, tablespace changes and template copies, inserts with row triggers, missing constraints on continuous aggregates, nested subqueries, vectorized queries, gapfill duplicates under nondeterministic collations, histogram bucket validation and telemetry descriptor and memory handling.
 - **OpenSSL 3.5.9 → 3.5.10** fixes TLS 1.3 key-share bounds checks, X.509 certificate and revocation-list handling, and defects in QUIC, DANE, CMS, and the AES-SIV and AES-GCM-SIV ciphers.
 - **zlib 1.3.2 → 1.4** fixes additional bounds-checking and uninitialized-memory bugs in compression and decompression. PostgreSQL, pgBackRest and Groonga link the new library. Gzip reads now return any data decoded before a read error, then report that error.
 
 ### Changed
 
+- **pgroonga 4.1.0 → 4.1.1** adds the superuser setting `pgroonga.enable_plugins` to restrict the index `plugins` option. It improves generic-plan costing for plain comparisons and supports `pg_rewind` with its WAL resource manager. It fixes crashes, hangs, shutdown delays, interrupted rebuilds, WAL growth and recovery for crash-safe or replicated indexes, and invalid index-name reads in keyword extraction.
+- **plpgsql_check 2.11.1 → 2.12.1** keeps the executor's cached plans intact, checks dynamic SQL before execution, and extends injection checks to `COALESCE`, `CASE`, `NULLIF`, `GREATEST`, and `LEAST`. Passive checks roll back pragma-created objects and accept transaction control in inline code blocks. The profiler exposes branch coverage through `plpgsql_profiler_function_branches_tb` and reports raised errors as `int8[]`. Diagnostics point to malformed format strings, pragmas and options more accurately.
+- **timescaledb_toolkit 1.29.0 → 1.30.0** adopts pgrx 0.19.5 and adds `toolkit_experimental.get_toolkit_git_commit()`.
 - **xxHash 0.8.3 → 0.8.4** fixes unaligned reads under GCC strict aliasing and changes arm64 XXH3 to prefer NEON. Groonga links the new library.
 - **libsodium 1.0.22 stable-branch snapshot** moves from `dc7ca09` to `1e1fcb9`. This includes x86-64 assembly updates for control-flow enforcement. pgsodium links the new library.
 - **pgBackRest's `pg1-path` follows the image's data directory.** The image sets `PGBACKREST_PG1_PATH` to its PGDATA and the entrypoint to the data directory the server runs; the environment overrides a `pg1-path` in `pgbackrest.conf`, which is now ignored. Backups and `archive_command` then follow the next PostgreSQL major instead of the old cluster's path. With a custom `PGDATA`, also set `PGBACKREST_PG1_PATH` to it for `docker exec … pgbackrest` commands.
@@ -32,6 +41,7 @@ Development tooling, test infrastructure, and CI/CD changes are noted briefly if
 
 ### Compose deployments
 
+- **Grafana 13.3.2 → 13.4.0** in `deployments/phase1-single-vps` fixes CVE-2026-88965 and adds an optional series limit for the Prometheus datasource.
 - **`examples/backup/compose.yml` and the phase1 `pgbackrest.conf.example` no longer set `pg1-path`** (`/var/lib/postgresql/18/docker`): the image supplies it. A `PGBACKREST_PG1_PATH` left in your Compose environment overrides the image's and keeps pointing at the 18 path after a major upgrade: remove it.
 
 ## [v18.7-202611261839] - 2026-11-26

@@ -16,7 +16,7 @@
 import { dirname } from "node:path";
 import { $ } from "bun";
 import { afterAll, expect, test } from "bun:test";
-import { MANIFEST_METADATA } from "../extensions/manifest-data";
+import { MANIFEST_ENTRIES, MANIFEST_METADATA } from "../extensions/manifest-data";
 import { sqlOk } from "../utils/psql";
 import { TEST_SERVER_MEMORY, generateUniqueContainerName, waitForPostgres } from "../utils/docker";
 import { staleImageReason } from "../nix/image-inputs";
@@ -33,6 +33,16 @@ const BACKREST = [
   "PGBACKREST_ARCHIVE_TIMEOUT=15",
 ];
 const SECRET = "survives-the-upgrade";
+
+async function checkCompressedRows(container: string) {
+  expect(await sqlOk(container, "SELECT sum(v) FROM metrics")).toBe("5050");
+  expect(
+    await sqlOk(
+      container,
+      "SELECT bool_and(is_compressed) FROM timescaledb_information.chunks WHERE hypertable_name = 'metrics'"
+    )
+  ).toBe("t");
+}
 
 afterAll(async () => {
   for (const name of created) await $`docker rm -f -v ${name}`.nothrow().quiet();
@@ -142,6 +152,15 @@ test("the previous release's cluster is upgraded at start, refused where it must
   const oldEnv = [`PGDATA=${oldData}`, `PGBACKREST_PG1_PATH=${oldData}`, ...BACKREST];
   const old = await start(PREVIOUS, oldEnv);
   await waitForPostgres({ container: old, timeout: 120 });
+  const oldTimescaleVersion = await sqlOk(
+    old,
+    "SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'"
+  );
+  const timescaleSource = MANIFEST_ENTRIES.find(({ name }) => name === "timescaledb")?.source;
+  if (timescaleSource?.type !== "git")
+    throw new Error("Missing TimescaleDB release in the manifest");
+  const sameMajorLibraryMismatch =
+    oldMajor === major && oldTimescaleVersion !== timescaleSource.tag;
   await sqlOk(old, [
     "CREATE TABLE kept (v int)",
     "INSERT INTO kept VALUES (42)",
@@ -163,6 +182,29 @@ test("the previous release's cluster is upgraded at start, refused where it must
   await $`docker exec -u postgres ${old} mkdir -p /var/lib/postgresql/repo`.quiet();
   await pgbackrest(old, "stanza-create");
   await $`docker stop ${old}`.quiet();
+
+  if (sameMajorLibraryMismatch) {
+    // Test the real minor upgrade on a copy before removing the versioned extension from the synthetic transfer.
+    // pg_upgrade must resolve the old library name, which a minor release intentionally replaces.
+    await onVolume(`mkdir -p ${dirname(newData)} && cp -a ${oldData} ${newData}`);
+    const minor = await start(
+      IMAGE,
+      [`PGDATA=${newData}`],
+      [],
+      ["postgres", "-c", "archive_mode=off"]
+    );
+    await waitForPostgres({ container: minor, timeout: 120 });
+    expect(
+      await sqlOk(minor, "SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'")
+    ).toBe(timescaleSource.tag);
+    await checkCompressedRows(minor);
+    await $`docker stop ${minor}`.quiet();
+    await onVolume(`rm -r ${newData}`);
+    const source = await start(PREVIOUS, oldEnv);
+    await waitForPostgres({ container: source, timeout: 120 });
+    await sqlOk(source, ["DROP TABLE metrics", "DROP EXTENSION timescaledb"]);
+    await $`docker stop ${source}`.quiet();
+  }
 
   if (upgradeImage !== IMAGE) {
     const shipped = await stopped(await start(IMAGE));
@@ -271,13 +313,7 @@ SH
   await waitForPostgres({ container: upgraded, timeout: 180 });
   expect(await sqlOk(upgraded, "SELECT v FROM kept")).toBe("42");
   expect(await sqlOk(upgraded, "SHOW server_version_num")).toStartWith(String(major));
-  expect(await sqlOk(upgraded, "SELECT sum(v) FROM metrics")).toBe("5050");
-  expect(
-    await sqlOk(
-      upgraded,
-      "SELECT bool_and(is_compressed) FROM timescaledb_information.chunks WHERE hypertable_name = 'metrics'"
-    )
-  ).toBe("t");
+  if (!sameMajorLibraryMismatch) await checkCompressedRows(upgraded);
   expect(await sqlOk(upgraded, `SELECT decrypted_secret FROM vault.decrypted_secrets`)).toBe(
     SECRET
   );

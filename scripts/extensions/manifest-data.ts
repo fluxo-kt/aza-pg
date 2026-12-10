@@ -248,7 +248,7 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     source: {
       type: "git",
       repository: "https://github.com/pgvector/pgvector.git",
-      tag: "v0.8.7",
+      tag: "v1.0.0",
     },
     runtime: {
       sharedPreload: false,
@@ -402,7 +402,7 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     source: {
       type: "git",
       repository: "https://github.com/HypoPG/hypopg.git",
-      tag: "1.4.5",
+      tag: "1.4.6",
     },
     build: { type: "pgxs" },
     runtime: {
@@ -443,7 +443,7 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     source: {
       type: "git",
       repository: "https://github.com/okbob/plpgsql_check.git",
-      tag: "v2.11.1",
+      tag: "v2.12.1",
     },
     build: { type: "pgxs" },
     runtime: {
@@ -594,7 +594,7 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     source: {
       type: "git",
       repository: "https://github.com/pgroonga/pgroonga.git",
-      tag: "4.1.0",
+      tag: "4.1.1",
     },
     build: { type: "meson" },
     runtime: { sharedPreload: false, defaultEnable: false },
@@ -940,7 +940,7 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     source: {
       type: "git",
       repository: "https://github.com/timescale/timescaledb.git",
-      tag: "2.32.1",
+      tag: "2.32.3",
     },
     build: {
       type: "timescaledb",
@@ -960,13 +960,13 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     name: "timescaledb_toolkit",
     nix: { package: "timescaledb_toolkit", pgMajors: [16, 17, 18, 19] },
     kind: "extension",
-    soFileName: "timescaledb_toolkit-1.29.0.so",
+    soFileName: "timescaledb_toolkit-1.30.0.so",
     category: "timeseries",
     description: "Analytical hyperfunctions and sketches extending TimescaleDB.",
     source: {
       type: "git",
       repository: "https://github.com/timescale/timescaledb-toolkit.git",
-      tag: "1.29.0",
+      tag: "1.30.0",
     },
     build: {
       type: "cargo-pgrx",

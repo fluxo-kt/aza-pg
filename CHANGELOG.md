@@ -41,6 +41,7 @@ Development tooling, test infrastructure, and CI/CD changes are noted briefly if
 
 ### Compose deployments
 
+- **Phase 1 PostgreSQL health waits for the final server.** The Compose healthcheck and setup scripts use the image healthcheck so the temporary initialization server cannot mark PostgreSQL ready for PgBouncer or the exporters.
 - **Grafana 13.3.2 → 13.4.0** in `deployments/phase1-single-vps` fixes CVE-2026-88965 and adds an optional series limit for the Prometheus datasource.
 - **`examples/backup/compose.yml` and the phase1 `pgbackrest.conf.example` no longer set `pg1-path`** (`/var/lib/postgresql/18/docker`): the image supplies it. A `PGBACKREST_PG1_PATH` left in your Compose environment overrides the image's and keeps pointing at the 18 path after a major upgrade: remove it.
 

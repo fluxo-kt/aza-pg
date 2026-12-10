@@ -79,7 +79,7 @@ done
 test_section "3. PostgreSQL Tests"
 
 # Test 3.1: Connection
-if docker exec postgres pg_isready -U postgres &>/dev/null; then
+if docker exec postgres /usr/local/bin/healthcheck.sh &>/dev/null; then
     test_pass "PostgreSQL accepts connections"
 else
     test_fail "PostgreSQL not accepting connections"

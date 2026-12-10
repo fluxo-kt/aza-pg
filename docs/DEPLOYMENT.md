@@ -388,9 +388,8 @@ In Coolify UI, go to: Services → postgres → Logs → Execute Command
 Run these commands:
 
 ```bash
-# Check PostgreSQL is ready
-pg_isready
-# Expected: /var/run/postgresql:5432 - accepting connections
+# Check PostgreSQL has finished starting
+/usr/local/bin/healthcheck.sh
 
 # Check auto-config applied
 psql -U postgres -c "SHOW shared_buffers;"
@@ -406,7 +405,7 @@ psql -U postgres -c "SHOW random_page_cost;"
 **Bare VPS Alternative:**
 
 ```bash
-docker exec postgres pg_isready
+docker exec postgres /usr/local/bin/healthcheck.sh
 docker exec postgres psql -U postgres -c "SHOW shared_buffers;"
 docker exec postgres psql -U postgres -c "SHOW max_connections;"
 docker exec postgres psql -U postgres -c "SHOW random_page_cost;"
@@ -999,7 +998,7 @@ echo "Date: $(date)"
 echo ""
 
 echo "1. PostgreSQL Status"
-docker exec postgres pg_isready
+docker exec postgres /usr/local/bin/healthcheck.sh
 echo ""
 
 echo "2. Connection Count"

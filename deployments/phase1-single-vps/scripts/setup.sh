@@ -115,7 +115,7 @@ docker compose up -d
 # Step 8: Wait for PostgreSQL to be ready
 log_info "Waiting for PostgreSQL to start (max 60 seconds)..."
 for i in {1..60}; do
-    if docker exec postgres pg_isready -U postgres &>/dev/null; then
+    if docker exec postgres /usr/local/bin/healthcheck.sh &>/dev/null; then
         log_info "PostgreSQL is ready!"
         break
     fi

@@ -52,7 +52,7 @@ echo ""
 
 # Check 2: PostgreSQL health
 echo "2. PostgreSQL Status"
-if docker exec postgres pg_isready -U postgres &>/dev/null; then
+if docker exec postgres /usr/local/bin/healthcheck.sh &>/dev/null; then
     check_pass "PostgreSQL accepting connections"
 
     # Check version

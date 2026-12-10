@@ -22,15 +22,6 @@ disable=SC1091
 # DISABLED: Same rationale. Database auto-config paths are dynamic.
 disable=SC1090
 
-# Enable extended analysis for production scripts
-# (improves detection of edge cases and complex patterns)
-# Can be disabled per-script with `# shellcheck extended-analysis=false`
-# for auto-generated or very large (2000+ line) scripts
-enable-all-analyses=true
-
 # Sourcing preference: check sourced files even if not found
 # (useful for CI environments with mounted volumes)
 source-path=.
-
-# Color output when running interactively
-color=auto

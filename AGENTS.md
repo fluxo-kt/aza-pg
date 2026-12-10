@@ -103,7 +103,7 @@ bun run cleanup             # Reclaim aza-pg Docker artifacts (cleanup:dry to pr
 ## Gotchas
 
 - **auto_explain**: Module (shared_preload_libraries), NOT extension — NO CREATE EXTENSION needed
-- **Shell safety**: ALL RUN commands MUST use `set -euo pipefail` (not just `set -eu`)
+- **Shell safety**: ALL RUN commands MUST use `set -euo pipefail` (not just `set -eu`). In a pipeline, redirect normal `grep` output to `/dev/null` so a match cannot close the pipe early and fail the producer.
 - **Version changes**: Update `manifest-data.ts` (`source.tag`; `pgVersion` follows nixpkgs, `flake.nix` refuses a mismatch) → regenerate → rebuild. Regression expected files (`tests/regression/extensions/*/expected/basic.out`) hold no version strings — `scripts/docker/extension-version-check.ts` checks versions — so never add one
 - **PgBouncer .pgpass**: Escape ONLY ":" and "\\" (NOT "@" or "&")
 - **Tools vs extensions**: No CREATE EXTENSION on tools (pgbackrest, wal2json, pg_safeupdate)

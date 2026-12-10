@@ -103,7 +103,7 @@ export function generateHealthcheckScript(extensionsToEnable: ManifestEntry[]): 
 
   // Tier 2: Query Execution
   lines.push("# Tier 2: Query Execution Test");
-  lines.push("if ! psql -tAc 'SELECT 1' 2>/dev/null | grep -q '^1$'; then");
+  lines.push("if ! psql -tAc 'SELECT 1' 2>/dev/null | grep '^1$' >/dev/null; then");
   lines.push('    echo "FAIL: Database query execution failed" >&2');
   lines.push("    exit 1");
   lines.push("fi");
@@ -150,7 +150,7 @@ export function generateHealthcheckScript(extensionsToEnable: ManifestEntry[]): 
   lines.push(
     "        \"SELECT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_name = 'pg_aza_status')\" \\"
   );
-  lines.push('        2>/dev/null | grep -q "^t$"; then');
+  lines.push('        2>/dev/null | grep "^t$" >/dev/null; then');
   lines.push("        # Status table exists - get diagnostic info");
   lines.push("        STATUS_INFO=$(psql -tAc \\");
   lines.push(
@@ -178,7 +178,7 @@ export function generateHealthcheckScript(extensionsToEnable: ManifestEntry[]): 
   lines.push(
     "    \"SELECT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_name = 'pg_aza_status')\" \\"
   );
-  lines.push('    2>/dev/null | grep -q "^t$"; then');
+  lines.push('    2>/dev/null | grep "^t$" >/dev/null; then');
   lines.push("");
   lines.push("    INIT_STATUS=$(psql -tAc \\");
   lines.push('        "SELECT status FROM pg_aza_status ORDER BY init_timestamp DESC LIMIT 1" \\');

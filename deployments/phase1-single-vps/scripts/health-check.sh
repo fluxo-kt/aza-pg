@@ -200,19 +200,19 @@ echo ""
 
 # Check 12: Monitoring endpoints
 echo "12. Monitoring Endpoints"
-if curl -s http://localhost:9187/metrics | grep -q "pg_up"; then
+if curl -s http://localhost:9187/metrics | grep "pg_up" >/dev/null; then
     check_pass "postgres_exporter responding"
 else
     check_fail "postgres_exporter not responding"
 fi
 
-if curl -s http://localhost:9090/-/healthy | grep -q "Prometheus"; then
+if curl -s http://localhost:9090/-/healthy | grep "Prometheus" >/dev/null; then
     check_pass "Prometheus responding"
 else
     check_fail "Prometheus not responding"
 fi
 
-if curl -s http://localhost:3000/api/health | grep -q "ok"; then
+if curl -s http://localhost:3000/api/health | grep "ok" >/dev/null; then
     check_pass "Grafana responding"
 else
     check_fail "Grafana not responding"

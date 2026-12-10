@@ -33,6 +33,7 @@ Development tooling, test infrastructure, and CI/CD changes are noted briefly if
 
 ### Fixed
 
+- **Startup and health probes read their producer's full output.** A pattern match can no longer close the pipe early and turn a successful check into a failure under `pipefail`.
 - **Automatic major upgrades preserve files in a nonempty target and refuse to start after an interrupted transfer.** Keep both clusters and recover before clearing the pending marker named in the startup error. A finished upgrade can start even when the previous binaries cannot be reclaimed.
 - **An empty PGDATA beside another major's cluster no longer starts a new, empty database.** Starting an image of one major on a volume holding another major's cluster (`/var/lib/postgresql/<major>/docker`) ran initdb and served an empty database while the data sat unused beside it. The container now stops, naming the cluster it found; replicas stop the same way.
 

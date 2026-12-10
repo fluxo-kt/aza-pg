@@ -84,14 +84,14 @@ log_warn "Verify docker-compose.yml has no 'privileged: true' settings"
 log_info "4. Checking network exposure..."
 
 # 4.1: Verify PostgreSQL not exposed publicly
-if netstat -tuln 2>/dev/null | grep -q ":5432.*0.0.0.0"; then
+if netstat -tuln 2>/dev/null | grep ":5432.*0.0.0.0" >/dev/null; then
     log_error "PostgreSQL exposed on 0.0.0.0! Update docker-compose.yml to bind to 127.0.0.1"
 else
     log_info "PostgreSQL not publicly exposed (good)"
 fi
 
 # 4.2: Check PgBouncer exposure
-if netstat -tuln 2>/dev/null | grep -q ":6432.*0.0.0.0"; then
+if netstat -tuln 2>/dev/null | grep ":6432.*0.0.0.0" >/dev/null; then
     log_warn "PgBouncer exposed on 0.0.0.0. Consider restricting to localhost or Docker network."
 fi
 

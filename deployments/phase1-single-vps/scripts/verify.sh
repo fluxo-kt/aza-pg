@@ -69,7 +69,7 @@ test_section "2. Container Status"
 CONTAINERS=(postgres pgbouncer postgres-exporter pgbouncer-exporter prometheus grafana)
 
 for container in "${CONTAINERS[@]}"; do
-    if docker ps --format "{{.Names}}" | grep -q "^${container}$"; then
+    if docker ps --format "{{.Names}}" | grep "^${container}$" >/dev/null; then
         test_pass "Container '$container' running"
     else
         test_fail "Container '$container' not running"
@@ -105,7 +105,7 @@ fi
 EXTENSIONS=(pg_stat_statements auto_explain pgvector timescaledb pgaudit pgsodium)
 for ext in "${EXTENSIONS[@]}"; do
     if docker exec postgres psql -U postgres -d ${POSTGRES_DB:-main} -Atq -c \
-        "SELECT 1 FROM pg_available_extensions WHERE name='$ext';" | grep -q "1"; then
+        "SELECT 1 FROM pg_available_extensions WHERE name='$ext';" | grep "1" >/dev/null; then
         test_pass "Extension '$ext' available"
     else
         test_warn "Extension '$ext' not available"
@@ -156,35 +156,35 @@ fi
 test_section "5. Monitoring Tests"
 
 # Test 5.1: postgres_exporter
-if curl -s http://localhost:9187/metrics | grep -q "pg_up 1"; then
+if curl -s http://localhost:9187/metrics | grep "pg_up 1" >/dev/null; then
     test_pass "postgres_exporter reporting pg_up=1"
 else
     test_fail "postgres_exporter not reporting correctly"
 fi
 
 # Test 5.2: pgbouncer_exporter
-if curl -s http://localhost:9127/metrics | grep -q "pgbouncer"; then
+if curl -s http://localhost:9127/metrics | grep "pgbouncer" >/dev/null; then
     test_pass "pgbouncer_exporter responding"
 else
     test_fail "pgbouncer_exporter not responding"
 fi
 
 # Test 5.3: Prometheus
-if curl -s http://localhost:9090/-/healthy | grep -q "Prometheus"; then
+if curl -s http://localhost:9090/-/healthy | grep "Prometheus" >/dev/null; then
     test_pass "Prometheus healthy"
 else
     test_fail "Prometheus not healthy"
 fi
 
 # Test 5.4: Prometheus targets
-if curl -s http://localhost:9090/api/v1/targets | grep -q "postgres-exporter"; then
+if curl -s http://localhost:9090/api/v1/targets | grep "postgres-exporter" >/dev/null; then
     test_pass "Prometheus scraping postgres-exporter"
 else
     test_fail "Prometheus not scraping targets correctly"
 fi
 
 # Test 5.5: Grafana
-if curl -s http://localhost:3000/api/health | grep -q "ok"; then
+if curl -s http://localhost:3000/api/health | grep "ok" >/dev/null; then
     test_pass "Grafana API responding"
 else
     test_fail "Grafana not responding"
@@ -249,7 +249,7 @@ fi
 test_section "8. Security Tests"
 
 # Test 8.1: PostgreSQL not exposed publicly
-if netstat -tuln 2>/dev/null | grep -q ":5432.*0.0.0.0"; then
+if netstat -tuln 2>/dev/null | grep ":5432.*0.0.0.0" >/dev/null; then
     test_fail "PostgreSQL exposed on 0.0.0.0 (security risk!)"
 else
     test_pass "PostgreSQL not exposed publicly"

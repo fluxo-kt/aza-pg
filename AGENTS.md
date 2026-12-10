@@ -54,7 +54,6 @@ Before an update, read [.claude/commands/update.md](.claude/commands/update.md) 
 | `pg_plan_filter` | v1.0.0 supports PG18; preload library is `plan_filter` |
 | `citus`          | FAILS TO BUILD                                         |
 | `periods`        | OBSOLETE - now in PG18 core                            |
-| `pgvector`       | Still 0.8.x (0.9 NOT released)                         |
 | `pgrx`           | Requires Rust 1.88.0+ (v0.16.1)                        |
 
 ### Version String Formats

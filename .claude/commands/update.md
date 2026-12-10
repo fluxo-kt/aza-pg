@@ -777,7 +777,7 @@ Use the placement and category order in docs/CHANGELOG-RULES.md.
 - **pg_cron**: Fixed scheduled jobs failing silently when pg_cron.max_running_jobs limit was reached
 
 ### Changed (user-facing)
-- **pgvector 0.8.1 → 0.9.0**: New HNSW parameters (ef_search default changed from 40 to 100)
+- **vector 0.8.7 → 1.0.0**: Adds sparse-vector dimensions and vacuum progress for vector indexes
 - **TimescaleDB 2.24.0**: 4-5× faster recompression
 
 ### Added
@@ -865,7 +865,7 @@ what would they find?" Find it yourself first.
 
 **Conventional commit format**:
 - `chore(deps): update Bun dependencies`
-- `feat(extensions): upgrade pgvector to 0.9.0 with new HNSW params`
+- `feat(extensions): upgrade pgvector and document its index defaults`
 - `fix(postgres): update TimescaleDB to 2.24.0, fixes recompression perf`
 
 **Always include** your own co-author trailer from AGENTS.md "Git Workflow" (e.g.

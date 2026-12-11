@@ -23,6 +23,8 @@ Rules for code under `scripts/`. Root `AGENTS.md` applies too.
 
 **Match file discovery to the bytes being checked.** A working-tree scan of tracked files must include staged additions and skip unstaged deletions. A scan of a committed revision must read both paths and bytes from that revision. Exercise an addition and a deletion before changing how either scan selects files.
 
+**Read Compose image references through `utils/stack-images.ts`'s YAML reader.** Pass the actual reference from `services.*.image` to pin consumers. A line search can silently omit a quoted or folded scalar from the update and security inventories.
+
 **Validate destructive CLI requests before any remote call.** Listing and mutation must be exclusive. Reject forbidden targets, ambiguous selection and numbers that can widen deletion through coercion. Before deleting, require a complete, validated inventory and show or reject every affected alias of a selected version. Retry transient failures within the operation's budget and report permission failures immediately.
 
 **Protect OCI dependencies during partial cleanup.** Use tags and timestamps to select candidates. Use digest references to decide what may be deleted. Include index children and attestations, and fail before deletion when the retained graph cannot be read. Run partial cleanup with no competing package writer. A full disposable-package sweep has no retained graph to read.

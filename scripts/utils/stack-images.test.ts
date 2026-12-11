@@ -11,10 +11,21 @@ const DIGEST = `@sha256:${"a".repeat(64)}`;
 await Bun.write(
   path.join(root, "stacks/x/compose.yml"),
   [
+    "services:",
+    "  postgres:",
     "    image: ${POSTGRES_IMAGE:-ghcr.io/fluxo-kt/aza-pg:18}",
+    "  pooler:",
+    "    image: >-",
     `      \${POOLER_IMAGE:-ghcr.io/cloudnative-pg/pgbouncer:1.26.1-202611121015-trixie${DIGEST}}`,
-    "    image: registry.gitlab.com/group/tool:2.0",
+    "  tool:",
+    '    image: "registry.gitlab.com/group/tool:2.0"',
+    "  floating:",
     "    image: floating/latest",
+    "  dashboard:",
+    "    image: >-",
+    `      grafana/grafana:13.4.0-distroless-slim${DIGEST}`,
+    "x-unused:",
+    "  image: unused/example:1.0",
   ].join("\n")
 );
 await Bun.write(path.join(root, "scripts/a.ts"), `const T = "nixos/nix:2.35.6${DIGEST}";`);
@@ -35,7 +46,11 @@ test("lists exactly the third-party pins", () => {
   expect([...byRepo.keys()].sort()).toEqual([
     "cloudnative-pg/pgbouncer",
     "floating/latest",
+    "grafana/grafana",
     "group/tool",
     "nixos/nix",
   ]);
+  expect(byRepo.get("grafana/grafana")?.ref).toBe(
+    `grafana/grafana:13.4.0-distroless-slim${DIGEST}`
+  );
 });

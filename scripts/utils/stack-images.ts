@@ -18,26 +18,23 @@ export interface StackImage {
   image: string;
 }
 
-/** `pattern` and `cwd` let the CVE scan read every compose file (deployments/ too) from a release's extracted tree. */
+function readComposeImages(file: string, text: string): StackImage[] {
+  const compose = Bun.YAML.parse(text) as { services?: Record<string, { image?: string }> } | null;
+  return Object.entries(compose?.services ?? {}).flatMap(([service, def]) => {
+    const image = def.image?.trim();
+    if (image === undefined) return [];
+    return [{ file, service, ref: image.match(/^\$\{[A-Z0-9_]+:-(.+)\}$/)?.[1] ?? null, image }];
+  });
+}
+
+/** Read the image values for the selected Compose files. */
 export async function stackDefaultImages(
   pattern = "stacks/*/compose.yml",
   cwd = "."
 ): Promise<StackImage[]> {
   const images: StackImage[] = [];
   for await (const file of new Glob(pattern).scan(cwd)) {
-    const compose = Bun.YAML.parse(await Bun.file(`${cwd}/${file}`).text()) as {
-      services?: Record<string, { image?: string }>;
-    };
-    for (const [service, def] of Object.entries(compose.services ?? {})) {
-      const image = def.image?.trim();
-      if (image === undefined) continue;
-      images.push({
-        file,
-        service,
-        ref: image.match(/^\$\{[A-Z0-9_]+:-(.+)\}$/)?.[1] ?? null,
-        image,
-      });
-    }
+    images.push(...readComposeImages(file, await Bun.file(`${cwd}/${file}`).text()));
   }
   return images;
 }
@@ -67,12 +64,21 @@ function splitRegistry(name: string): { host: string; repo: string } {
     : { host: "docker.io", repo: name };
 }
 
+// Keep tagless references so the update checker can report them as uncheckable.
+const STACK_PIN = /([a-z0-9][a-z0-9./_-]*)(?::([A-Za-z0-9._-]+))?(@sha256:[0-9a-f]{64})?/;
+const COMPOSE_PIN = new RegExp(`^${STACK_PIN.source}$`);
+const SNIPPET_PIN = new RegExp(
+  `(?:^[ \\t]*image:[ \\t]*|\\$\\{[A-Z0-9_]*IMAGE:-)${STACK_PIN.source}`,
+  "gm"
+);
+const TOOL_PIN =
+  /\b((?:[a-z0-9-]+\.[a-z0-9.-]+\/)?[a-z0-9][a-z0-9._-]*\/[a-z0-9._-]+)(?::([A-Za-z0-9._-]+))?(@sha256:[0-9a-f]{64})/g;
+
 /**
  * Every third-party image the repo pins, one entry per repo:tag — the one list both the update check and the CVE
  * scan read, so an image one of them follows can never be missing from the other. `files` is the tracked file list
  * (`git ls-files`, or `git ls-tree` of a release), read under `root`:
- * - stacks/ and deployments/ (compose files and the compose snippets in their READMEs): an `image: repo:tag` line,
- *   or a compose default `${…IMAGE:-repo:tag@sha256:…}`, which the stacks write on the line after `image:`;
+ * - stacks/ and deployments/: service image values in YAML and image references in text snippets;
  * - scripts/ and .github/: the tool images checks and CI run, pinned as repo:tag@sha256:… literals.
  * aza-pg's own image is skipped: the stacks follow its floating major tag on purpose, and its release refs in
  * scripts/ (the upgrade suite's starting points) are fixed history, never updated or rescanned.
@@ -82,16 +88,13 @@ export async function pinnedImages(files: string[], root = "."): Promise<PinnedI
   for (const file of files) {
     const tool = file.startsWith("scripts/") || file.startsWith(".github/");
     if (!tool && !file.startsWith("stacks/") && !file.startsWith("deployments/")) continue;
-    for (const line of (await Bun.file(`${root}/${file}`).text()).split("\n")) {
-      // The tag is optional in both patterns: a reference without one (`repo@sha256:…`, or a compose `image: repo`
-      // floating on latest) is kept with tag "" instead of matching nothing and going stale without any row.
-      const m = tool
-        ? /\b((?:[a-z0-9-]+\.[a-z0-9.-]+\/)?[a-z0-9][a-z0-9._-]*\/[a-z0-9._-]+)(?::([A-Za-z0-9._-]+))?(@sha256:[0-9a-f]{64})/.exec(
-            line
-          )
-        : /(?:^\s*image:\s*|\$\{[A-Z0-9_]*IMAGE:-)([a-z0-9][a-z0-9./_-]*)(?::([A-Za-z0-9._-]+))?(@sha256:[0-9a-f]{64})?/.exec(
-            line
-          );
+    const text = await Bun.file(`${root}/${file}`).text();
+    let pins: Iterable<RegExpExecArray | null>;
+    if (tool) pins = text.matchAll(TOOL_PIN);
+    else if (/\.ya?ml$/.test(file)) {
+      pins = readComposeImages(file, text).map(({ ref, image }) => COMPOSE_PIN.exec(ref ?? image));
+    } else pins = text.matchAll(SNIPPET_PIN);
+    for (const m of pins) {
       if (!m) continue;
       const { host, repo } = splitRegistry(m[1]!);
       if (repo === "fluxo-kt/aza-pg" || repo === "aza-pg") continue;

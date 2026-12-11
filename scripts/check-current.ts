@@ -211,7 +211,11 @@ async function main(): Promise<number> {
     console.error("Usage: bun scripts/check-current.ts [--rev <commit>]");
     return 2;
   }
-  const sha = (await $`git rev-parse --verify ${rev}^{commit}`.quiet()).stdout.toString().trim();
+  const resolved = await $`git rev-parse --verify --end-of-options ${rev}^{commit}`
+    .nothrow()
+    .quiet();
+  if (resolved.exitCode !== 0) throw new Error(`Cannot resolve commit ${rev}`);
+  const sha = resolved.text().trim();
   const dir = await mkdtemp(join(tmpdir(), "aza-pg-check-current-"));
   try {
     // check-updates reads Git metadata and the Nix flake sees only tracked files, so the snapshot is a Git repository
@@ -238,4 +242,10 @@ async function main(): Promise<number> {
   }
 }
 
-if (import.meta.main) process.exit(await main());
+if (import.meta.main) {
+  // Setup errors must use the failed-check verdict. Exit 1 is reserved for an observed update.
+  process.exitCode = await main().catch((error: unknown) => {
+    console.error(error instanceof Error ? error.message : String(error));
+    return 2;
+  });
+}

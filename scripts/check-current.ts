@@ -8,7 +8,7 @@
  * branch's pins instead, and a stale lock reads as due work or due work reads as current. So the revision is extracted
  * into a scratch directory and every check runs there; the caller's working tree is never read.
  *
- * Checks (one line each): enabled extensions, companion and tool images (check-updates.ts), the nixpkgs revision
+ * Checks: enabled extensions, companion and tool images (check-updates.ts), the nixpkgs revision
  * against the channel head, the sbomnix input against its newest release, the Bun runtime, Bun packages, GitHub
  * Actions pins (actions-up), and local Nix against the version CI's install-nix-action installs.
  *
@@ -19,6 +19,7 @@ import { $ } from "bun";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { UpdateInfo } from "./extensions/check-updates";
 
 type Verdict = "current" | "due" | "failed";
 interface Line {
@@ -66,28 +67,21 @@ async function run(dir: string): Promise<Line[]> {
           .cwd(dir)
           .nothrow()
           .quiet();
-        if (out.exitCode >= 2)
-          return {
-            verdict: "failed",
-            detail: out.stderr.toString().trim().split("\n").slice(-3).join(" | "),
-          };
-        const rows = JSON.parse(out.stdout.toString()) as Array<{
-          name: string;
-          current: string;
-          latest: string | null;
-          updateAvailable: boolean;
-          enabled: boolean;
-        }>;
-        const due = rows.filter((r) => r.updateAvailable && r.enabled);
-        const disabled = rows.filter((r) => r.updateAvailable && !r.enabled);
-        const list = (rs: typeof rows) =>
-          rs.map((r) => `${r.name} ${r.current} → ${r.latest}`).join(", ");
-        return due.length > 0
-          ? { verdict: "due", detail: list(due) }
-          : {
-              verdict: "current",
-              detail: disabled.length ? `disabled, not shipped: ${list(disabled)}` : "",
-            };
+        const report = out.stdout.toString().trim();
+        if (!report)
+          throw new Error(out.stderr.toString().trim() || "check-updates produced no report");
+        const rows = JSON.parse(report) as UpdateInfo[];
+        const details = rows
+          .filter(
+            (r) => r.updateAvailable || r.latest === null || r.sourceType === "git-ref" || r.files
+          )
+          .map((r) => {
+            const label = r.enabled ? r.sourceType : "disabled";
+            const source = r.releaseUrl ? ` · ${r.releaseUrl}` : "";
+            return `${label} ${r.name} ${r.current} → ${r.latest ?? "unresolved"}${source} · ${r.notes}`;
+          });
+        const verdict = out.exitCode === 0 ? "current" : out.exitCode === 1 ? "due" : "failed";
+        return { verdict, detail: details.join("\n  ") };
       },
     ],
     [
@@ -235,7 +229,7 @@ async function main(): Promise<number> {
     const mark = { current: "✅", due: "⚠️ ", failed: "❌" } as const;
     for (const l of lines)
       console.log(
-        `${mark[l.verdict]} ${l.check.padEnd(22)} ${l.verdict}${l.detail ? `: ${l.detail}` : ""}`
+        `${mark[l.verdict]} ${l.check.padEnd(22)} ${l.verdict}${l.detail ? `\n  ${l.detail}` : ""}`
       );
     if (lines.some((l) => l.verdict === "failed")) return 2;
     return lines.some((l) => l.verdict === "due") ? 1 : 0;

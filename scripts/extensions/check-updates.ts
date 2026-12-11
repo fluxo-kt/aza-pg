@@ -24,7 +24,7 @@ import { workingTreeTrackedFiles } from "../utils/git-files";
 import { pinnedImages } from "../utils/stack-images";
 import { TOOLS, TOOL_NAMES, toolVersions } from "../nix/tools";
 
-interface UpdateInfo {
+export interface UpdateInfo {
   name: string;
   current: string;
   latest: string | null;

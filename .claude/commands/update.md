@@ -31,10 +31,10 @@ docker info >/dev/null 2>&1 || { orb start 2>/dev/null || open -ga OrbStack; unt
 
 ## Pre-Flight: Detect Available Updates (RUN IN PARALLEL)
 
-**Start with `bun scripts/check-current.ts`** (exit 0 current, 1 due, 2 a check failed): one line each for enabled
-extensions and every pinned image, nixpkgs, sbomnix, the Bun runtime and packages, Actions pins and local Nix, read
-at one committed revision. The items below say how to interpret and act on each line, and cover what it cannot judge
-(release families, prereleases, wrapper-image contents).
+**Run `bun scripts/check-current.ts` once for pre-flight.** It checks extensions, images, nixpkgs, sbomnix,
+Bun runtime and packages, Actions pins and local Nix at one committed revision. Exit 0 means current, 1
+means due, and 2 means a check failed. Use its detailed extension and image rows in the phases below.
+Repeat a lookup when its source or pin changed, or when Phase 12 calls for fresh evidence.
 
 Use parallel tool calls or sub-agents only when the active environment supports them. Keep each
 check bounded, verify every returned claim locally, and never let a sub-agent make the decision.
@@ -45,15 +45,8 @@ Check:
 
 1. **Git-based extensions**:
 
-   ```bash
-   out=$(mktemp -d -t aza-pg-updates)   # delete it when the round's decisions are recorded
-   bun scripts/extensions/check-updates.ts --format=json > "$out/updates.json"
-   echo "exit=$?"   # 0 = no ENABLED entry has an update, 1 = one does (NOT a failure), 2 = the check itself failed
-   ```
-   stdout carries only the report (progress goes to stderr), so the JSON file parses as-is. Exit 1 is the
-   normal "work to do" answer: in a Bun script use `.nothrow()` and branch on 1 vs 2, never treat non-zero
-   as broken. Exit 0 can still carry `updateAvailable: true` rows for disabled entries (Phase 5.5 decides
-   those), so read the JSON, not just the code.
+   Read the pre-flight rows for available updates, git refs, and source failures. Phase 5.5 decides
+   whether a disabled entry needs an update.
    Mandatory interpretation:
    - Treat `sourceType: "git-ref"` rows exactly like tagged updates: compare `current` vs `latest`
    - If any git-ref row has `latest: null`, stop and fix connectivity/parsing before proceeding
@@ -66,29 +59,19 @@ Check:
    - If GitHub API rate limits (`403`), verify the checker still resolves via tags API / `git ls-remote`
    - Compare compatible stable tags even when the latest-release endpoint succeeds: release metadata can lag a published tag or container image. Wrapper images can also appear without any matching Git tag: use the registry's complete compatible tag list, then run the pinned binary to verify its component version. A wrapper release name alone proves neither publication nor bundled contents.
 
-2. **Bun dependencies**:
-
-   ```bash
-   bun outdated  # Check what's outdated
-   ```
+2. **Bun dependencies**: use the Bun packages verdict from pre-flight.
 
 3. **nixpkgs** (every round — see Phase 3): it supplies PostgreSQL, glibc and every library, so their security
-   fixes reach the image only through `flake.lock`. Due when the locked revision is behind the channel head:
-
-   ```bash
-   git ls-remote https://github.com/NixOS/nixpkgs refs/heads/nixos-unstable   # channel head
-   jq -r .nodes.nixpkgs.locked.rev flake.lock                                 # locked revision
-   ```
+   fixes reach the image through `flake.lock`. The pre-flight nixpkgs verdict compares the lock with the channel head.
 
    The `sbomnix` input (publish.yml's SBOM generator) is pinned to a release tag, which `flake update` never
-   moves: due when `gh release view -R tiiuae/sbomnix --json tagName` names a newer tag. Set it in `flake.nix`,
+   moves. If pre-flight finds a newer tag, set it in `flake.nix`,
    run `bun scripts/nix/nix.ts flake lock`, then run publish.yml's "Generate SBOM" command for this host's system:
    CI never runs that step, so a broken bump would otherwise surface only mid-release.
 
 4. **Companion images** — every container image the repo runs or tells operators to run (not in manifest!).
-   `check-updates.ts` (item 1) already reports each image pinned in `stacks/` and `deployments/` against its
-   upstream releases, naming the files that pin it. Read every image row, including script and workflow pins
-   such as test fixtures. For a missing `IMAGE_SOURCES` entry, add its upstream repository and use registry
+   Pre-flight reports the upstream version and pinning files for every image. Read each image row, including
+   script and workflow pins such as test fixtures. For a missing `IMAGE_SOURCES` entry, add its upstream repository and use registry
    tags when published image tags differ from release tags. Re-run the checker and require a resolved tag
    for that image. Docs copying a companion pin are held to it by
    `validate`'s Companion Image Pins. The stack suites pull the stacks' images, but nothing pulls an image
@@ -182,15 +165,8 @@ override did not break the dependent — run its tests (e.g. `bun test scripts/p
 for @pgflow-tree deps) plus `bun run validate`. These dev/test-only deps are absent from the final image
 (no Bun, no node_modules), so the CHANGELOG note belongs under Development, not a user-facing section.
 
-**⚠️ ALWAYS check Bun runtime version separately** — `bun update` bumps package dependencies (incl.
-`@types/bun`) but does NOT update the Bun runtime pinned in `.tool-versions`. These are independent:
-
-```bash
-# Check current pinned runtime version vs latest stable
-cat .tool-versions | command grep bun          # e.g. "bun 1.3.10"
-gh release view --repo oven-sh/bun --json tagName --jq .tagName  # e.g. "bun-v1.3.11"
-# NOTE: `bun upgrade` has no --dry-run flag — it upgrades immediately; do NOT run it
-```
+**Use the separate Bun runtime verdict from pre-flight.** `bun update` only changes package dependencies.
+Keep discovery read-only. `bun upgrade` installs a runtime immediately.
 
 If a new stable runtime is available, move every declaration of it together: `.tool-versions` (`bun X.Y.Z`),
 `package.json` `engines.bun` (`>=X.Y.Z`), and `MANIFEST_METADATA.bunImage` (the pg_net echo server,
@@ -309,13 +285,8 @@ command grep -rn -E ":[Ll]atest\\b" .github/workflows/ .github/actions/ scripts/
 Scanners and linters run only through `scripts/nix/tools.ts` (flake.nix outputs), so CI and local runs use the same
 build. Their versions follow nixpkgs: `check-updates.ts` reports each against its upstream release. An outdated row
 waits for no one: override that output's version in `flake.nix`, with an assert that fails once nixpkgs
-catches up. Tool images still run by scripts (`nixos/nix`) are invisible to `actions-up` and `bun outdated`, so bump
-them here. List them:
-
-```bash
-rg -n '"[a-z0-9./_-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}"' scripts .github   # digest pins
-bun scripts/extensions/check-updates.ts                                           # reports every repo:tag@sha256 tool image in scripts/ and .github/
-```
+catches up. Use the pre-flight rows for tool images still run by scripts (`nixos/nix`). Their pinning paths
+identify where to apply the updates.
 
 A digest pin without a tag gets a "could not check" row (exit 2): rewrite it as `repo:tag@sha256:…`.
 `nixos/nix` (local Nix, `scripts/nix/nix.ts`) must equal CI's Nix: set its tag to the `nix_version=` in the pinned `cachix/install-nix-action`'s `install-nix.sh` after every `actions-up` run, then `bun scripts/nix/nix.ts --version` must print that version. A newer Docker Hub tag waits until that action ships it. A wrapper image's tag versions the wrapper, not the tool, so also run the pinned binary's `--version`
@@ -536,16 +507,10 @@ workers first; upgrade the database before deploying the new `@pgflow/client`).
 
 ### 5.2: git-ref Extensions (HEAD Drift Verification REQUIRED)
 
-**Identify**: `command grep 'type: "git-ref"' scripts/extensions/manifest-data.ts -B 2 | command grep 'name:'`
-
-These use commit SHAs (no version tags). Verification is mandatory:
+These use commit SHAs. Use the git-ref rows from pre-flight for old and new SHAs. The fresh Phase 12 report
+must have zero enabled git-ref updates. For each enabled source, also check whether upstream now tags releases:
 
 ```bash
-# Primary check (must be zero for enabled extensions before closing round)
-bun scripts/extensions/check-updates.ts --format=json | jq -r '
-  .[] | select(.sourceType=="git-ref" and .enabled==true and .updateAvailable==true) |
-  "\(.name): \(.current) -> \(.latest)"'
-
 # Check if upstream now has stable tags
 git ls-remote --tags https://github.com/OWNER/REPO | tail -20
 

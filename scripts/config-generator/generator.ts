@@ -11,7 +11,6 @@ import {
 } from "./manifest-loader";
 import { generateExtensionsInitScript } from "./sql-generator";
 import { generateHealthcheckScript } from "./healthcheck-generator";
-import { writeConfigFile, writeConfigWithDir } from "./config-writer";
 import { success, info, error } from "../utils/logger";
 
 const SHARED_CATEGORY_FIELDS = {
@@ -309,7 +308,7 @@ async function generateConfigs() {
     const baseConf = generateBaseConf(BASE_CONFIG.common);
     const baseConfPath = join(REPO_ROOT, "docker/postgres/configs/postgresql-base.conf");
 
-    await writeConfigFile(baseConfPath, baseConf);
+    await Bun.write(baseConfPath, baseConf);
     console.log(`   ✓ ${baseConfPath}`);
 
     // Generate stack-specific configs
@@ -338,14 +337,17 @@ async function generateConfigs() {
         confName = `postgresql-${stack}.conf`;
       }
 
-      const postgresqlConfPath = await writeConfigWithDir(confDir, confName, postgresqlConf);
+      const postgresqlConfPath = join(confDir, confName);
+      await Bun.write(postgresqlConfPath, postgresqlConf);
       console.log(`   ✓ ${postgresqlConfPath}`);
 
       const pgHbaConf = generatePgHba(stack);
-      const pgHbaPath = await writeConfigWithDir(confDir, "pg_hba.conf", pgHbaConf);
+      const pgHbaPath = join(confDir, "pg_hba.conf");
+      await Bun.write(pgHbaPath, pgHbaConf);
       console.log(`   ✓ ${pgHbaPath}`);
 
-      const pgIdentPath = await writeConfigWithDir(confDir, "pg_ident.conf", generatePgIdent());
+      const pgIdentPath = join(confDir, "pg_ident.conf");
+      await Bun.write(pgIdentPath, generatePgIdent());
       console.log(`   ✓ ${pgIdentPath}`);
     }
 
@@ -357,16 +359,14 @@ async function generateConfigs() {
       REPO_ROOT,
       "docker/postgres/docker-entrypoint-initdb.d/01-extensions.sql"
     );
-    await writeConfigFile(extensionsInitPath, extensionsInitScript);
+    await Bun.write(extensionsInitPath, extensionsInitScript);
     console.log(`   ✓ ${extensionsInitPath}`);
 
     // Generate healthcheck.sh script (synchronized with init script)
     info("Generating healthcheck script...");
     const healthcheckScript = generateHealthcheckScript(extensionsToEnable);
     const healthcheckPath = join(REPO_ROOT, "docker/postgres/healthcheck.sh");
-    await writeConfigFile(healthcheckPath, healthcheckScript);
-    // Make healthcheck executable
-    await Bun.write(healthcheckPath, healthcheckScript, { mode: 0o755 });
+    await Bun.write(healthcheckPath, healthcheckScript);
     console.log(`   ✓ ${healthcheckPath}`);
   } catch (err) {
     const err_error = err as Error;

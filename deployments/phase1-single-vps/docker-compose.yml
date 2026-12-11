@@ -100,9 +100,9 @@ services:
     command:
       ["--auto-discover-databases", "--extend.query-path=/etc/postgres_exporter/queries.yaml"]
     environment:
-      DATA_SOURCE_NAME: >-
-        postgresql://${MONITORING_USER:-monitoring}:${MONITORING_PASSWORD:?MONITORING_PASSWORD not
-        set}@postgres:5432/${POSTGRES_DB:-main}?sslmode=disable
+      DATA_SOURCE_NAME: "postgresql://${MONITORING_USER:-monitoring}@postgres:5432/${POSTGRES_DB:-main}?sslmode=disable"
+      # The documented base64 passwords can contain URI delimiters.
+      PGPASSWORD: ${MONITORING_PASSWORD:?MONITORING_PASSWORD not set}
     volumes:
       - ./prometheus/postgres_exporter_queries.yaml:/etc/postgres_exporter/queries.yaml:ro
     networks:
@@ -170,7 +170,8 @@ services:
 
   # Grafana - Visualization
   grafana:
-    image: grafana/grafana:13.4.0-distroless-slim@sha256:0f5bd28fe40d19592a66e501317e5b542e8d73a93edb69f78e84127ffd991fcc
+    image: >-
+      grafana/grafana:13.4.0-distroless-slim@sha256:0f5bd28fe40d19592a66e501317e5b542e8d73a93edb69f78e84127ffd991fcc
     container_name: grafana
     restart: unless-stopped
     environment:

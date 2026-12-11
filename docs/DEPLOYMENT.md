@@ -366,11 +366,13 @@ Check the Services tab - all containers should show "Running" status.
 
 ```bash
 cd /opt/aza-pg-stack
-docker compose up -d
+sudo ./scripts/setup.sh
 
 # Check all services started
 docker compose ps
 ```
+
+Setup starts PostgreSQL first and prepares the monitoring login and PgBouncer credentials before starting the rest of the stack. It waits for the configured health checks before reporting success.
 
 **Expected services:**
 

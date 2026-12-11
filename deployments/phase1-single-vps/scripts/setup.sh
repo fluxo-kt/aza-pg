@@ -25,20 +25,16 @@ log_error() {
     echo -e "${RED}[ERROR]${NC} $1"
 }
 
-check_command() {
-    if ! command -v "$1" &> /dev/null; then
-        log_error "$1 is not installed"
-        return 1
-    fi
-}
-
 # Step 1: Check prerequisites
 log_info "Checking prerequisites..."
-check_command docker || { log_error "Docker not installed. Run: curl -fsSL https://get.docker.com | bash"; exit 1; }
-check_command docker-compose || check_command "docker compose" || { log_error "Docker Compose not available"; exit 1; }
+command -v docker >/dev/null || { log_error "Docker is not installed"; exit 1; }
+if ! COMPOSE_VERSION=$(docker compose version --short); then
+    log_error "Install the Docker Compose plugin to run 'docker compose'"
+    exit 1
+fi
 
 log_info "Docker version: $(docker --version)"
-log_info "Docker Compose version: $(docker compose version 2>/dev/null || docker-compose --version)"
+log_info "Docker Compose version: $COMPOSE_VERSION"
 
 # Step 2: Check .env file exists
 if [ ! -f "$DEPLOY_DIR/.env" ]; then
@@ -76,6 +72,11 @@ for var in "${required_vars[@]}"; do
     fi
 done
 
+if [ "${MONITORING_USER:-monitoring}" = "${POSTGRES_USER:-postgres}" ]; then
+    log_error "MONITORING_USER must differ from POSTGRES_USER to protect the administrator password"
+    exit 1
+fi
+
 log_info "All required variables are set"
 
 # Step 4: Create Docker network
@@ -87,101 +88,60 @@ else
     log_info "Network created successfully"
 fi
 
-# Step 5: Create an empty PgBouncer userlist.txt; step 11 fills it once PostgreSQL holds the password hashes.
-# docker compose bind-mounts it at step 7, and a missing bind source makes Docker create a DIRECTORY there, which
-# step 11 cannot write to ("Is a directory").
+# Recover the empty directory Docker creates if someone starts PgBouncer before its credentials exist.
 USERLIST="$DEPLOY_DIR/pgbouncer/userlist.txt"
 if [ -d "$USERLIST" ]; then
     log_warn "Removing the directory an earlier 'docker compose up' created at pgbouncer/userlist.txt"
     rmdir "$USERLIST" # refuses a non-empty directory, so nothing an operator put there is lost
 fi
-if [ ! -e "$USERLIST" ]; then
-    # Owner and mode match step 11: PgBouncer runs as uid 70, and the file will hold password hashes
-    if ! install -m 600 -o 70 -g 70 /dev/null "$USERLIST"; then
-        log_error "Creating pgbouncer/userlist.txt owned by uid 70 failed (needs root)"
-        exit 1
-    fi
-fi
-
-# Step 6: Pull images
+# Pull images
 log_info "Pulling Docker images..."
 cd "$DEPLOY_DIR"
 docker compose pull
 
-# Step 7: Start services
-log_info "Starting services..."
-docker compose up -d
+# Let the configured health check reject the temporary initdb server before preparing dependent services.
+log_info "Starting PostgreSQL..."
+docker compose up --wait postgres
 
-# Step 8: Wait for PostgreSQL to be ready
-log_info "Waiting for PostgreSQL to start (max 60 seconds)..."
-for i in {1..60}; do
-    if docker exec postgres /usr/local/bin/healthcheck.sh &>/dev/null; then
-        log_info "PostgreSQL is ready!"
-        break
-    fi
-    if [ $i -eq 60 ]; then
-        log_error "PostgreSQL failed to start within 60 seconds"
-        docker logs postgres --tail 50
-        exit 1
-    fi
-    echo -n "."
-    sleep 1
-done
-echo ""
-
-# Step 9: Create monitoring user
-log_info "Creating monitoring database user..."
-# -i: without it docker exec gives psql no stdin, so psql runs nothing and still exits 0.
-# The password reaches psql through the environment (\getenv), never an argv or SQL text: an argv is visible in
-# `ps`, and a quote in the password would break the SQL. Creating then altering keeps re-runs working and applies
-# a changed MONITORING_PASSWORD; ON_ERROR_STOP makes a failure stop setup instead of leaving the exporter locked out.
-MONITORING_USER="${MONITORING_USER:-monitoring}" MONITORING_PASSWORD="$MONITORING_PASSWORD" \
-    docker exec -i -e MONITORING_USER -e MONITORING_PASSWORD postgres psql -U postgres -v ON_ERROR_STOP=1 <<'EOF'
+# Use one session to prepare the login and read both SCRAM entries. Keep the password out of argv and SQL text.
+log_info "Preparing monitoring and PgBouncer credentials..."
+USERLIST_ROWS=$(MONITORING_USER="${MONITORING_USER:-monitoring}" MONITORING_PASSWORD="$MONITORING_PASSWORD" \
+    docker compose exec -T -e MONITORING_USER -e MONITORING_PASSWORD postgres \
+    psql -XAtq -U "${POSTGRES_USER:-postgres}" -d postgres -v ON_ERROR_STOP=1 -v admin_user="${POSTGRES_USER:-postgres}" <<'EOF'
 \getenv mon_user MONITORING_USER
 \getenv mon_pass MONITORING_PASSWORD
 SELECT format('CREATE ROLE %I LOGIN', :'mon_user')
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'mon_user') \gexec
 ALTER ROLE :"mon_user" WITH LOGIN PASSWORD :'mon_pass';
 GRANT pg_monitor TO :"mon_user";
+SELECT '"' || usename || '" "' || passwd || '"'
+FROM pg_shadow WHERE usename IN (:'admin_user', :'mon_user') AND passwd LIKE 'SCRAM-SHA-256$%';
 EOF
+)
 
-# Step 10: Verify auto-config
-log_info "Verifying PostgreSQL auto-configuration..."
-SHARED_BUFFERS=$(docker exec postgres psql -U postgres -Atq -c "SHOW shared_buffers;")
-MAX_CONNECTIONS=$(docker exec postgres psql -U postgres -Atq -c "SHOW max_connections;")
-RANDOM_PAGE_COST=$(docker exec postgres psql -U postgres -Atq -c "SHOW random_page_cost;")
-
-log_info "shared_buffers: $SHARED_BUFFERS (expected: ~1280MB)"
-log_info "max_connections: $MAX_CONNECTIONS (expected: 200 for web workload)"
-log_info "random_page_cost: $RANDOM_PAGE_COST (expected: 1.1 for SSD)"
-
-# Step 11: Generate PgBouncer userlist
-log_info "Generating PgBouncer userlist.txt..."
-docker exec postgres psql -U postgres -Atq -c \
-    "SELECT '\"' || usename || '\" \"' || passwd || '\"' FROM pg_shadow WHERE usename IN ('postgres', '${MONITORING_USER:-monitoring}');" \
-    > "$DEPLOY_DIR/pgbouncer/userlist.txt"
-
-# PgBouncer runs as uid 70: a mode-600 file it does not own cannot be opened, and it then starts with no logins
-if ! chown 70:70 "$DEPLOY_DIR/pgbouncer/userlist.txt"; then
+# Write only after the query succeeds. PgBouncer runs as uid 70 and the file contains password hashes.
+if [[ "$USERLIST_ROWS" != *$'\n'* ]]; then
+    log_error "PostgreSQL must have distinct administrator and monitoring logins with SCRAM passwords"
+    exit 1
+fi
+(umask 077; printf '%s\n' "$USERLIST_ROWS" > "$USERLIST")
+if ! chown 70:70 "$USERLIST"; then
     log_error "chown 70:70 pgbouncer/userlist.txt failed (needs root); PgBouncer could not read it"
     exit 1
 fi
-chmod 600 "$DEPLOY_DIR/pgbouncer/userlist.txt"
-log_info "PgBouncer userlist.txt generated"
+chmod 600 "$USERLIST"
 
-# Step 12: Restart PgBouncer to load userlist
-log_info "Restarting PgBouncer to load user list..."
-docker restart pgbouncer
-sleep 5
+log_info "PostgreSQL auto-configuration:"
+docker compose exec -T postgres psql -X -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-main}" \
+    -v ON_ERROR_STOP=1 -c "SELECT name, current_setting(name) FROM pg_settings
+        WHERE name IN ('shared_buffers', 'max_connections', 'random_page_cost') ORDER BY name"
 
-# Step 13: Test PgBouncer connection
-log_info "Testing PgBouncer connection..."
-if docker exec pgbouncer psql -h localhost -p 6432 -U postgres -d ${POSTGRES_DB:-main} -c "SELECT 1;" &>/dev/null; then
-    log_info "PgBouncer connection test: SUCCESS"
-else
-    log_error "PgBouncer connection test: FAILED"
-    docker logs pgbouncer --tail 20
+# On a rerun an already running pooler must reload the credentials from disk.
+if [ -n "$(docker compose ps --status running -q pgbouncer)" ]; then
+    docker compose restart pgbouncer
 fi
+log_info "Starting the remaining services..."
+docker compose up --wait
 
 # Step 14: Display service status
 log_info "Service status:"

@@ -152,11 +152,6 @@ async function main() {
     byCategory,
   };
 
-  // Ensure output directory exists
-  const outputDir = OUTPUT_PATH.substring(0, OUTPUT_PATH.lastIndexOf("/"));
-  await Bun.write(Bun.file(outputDir + "/.gitkeep"), "");
-
-  // Write output
   await Bun.write(OUTPUT_PATH, JSON.stringify(docsData, null, 2) + "\n");
 
   // Format with Prettier for consistent output across platforms

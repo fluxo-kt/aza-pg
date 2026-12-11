@@ -4,7 +4,7 @@
  * Resolves git commits for tagged sources to guarantee reproducible builds.
  */
 
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { spawn } from "bun";
 import type { Manifest, ResolvedEntry, ResolvedSource } from "../config-generator/manifest-loader";
 import { MANIFEST_ENTRIES, MANIFEST_METADATA, type SourceSpec } from "./manifest-data";
@@ -112,7 +112,6 @@ async function main() {
     metadata: MANIFEST_METADATA,
   };
 
-  await Bun.$`mkdir -p ${dirname(outputPath)}`;
   await Bun.write(outputPath, JSON.stringify(manifest, null, 2) + "\n");
 
   console.log(`Wrote ${outputPath} with ${resolved.length} entries.`);

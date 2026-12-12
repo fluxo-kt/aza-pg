@@ -29,10 +29,14 @@ afterAll(async () => {
   for (const name of created.toReversed()) await $`docker rm -f -v ${name}`.nothrow().quiet();
 });
 
-async function start(prefix: string, args: string[] = []): Promise<string> {
+async function start(
+  prefix: string,
+  args: readonly string[] = [],
+  command: readonly string[] = []
+): Promise<string> {
   const name = generateUniqueContainerName(`aza-pg-lock-${prefix}`);
   created.push(name);
-  await $`docker run -d --name ${name} ${TEST_SERVER_MEMORY} -e POSTGRES_PASSWORD=lock-test ${args} ${IMAGE}`.quiet();
+  await $`docker run -d --name ${name} ${TEST_SERVER_MEMORY} -e POSTGRES_PASSWORD=lock-test ${args} ${IMAGE} ${command}`.quiet();
   return name;
 }
 
@@ -59,12 +63,47 @@ async function expectWaiting(name: string) {
 const exitCode = async (name: string) =>
   Number((await $`docker inspect -f {{.State.ExitCode}} ${name}`.quiet().text()).trim());
 
+const alternate = "/var/lib/postgresql/alternate";
+
+// An invalid setting stops a regressed entrypoint after initdb instead of leaving a server running.
+const stopAfterInit = ["-c", "not_a_valid_setting=1"];
+test.each([
+  { prefix: "probe", args: [], command: ["-C", "data_directory"], reason: "/var/lib/postgresql/" },
+  {
+    prefix: "denied",
+    args: ["--mount", "type=bind,source=/dev/null,target=/usr/local/bin/flock,readonly"],
+    command: stopAfterInit,
+    reason: "cannot lock",
+  },
+  {
+    prefix: "redirect",
+    args: [],
+    command: [`--data-directory=${alternate}`, ...stopAfterInit],
+    reason: "data_directory",
+  },
+])(
+  "$prefix must leave an empty volume uninitialized",
+  async ({ prefix, args, command, reason }) => {
+    const name = await start(prefix, args, command);
+    await $`docker wait ${name}`.quiet();
+    expect(await exitCode(name)).not.toBe(0);
+    expect(await logs(name)).toContain(reason);
+    // Inspect the same volume after the process exits. An eventual error alone can hide a completed initdb.
+    const inspect =
+      await $`docker run --rm --volumes-from ${name}:ro --entrypoint find ${IMAGE} /var/lib/postgresql -name PG_VERSION`.quiet();
+    expect(inspect.text()).toBe("");
+  },
+  60_000
+);
+
 test("a second container waits for the first, which stops fast with a client open", async () => {
-  const first = await start("first");
+  // Reach one cluster through all three spellings. A lock on the default PGDATA cannot protect -D.
+  const first = await start("first", [], ["-D", alternate]);
   await waitForPostgres({ container: first, timeout: 120 });
+  expect(await sqlOk(first, "SHOW data_directory")).toBe(alternate);
   await sqlOk(first, ["CREATE TABLE lock_probe (id int)", "INSERT INTO lock_probe VALUES (1)"]);
 
-  const second = await start("second", ["--volumes-from", first]);
+  const second = await start("second", ["--volumes-from", first], [`-D${alternate}`]);
   await expectWaiting(second);
 
   // A client inside a query: smart shutdown (SIGTERM) would wait for it until Docker's SIGKILL.
@@ -83,7 +122,7 @@ test("a second container waits for the first, which stops fast with a client ope
   expect(await sqlOk(second, "SELECT count(*) FROM lock_probe")).toBe("1");
 
   // A container waiting for the lock obeys docker stop instead of hanging into the SIGKILL.
-  const third = await start("third", ["--volumes-from", first]);
+  const third = await start("third", ["--volumes-from", first, "-e", `PGDATA=${alternate}`]);
   await expectWaiting(third);
   await $`docker stop -t 30 ${third}`.quiet();
   expect(await exitCode(third)).not.toBe(137);

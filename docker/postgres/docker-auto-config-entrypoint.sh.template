@@ -306,7 +306,7 @@ DATA_DIR="${PGDATA:-}"
 OPERATOR_CONFIG=""
 declare -A OPERATOR_SET=() # setting name → value the operator passed on the command line
 OPERATOR_ARGS=()
-STARTS_SERVER=true # false for postgres options that print and exit (upstream's _pg_want_help list, plus -C)
+STARTS_SERVER=true
 while [ "$#" -gt 0 ]; do
     arg="$1"
     shift
@@ -314,8 +314,11 @@ while [ "$#" -gt 0 ]; do
         -c) pair="${1:-}"; [ "$#" -gt 0 ] && shift ;;
         -c*) pair="${arg#-c}" ;;
         --*=*) pair="${arg#--}" ;;
-        -C* | -'?' | --help | --describe-config | -V | --version) STARTS_SERVER=false; OPERATOR_ARGS+=("$arg"); continue ;;
-        -D) DATA_DIR="${1:-}"; OPERATOR_ARGS+=("$arg" "${1:-}"); [ "$#" -gt 0 ] && shift; continue ;;
+        -'?' | --help | --describe-config | -V | --version) exec postgres "$arg" ;;
+        -C) STARTS_SERVER=false; query="${1:?expected a setting after -C}"; shift; continue ;;
+        -C*) STARTS_SERVER=false; query="${arg#-C}"; continue ;;
+        -D) DATA_DIR="${1:?expected a data directory after -D}"; shift; continue ;;
+        -D*) DATA_DIR="${arg#-D}"; continue ;;
         *) OPERATOR_ARGS+=("$arg"); continue ;;
     esac
     # PostgreSQL accepts --config-file and -c config_file alike, and matches names case-insensitively.
@@ -330,15 +333,20 @@ while [ "$#" -gt 0 ]; do
     OPERATOR_ARGS+=(-c "$pair")
 done
 
+# initdb, key management and the upstream entrypoint all use PGDATA. Forwarding
+# -D to postgres alone can initialize one directory while locking another.
+export PGDATA="${DATA_DIR:?set PGDATA or pass -D with the cluster directory}"
+OPERATOR_CONFIG="${OPERATOR_CONFIG:-${DATA_DIR}/postgresql.conf}"
+as_postgres() { if [ "$(id -u)" = 0 ]; then gosu postgres "$@"; else "$@"; fi; }
 upgrade_from=""
 # One server per data directory, across containers. PostgreSQL's own guard (postmaster.pid and a System V shared memory
 # key) compares PIDs and IPC keys, which another container's namespaces hide, so without a lock a second container on the
 # same volume starts a second postmaster on the same files and corrupts them. A flock lives in the host kernel, so it
 # reaches every container on this host (measured on a local volume). Unmeasured: other hosts sharing a network disk. The descriptor stays open through upstream's
 # exec into postgres, so the server holds the lock for its whole life and the kernel frees it on any death. The
-# directory itself is locked: a file inside it would make initdb refuse the directory as not empty. A failed lock
-# call keeps the warning for ordinary starts. A replica must stop before two writers could enter pg_basebackup.
-if [ "$STARTS_SERVER" = true ] && [ -n "$DATA_DIR" ]; then
+# directory itself is locked: a file inside it would make initdb refuse the directory as not empty. Neither
+# stale PID removal nor a clone is safe without proving exclusive access first.
+if [ "$STARTS_SERVER" = true ]; then
     mkdir -p "$DATA_DIR"
     exec {data_dir_lock}<"$DATA_DIR"
     lock_rc=0
@@ -350,11 +358,9 @@ if [ "$STARTS_SERVER" = true ] && [ -n "$DATA_DIR" ]; then
         # descriptor this shell shares, so it stays held after flock exits.
         flock "$data_dir_lock" &
         wait "$!"
-    elif [ "$lock_rc" != 0 ] && [ -n "$replica_bootstrap" ]; then
-        echo "[REPLICA] ERROR: cannot lock $DATA_DIR. Use a volume that supports flock." >&2
-        exit 1
     elif [ "$lock_rc" != 0 ]; then
-        echo "[POSTGRES] [AUTO-CONFIG] WARNING: this filesystem cannot lock ${DATA_DIR}, so a second container started on it would not be held back" >&2
+        echo "[POSTGRES] ERROR: cannot lock $DATA_DIR (flock exited $lock_rc). Check permissions and use a volume that supports flock." >&2
+        exit 1
     fi
 fi
 # An empty data directory beside another major's cluster (PGDATA paths carry the major) is an upgrade, never a fresh
@@ -364,7 +370,7 @@ fi
 # source (lower ones are rollback copies earlier upgrades kept); one above it was made by a newer image, so this image is
 # the rollback of that upgrade and must never treat it as its own past. The path, not PG_VERSION, so a test can place a
 # same-major cluster at the major-below path.
-if [ "$STARTS_SERVER" = true ] && [ -n "$DATA_DIR" ]; then
+if [ "$STARTS_SERVER" = true ]; then
     upgrade_pending=/var/lib/postgresql/.aza-upgrade-pending
     # initdb writes PG_VERSION before pg_upgrade transfers the data. A killed upgrade must never serve that target.
     if [ -e "$upgrade_pending" ]; then
@@ -399,12 +405,27 @@ if [ "$STARTS_SERVER" = true ] && [ -n "$DATA_DIR" ]; then
         echo "[REPLICA] ERROR: incomplete clone in $DATA_DIR. Keep this volume and clone onto a fresh one." >&2
         exit 1
     fi
+    require_locked_directory() {
+        # Compare directory identity so symlink aliases keep working.
+        if ! [ "$1" -ef "/proc/self/fd/$data_dir_lock" ]; then
+            echo "[POSTGRES] ERROR: data_directory '$1' differs from locked PGDATA '$DATA_DIR'. Set PGDATA to the cluster directory and use --config-file for a separate configuration." >&2
+            exit 1
+        fi
+    }
+    if [ -n "${OPERATOR_SET[data_directory]+set}" ]; then
+        require_locked_directory "${OPERATOR_SET[data_directory]}"
+    fi
     if [ -n "$replica_bootstrap" ]; then
-        PGDATA="$DATA_DIR" "$replica_bootstrap" --clone-only
+        "$replica_bootstrap" --clone-only
+    fi
+    # Let PostgreSQL resolve includes and ALTER SYSTEM itself. Even the private
+    # migration server reads this file without the final server's command line.
+    if [ -f "$OPERATOR_CONFIG" ]; then
+        configured_dir=$(as_postgres postgres -C data_directory -c "config_file=$OPERATOR_CONFIG")
+        require_locked_directory "$configured_dir"
     fi
 fi
 
-OPERATOR_CONFIG="${OPERATOR_CONFIG:-${DATA_DIR}/postgresql.conf}"
 ALTER_SYSTEM_FILE="${DATA_DIR}/postgresql.auto.conf"
 
 # The value the operator gave a setting with -c or ALTER SYSTEM (both beat auto-tuning), else nothing.
@@ -437,8 +458,6 @@ OPERATOR_WORK_MEM=$(operator_value work_mem)
 OPERATOR_WORK_MEM_KB=$(memory_kb "$OPERATOR_WORK_MEM")
 [ -n "$OPERATOR_WORK_MEM" ] && [ -z "$OPERATOR_WORK_MEM_KB" ] &&
     echo "[POSTGRES] [AUTO-CONFIG] WARNING: work_mem '${OPERATOR_WORK_MEM}' is not a whole number with a unit (e.g. 1536kB), so the memory fit sizes max_connections without it; the memory verdict below may be wrong" >&2
-
-as_postgres() { if [ "$(id -u)" = 0 ]; then gosu postgres "$@"; else "$@"; fi; }
 
 # A server recovering WAL (standby.signal: a replica; recovery.signal: a backup restore) refuses to start with any of
 # five limits below the value the primary ran with, which pg_control records (see RAISE_ARGS). max_connections also
@@ -850,8 +869,8 @@ else # cmp could not read one of them: the image is broken, and guessing either 
     printf '%s\n' "[POSTGRES] [AUTO-CONFIG] ERROR: cannot compare pgsodium_getkey with the image's copy" >&2
     exit 1
 fi
-if [ "$image_getkey" = false ]; then
-    : # the operator's getkey owns the key: nothing to check, write or warn about
+if [ "$image_getkey" = false ] || [ "$STARTS_SERVER" = false ]; then
+    : # A configuration query must never create a key or change its recorded source.
 elif [ -n "${PGSODIUM_KEY_FILE:-}" ]; then
     operator_key=$(as_postgres cat "$PGSODIUM_KEY_FILE" 2>/dev/null | tr -d '[:space:]' || true)
     if ! [[ "$operator_key" =~ ^[0-9a-fA-F]{64}$ ]]; then
@@ -977,6 +996,13 @@ for setting in "${AUTO_SETTINGS[@]}"; do
         echo "[POSTGRES] [AUTO-CONFIG] ${name}: ${in_file} from ${OPERATOR_CONFIG} is ignored, auto-tuned ${applied} applies (base units; override with ALTER SYSTEM or -c)"
     fi
 done
+
+if [ "$STARTS_SERVER" = false ]; then
+    # Upstream treats -C as a server start and runs initdb on an empty volume.
+    # Pass the query first so other flags cannot consume it as their argument.
+    as_postgres postgres -C "$query" -c "config_file=${AUTO_CONFIG_FILE}" "${OPERATOR_ARGS[@]}"
+    exit
+fi
 
 # A server recovering WAL (standby.signal: a replica; recovery.signal: a backup restore) refuses to start with
 # "insufficient parameter settings" when any of these five is below the value the primary ran with: they size
@@ -1167,7 +1193,7 @@ migrate_database() {
 # pg_ctl child) would refuse to start on every such data directory. Nothing in this container runs postgres yet, and the
 # flock above keeps any other container's server off this directory, so a lock not naming a live postgres here is
 # stale.
-if [ "$STARTS_SERVER" = true ] && [ -f "${DATA_DIR}/postmaster.pid" ]; then
+if [ -f "${DATA_DIR}/postmaster.pid" ]; then
     lock_pid="" lock_comm=""
     read -r lock_pid <"${DATA_DIR}/postmaster.pid" || true
     read -r lock_comm 2>/dev/null <"/proc/${lock_pid:-0}/comm" || true
@@ -1176,7 +1202,7 @@ if [ "$STARTS_SERVER" = true ] && [ -f "${DATA_DIR}/postmaster.pid" ]; then
         echo "[POSTGRES] [AUTO-CONFIG] removed the stale postmaster.pid an unclean stop left (PID ${lock_pid:-unknown} is not a running server)" >&2
     fi
 fi
-if [ "$STARTS_SERVER" = true ] && [ -f "${DATA_DIR}/PG_VERSION" ] && [ ! -f "${DATA_DIR}/standby.signal" ] &&
+if [ -f "${DATA_DIR}/PG_VERSION" ] && [ ! -f "${DATA_DIR}/standby.signal" ] &&
     [ ! -f "${DATA_DIR}/recovery.signal" ] && [ "$previous_image" != "$image_key" ]; then
     update_dir=$(as_postgres mktemp -d)
     # shellcheck disable=SC2016 # $1 is the inner sh's argument

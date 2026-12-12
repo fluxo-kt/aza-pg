@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v18.7-202612122123] - 2026-12-12
+
 ### Breaking
 
 - **Use a volume that supports `flock` on directories.** Startup stops if locking fails or `data_directory` differs from the locked directory. Set `PGDATA` or pass `-D` for the actual cluster and use `--config-file` for a separate configuration. A second container on the same host logs `another container runs a server on …` and waits for the first to stop before reading the cluster or starting PostgreSQL. This prevents two servers from writing the same files across container PID namespaces. Locking across different hosts sharing a network disk is untested. The image adds util-linux’s `flock` binary (76,960 bytes on arm64).
@@ -38,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`postgres -D` now selects the same directory for initialization, encryption keys and the running server.** Both `-D path` and `-Dpath` work. Inspecting a setting with `postgres -C` no longer initializes an empty volume.
 - **A direct server start refuses an interrupted replica backup** marked by `.aza-replica-pending` on the volume. A waiting server reads the finished clone after taking the lock.
 - **Startup and health probes read their producer's full output.** A pattern match can no longer close the pipe early and turn a successful check into a failure under `pipefail`.
-- **Automatic major upgrades preserve files in a nonempty target and refuse to start after an interrupted transfer.** Keep both clusters and recover before clearing the pending marker named in the startup error. A finished upgrade can start even when the previous binaries cannot be reclaimed.
+- **Startup stops if the volume contains an interrupted major upgrade.** Keep both clusters and recover before clearing the pending marker named in the startup error. This image does not perform major upgrades.
 - **An empty PGDATA beside another major's cluster no longer starts a new, empty database.** Starting an image of one major on a volume holding another major's cluster (`/var/lib/postgresql/<major>/docker`) ran initdb and served an empty database while the data sat unused beside it. The container now stops, naming the cluster it found; replicas stop the same way.
 
 - **`docker stop` uses PostgreSQL's fast shutdown again (`StopSignal` SIGINT).** The image declared no stop signal, so Docker sent SIGTERM, PostgreSQL's smart shutdown, which waits for every client to disconnect: with a pooler or any open session the stop ran into Docker's timeout, the server was killed, and the next start replayed WAL. Open transactions are now rolled back and the server stops cleanly.

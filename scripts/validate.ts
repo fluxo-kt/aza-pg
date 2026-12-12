@@ -20,6 +20,7 @@
 import { getErrorMessage, isExecutableNotFoundError } from "./utils/errors";
 import { error, info, section, success, warning } from "./utils/logger";
 import { isDockerDaemonRunning } from "./utils/docker";
+import { native } from "./nix/nix";
 import { SKIPPED, summarizeResults } from "./validate-summary";
 
 /**
@@ -30,7 +31,7 @@ export type ValidationCheck = {
   command: string[];
   description: string;
   required: boolean; // If false, failure only warns but doesn't fail the whole validation
-  requiresDocker?: boolean; // If true, check if Docker is available
+  nixReady?: () => boolean | Promise<boolean>;
   skipExitCode?: number; // Only for optional checks that explicitly distinguish missing input from failure.
   envOverride?: string; // Environment variable to make check non-critical
   // Extended check cheap + safety-critical enough to ALSO run in default (fast) mode. Such a check
@@ -96,11 +97,10 @@ async function runCheckUntimed(
   const isOptional = check.envOverride && Bun.env[check.envOverride] === "1";
   const effectivelyRequired = check.required && !isOptional;
 
-  // Check Docker availability if needed
-  if (check.requiresDocker && !(await isDockerDaemonRunning())) {
+  if (check.nixReady && !(await check.nixReady())) {
     // The reason travels in stderr too: parallel mode prints only captured output, and a bare
     // "<check> failed" there reads as a lint finding in the files instead of a stopped daemon.
-    const message = `${check.name} did not run: the Docker daemon is not running (the linter runs in a pinned container). Start Docker and re-run; ${check.envOverride}=1 skips it locally only, CI still runs it.`;
+    const message = `${check.name} did not run because Docker is unavailable for the local Nix container. Check docker info and rerun. ${check.envOverride}=1 skips it locally only.`;
     if (effectivelyRequired) {
       if (!bufferOutput) error(message);
       return { passed: false, critical: true, name: check.name, stderr: `${message}\n` };
@@ -176,8 +176,17 @@ async function runCheckUntimed(
 async function runChecksParallel(checks: ValidationCheck[]): Promise<ValidationResult[]> {
   info("Running checks in parallel...\n");
 
-  // Run all checks in parallel, buffering their output
-  const results = await Promise.all(checks.map((check) => runCheck(check, true)));
+  // The linters write the same SQLite evaluation cache on a fresh flake. Queue only those
+  // checks and keep both verdicts even when the first reports a finding.
+  let nix: Promise<ValidationResult> | undefined;
+  const results = await Promise.all(
+    checks.map((check) => {
+      if (!check.nixReady) return runCheck(check, true);
+      const lint = () => runCheck(check, true);
+      nix = nix ? nix.then(lint) : lint();
+      return nix;
+    })
+  );
 
   // Print results sequentially to avoid mixed output
   for (const result of results) {
@@ -242,6 +251,10 @@ async function validate(
 
   const modeLabel = fixMode ? "FIX" : mode === "fast" ? "FAST" : "FULL";
   const concurrent = parallel ?? !fixMode;
+  // Share one daemon probe only where Nix uses Docker. CI must reach nix.ts's setup-nix
+  // diagnostic if native Nix is absent, regardless of the Docker daemon.
+  let docker: Promise<boolean> | undefined;
+  const nixReady = () => native || Bun.env.CI === "true" || (docker ??= isDockerDaemonRunning());
   const parallelLabel = concurrent ? " (PARALLEL)" : "";
   const stagedLabel = stagedOnly ? " (STAGED FILES)" : "";
   section(`Validation Mode: ${modeLabel}${parallelLabel}${stagedLabel}`);
@@ -463,7 +476,7 @@ async function validate(
       command: ["bun", "scripts/ci/lint-yaml-tracked.ts"],
       description: "YAML file linting for all tracked YAML files",
       required: true,
-      requiresDocker: true,
+      nixReady,
       envOverride: "ALLOW_MISSING_YAMLLINT",
     },
     {
@@ -473,7 +486,7 @@ async function validate(
       description:
         "GitHub Actions workflow syntax, expressions and run: shell (actionlint + shellcheck)",
       required: true,
-      requiresDocker: true,
+      nixReady,
       envOverride: "ALLOW_MISSING_ACTIONLINT",
     },
     {

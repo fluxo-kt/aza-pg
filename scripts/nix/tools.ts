@@ -21,9 +21,7 @@ export const TOOL_NAMES = Object.keys(TOOLS) as Tool[];
 
 /**
  * Runs `tool args…` from this checkout's flake output; the exit code is the tool's.
- * Parallel runs on the first evaluation after a flake change print `error (ignored): SQLite database … is busy`: both
- * write the fresh eval cache and Nix lets the loser evaluate uncached, which a cold cache does anyway. Harmless; a warm
- * cache never prints it.
+ * Queue checks of the same flake in validate.ts. Concurrent evaluations can report a busy SQLite cache.
  */
 export function runTool(tool: Tool, args: string[], options: Parameters<typeof spawnNix>[1] = {}) {
   return spawnNix(

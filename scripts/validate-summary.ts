@@ -1,7 +1,6 @@
 /**
  * Validation result tallying — extracted as a pure function so the pass/skip/fail accounting is
- * unit-testable in isolation (validate.ts auto-runs on import via top-level await, so it cannot be
- * imported by a test without executing the whole validation run).
+ * unit-testable in isolation.
  */
 
 /** Opt-in subprocess result for a check whose input was unavailable. */
@@ -23,7 +22,7 @@ export type ValidationSummary = {
 };
 
 /**
- * A sanctioned skip (e.g. a `requiresDocker` check when the daemon is absent and its envOverride is
+ * A sanctioned skip (e.g. a containerized Nix check when the daemon is absent and its envOverride is
  * set) is neither a pass nor a fail. It gets its own bucket and is excluded from `failed`/`passed`:
  * counting an accepted skip as "Failed" trains readers to distrust the count, letting a genuine
  * failure hide among the noise. `critical` only ever counts real (non-skipped) failures.

@@ -92,28 +92,6 @@ export function parseContainerName(argv: string[] = Bun.argv): string | undefine
 }
 
 /**
- * Validate that an image tag looks reasonable
- *
- * Checks for common mistakes:
- * - Empty string
- * - Missing tag separator (:)
- * - Digest reference without @ separator
- *
- * @param imageTag Image tag to validate
- * @throws Error if image tag is invalid
- */
-export function validateImageTag(imageTag: string): void {
-  if (!imageTag || imageTag.trim() === "") {
-    throw new Error("Image tag cannot be empty");
-  }
-
-  // Digest references must contain @sha256:
-  if (imageTag.includes("sha256:") && !imageTag.includes("@sha256:")) {
-    throw new Error(`Invalid digest reference: ${imageTag} (should be repo@sha256:...)`);
-  }
-}
-
-/**
  * Get a human-readable description of where the image tag came from
  *
  * Useful for logging and debugging

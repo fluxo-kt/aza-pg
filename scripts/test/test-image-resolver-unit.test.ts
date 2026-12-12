@@ -8,7 +8,6 @@ import { describe, test, expect } from "bun:test";
 import {
   resolveImageTag,
   parseContainerName,
-  validateImageTag,
   resolveImageWithSource,
   DEFAULT_TEST_IMAGE,
 } from "./image-resolver";
@@ -104,29 +103,6 @@ describe("parseContainerName", () => {
   test("returns undefined for empty container flag", () => {
     const result = parseContainerName(["bun", "script.ts", "--container="]);
     expect(result).toBeUndefined();
-  });
-});
-
-describe("validateImageTag", () => {
-  test("accepts valid image tags", () => {
-    expect(() => validateImageTag("aza-pg:pg18")).not.toThrow();
-    expect(() => validateImageTag("ghcr.io/user/repo:tag")).not.toThrow();
-  });
-
-  test("rejects empty string", () => {
-    expect(() => validateImageTag("")).toThrow("cannot be empty");
-  });
-
-  test("rejects whitespace-only string", () => {
-    expect(() => validateImageTag("  ")).toThrow("cannot be empty");
-  });
-
-  test("rejects malformed digest reference", () => {
-    expect(() => validateImageTag("repo:sha256:abc")).toThrow("Invalid digest reference");
-  });
-
-  test("accepts correct digest reference", () => {
-    expect(() => validateImageTag("repo@sha256:abc123")).not.toThrow();
   });
 });
 

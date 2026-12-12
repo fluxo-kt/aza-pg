@@ -4,46 +4,47 @@ Known defects and missing work, most severe first. Each entry says why it matter
 
 ## High
 
-### Build the final image with Nix, not Debian
+### Bound Mac build memory
 
-Goal: the image holds only what PostgreSQL and our extensions need at runtime, each at its latest patched version, with no language runtime we can avoid. These are the goals in the private infrastructure repository's `docs/architecture.md` ("Choose responsibilities independently"); they cover container images too.
+- [ ] **Bound the `/nix/var/nix/builds` tmpfs in `scripts/nix/nix.ts`'s Mac container.** It has no `size=` and the container no `--memory`, so one build may hold half the Docker VM's memory (16 GB of OrbStack's 32 GB on the owner's Mac) in RAM, on a Mac whose memory pressure caused a watchdog panic on 2026-12-02. tmpfs pages are charged to the container's cgroup (1 GB written raised `memory.current` by 1 GB of `shmem`, measured in a `nixos/nix` 2.35 container, 2026-12-02), so a `size=` alone, set without `--memory`, bounds RAM, while a `--memory` cap below the largest build plus its compilers would OOM-kill the build instead of failing with ENOSPC; a cap must be compilers plus the tmpfs size. CI is unaffected (native Nix).
 
-Why not Debian: it cannot get there. Perl stays because `debconf`, `adduser` and `postgresql-common` need it, and the package manager and base tools stay with them. Why not musl (Alpine): switching libc changes collations, and with them the sort order of existing text indexes.
-
-We own every component's updates instead of waiting for a distribution. When a kept component lags its upstream's patched release, we override it from that upstream. When a well-maintained, widely used Rust (or Go) tool does the same job as a C one, we take the Rust one.
-
-Evidence (nixpkgs `31ecbac`, read 2026-10-29): the nixpkgs-built server closure has no Perl or Python; Bash is the only interpreter. The private infrastructure repository measured nixpkgs security fixes a median of 1 day after Debian's (`docs/foundation-selection.md`).
-
-Work:
-
-- Trim ncurses' terminfo database (11.6 MB, every terminal type) to the types a container's interactive `psql` meets (xterm*, screen*, tmux*, linux, vt100, dumb): the only data file in the closure without a consumer. Overriding nixpkgs' `ncurses` rebuilds everything above it, so give readline a trimmed copy instead. Every other store path names its consumer (`nix/image.nix`, or the package referencing it); `/update` repeats that review each round.
-- Swap a tool the image's scripts call (coreutils, grep, sed, gawk, findutils, diffutils) only for a widely used Rust tool that is a drop-in for how the scripts call it; the scripts stay. Rejected: rewriting the scripts as one Rust binary of ours. It is a large new codebase to own, and bash stays anyway for operators' `*.sh` files in `/docker-entrypoint-initdb.d`.
-
-## Medium
-
-### The PgBouncer suites failed once in a full run, cause unknown
-
-`test-pgbouncer-healthcheck.ts` and `test-pgbouncer-failures.ts` both failed in one full `test-all` run (b953fd4, host load ~29 from another project's processes). They passed alone, as their `stacks` group in parallel, and in the next full run. Their error output was not kept. A flaky suite teaches readers to rerun instead of read. Fix: on the next failure, keep the run's whole output (`test-all` prints each failed suite's errors) and find the cause before rerunning.
-
-### PostgreSQL 19 needs a TimescaleDB fix and a published PostgreSQL 18 bridge
+### PostgreSQL 19 compatibility
 
 [PostgreSQL 19 is stable](https://www.postgresql.org/about/news/postgresql-19-released-3449/). The [TimescaleDB 2.32.3 build](https://github.com/timescale/timescaledb/blob/2.32.3/CMakeLists.txt) rejects PostgreSQL 19 without `EXPERIMENTAL`. Main accepts 19 and includes the [hypertable foreign-key fix](https://github.com/timescale/timescaledb/pull/11227) (read 2026-12-10).
 
-Use a stable TimescaleDB release with that fix, or backport the verified support and fix to the same stable TimescaleDB version for both images. Port [pgvectorscale 0.9.1](https://github.com/timescale/pgvectorscale/blob/0.9.1/pgvectorscale/Cargo.toml) and [pg_jsonschema 0.3.4](https://github.com/supabase/pg_jsonschema/blob/v0.3.4/Cargo.toml) to a pgrx release supporting `pg19`, or use upstream releases that do so. Follow `/update` "PG MAJOR version bump": if the published PostgreSQL 18 image lacks matching versioned libraries, publish a bridge that carries them. Pass the real 18-to-19 upgrade suite from the matching image's digest and the full PostgreSQL 19 gate.
+- Resolve the TimescaleDB support and foreign-key requirements on both majors with a stable release or verified backport.
+- Port [pgvectorscale](https://github.com/timescale/pgvectorscale/blob/0.9.1/pgvectorscale/Cargo.toml) and [pg_jsonschema](https://github.com/supabase/pg_jsonschema/blob/v0.3.4/Cargo.toml) to pg19-capable pgrx or use compatible upstream releases.
+- Verify [major compatibility](docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility) across the entire enabled manifest. If the published predecessor lacks matching libraries, prepare a PostgreSQL 18 bridge first. Require the actual digest-to-candidate transfer and full PostgreSQL 19 gate.
+
+## Medium
+
+### Investigate a repeat PgBouncer failure before retrying
+
+The healthcheck and failure suites failed together at b953fd4 without retained diagnostics. Later passes cannot establish the cause. On recurrence preserve both outputs, host load, container state and logs before teardown. Distinguish resource contention from stack failure before changing limits.
 
 ## Low
 
-### The Mac Nix container's build tmpfs has no bound
+### Reduce unused runtime files without losing terminal support
 
-- [ ] **Bound the `/nix/var/nix/builds` tmpfs in `scripts/nix/nix.ts`'s Mac container.** It has no `size=` and the container no `--memory`, so one build may hold half the Docker VM's memory (16 GB of OrbStack's 32 GB on the owner's Mac) in RAM, on a Mac whose memory pressure caused a watchdog panic on 2026-12-02. tmpfs pages are charged to the container's cgroup (1 GB written raised `memory.current` by 1 GB of `shmem`, measured in a `nixos/nix` 2.35 container, 2026-12-02), so a `size=` alone, set without `--memory`, bounds RAM, while a `--memory` cap below the largest build plus its compilers would OOM-kill the build instead of failing with ENOSPC; a cap must be compilers plus the tmpfs size. CI is unaffected (native Nix).
+- Trim ncurses' terminfo database (11.6 MB, every terminal type) to the types a container's interactive `psql` meets (xterm*, screen*, tmux*, linux, vt100, dumb). Compare the actual closure and test interactive psql with each supported terminal before trimming.
+
+Compare a trimmed copy for readline before overriding ncurses globally, since changing a shared input rebuilds its dependents.
+
+### Evaluate userland replacements against the entire closure
+
+- Swap a tool the image's scripts call (coreutils, grep, sed, gawk, findutils, diffutils) only for a widely used Rust tool that is a drop-in for how the scripts call it; the scripts stay. Rejected: rewriting the scripts as one Rust binary of ours. It is a large new codebase to own, and bash stays anyway for operators' `*.sh` files in `/docker-entrypoint-initdb.d`. Check the reverse dependencies in [nix/image.nix](nix/image.nix) first. Reject a replacement that leaves both implementations in the image.
 
 ### Auto-config leaves memory unused below 2 GB
 
 The memory fit charges a busy session about 11 MB at `work_mem` 1 MB; `test-memory-fit --all` measured about 8.4 MB, and peak anon + shmem stayed near 55% of a 1 GB limit (36 connections). 53 busy sessions at 1 GB were OOM-killed, so the safe count lies between. Calibrate `BUSY_SESSION_MB` and `MEMORY_HEADROOM_PERCENT` from repeated runs at 1 and 1.5 GB (variance, not one run), keeping zero OOM kills; dirty temp-file pages also need room.
 
-### Unmeasured speed: `-O3` per component, Rust CPU baseline, slow suites
+### Measure compiler changes independently
 
-Speed waits for correctness. The server at `-O3` measured no faster (reason at `flake.nix`'s -O comment); extension `-O3` candidates still need a measurement. Rust profiles need nothing: pg_jsonschema, timescaledb_toolkit and vectorscale release with fat LTO and `codegen-units=1` (wrappers, unshipped until an FDW is chosen, with 16 units: network-bound). Rust code still targets the generic CPU; adding the baseline must keep each crate's own `.cargo/config` rustflags (vectorscale's `+avx2,+fma`), which an env `RUSTFLAGS` replaces, and needs a speed measurement to justify the rebuild. Several Docker suites run past 30 s (backup-restore, pgbouncer-healthcheck and pgflow-upgrade longest), mostly container and stack start-up.
+Speed waits for correctness. The server at `-O3` measured no faster (reason at `flake.nix`'s -O comment); extension `-O3` candidates still need a measurement. Rust profiles need nothing: pg_jsonschema, timescaledb_toolkit and vectorscale release with fat LTO and `codegen-units=1` (wrappers, unshipped until an FDW is chosen, with 16 units: network-bound). Rust code still targets the generic CPU; adding the baseline must keep each crate's own `.cargo/config` rustflags (vectorscale's `+avx2,+fma`), which an env `RUSTFLAGS` replaces, and needs a speed measurement to justify the rebuild.
+
+### Reduce routine lane latency
+
+Measure the full lane on an uncontended host. Trace the critical path and remove duplicated setup before tuning concurrency. Preserve all distinct recovery paths, realistic limits and teardown.
 
 ### arm64 BTI is off; restore it before running on Armv8.5+ hosts
 

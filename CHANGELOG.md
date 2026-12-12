@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Compose deployments
 
+- **PgBouncer 1.26.1** in the primary stack and Phase 1 example moves from CloudNativePG’s Debian build to [iCoreTech’s Alpine build](https://github.com/icoretech/pgbouncer-docker) with OpenSSL 3.5.10. DNS resolution changes from c-ares to evdns2. The primary pooler runs as UID 70 instead of 998. Check permissions on custom mounts. Phase 1 keeps UID 70. A primary `PGBOUNCER_IMAGE` override keeps its own build.
 - **Update the replica stack together with the image** to check CPU support and hold the server’s data-directory lock throughout cloning. Replica startup requires a volume that supports `flock`. An interrupted clone can retry on an empty target. If a partial copy remains, preserve the volume and clone onto a fresh one.
 - **Phase 1 operators can run `scripts/verify.sh` without losing existing `verify_test` or pgbench tables.** The daily health check returns a failure status when the pool or either exporter is disconnected.
 - **Phase 1 monitoring** uses the provisioned Prometheus datasource and waits for its plugin on first Grafana startup, which requires outbound access. The dashboard reads current PgBouncer counters, weights query time by query count, counts database size once, and reports active sessions, exclusive locks and index scans even when some tables have no indexes.

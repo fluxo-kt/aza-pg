@@ -547,10 +547,9 @@ const IMAGE_SOURCES: Record<
   // Local Nix: its tag must equal CI's (the nix_version in install-nix-action's install-nix.sh), see /update.
   "nixos/nix": { repository: "https://github.com/NixOS/nix", tags: "registry" },
   "oven/bun": { repository: "https://github.com/oven-sh/bun", tags: "registry" },
-  // CloudNativePG rebuilds each PgBouncer release on patched Debian about weekly, as a new timestamped tag
-  // (1.26.1-<UTC stamp>-trixie): only the registry's tags show those rebuilds, the GitHub releases do not.
-  "cloudnative-pg/pgbouncer": {
-    repository: "https://github.com/cloudnative-pg/pgbouncer-containers",
+  // Follow published versions and base rebuilds under the same PgBouncer tag.
+  "icoretech/pgbouncer-docker": {
+    repository: "https://github.com/icoretech/pgbouncer-docker",
     tags: "registry",
   },
   // v0.12.1's Go dependencies carry fixable HIGH CVEs; master differs from it only in dependency and Go bumps.

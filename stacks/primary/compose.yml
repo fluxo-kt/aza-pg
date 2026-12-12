@@ -56,11 +56,9 @@ services:
       start_interval: 1s
 
   pgbouncer:
-    # CloudNativePG's image: it rebuilds each PgBouncer release on patched Debian about weekly (timestamped tags),
-    # while edoburu/pgbouncer stopped rebuilding and kept fixable musl, libpq and zlib CVEs. Only pgbouncer, sh,
-    # sed and psql (healthcheck) are used, through the stack's own entrypoint below.
+    # This build includes the patched TLS library, sh and sed for our entrypoint, and psql for the health check.
     image: >-
-      ${PGBOUNCER_IMAGE:-ghcr.io/cloudnative-pg/pgbouncer:1.26.1-202611251233-trixie@sha256:9f648625e11f67f5171f1edd31648c7d02a1a4a5e1b8adf7d4a9db30dce8c22b}
+      ${PGBOUNCER_IMAGE:-ghcr.io/icoretech/pgbouncer-docker:1.26.1@sha256:8484791fe672410c8a42d89e35c264ec1e577bfe38a91e13a740ce162378585c}
     container_name: ${COMPOSE_PROJECT_NAME:-aza-pg}-pgbouncer-primary
     restart: unless-stopped
 

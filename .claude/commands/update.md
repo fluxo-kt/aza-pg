@@ -590,7 +590,7 @@ hand, each with `tag@digest`.
 or point its service at our image: the image carries only what its own PostgreSQL container uses (AGENTS.md
 "Nothing ships…"), and adding anything there is Art's decision. Instead:
 1. Trivy-scan, in one sequential pass with the pinned Trivy, the current pin and every live alternative: other
-   maintainers' images of the same program (pgbouncer: `ghcr.io/cloudnative-pg/pgbouncer`), the project's own
+   maintainers' public images of the same program (for PgBouncer check iCoreTech, CloudNativePG and edoburu), the project's own
    unreleased builds (`:master`). Prefer a publisher that rebuilds on patched bases (timestamped rebuild tags):
    a tag that never moves keeps every later base-OS CVE.
 2. Before switching, run the candidate's shell and check every binary our entrypoint, config template and

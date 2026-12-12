@@ -45,13 +45,13 @@ services:
 
   # PgBouncer - Connection Pooling
   pgbouncer:
-    # The stack's image (stacks/primary/compose.yml says why CloudNativePG's). It reads /etc/pgbouncer/pgbouncer.ini,
+    # The primary stack's image reads /etc/pgbouncer/pgbouncer.ini,
     # rendered by Compose from the `pgbouncer.ini` config at the end of this file.
     image: >-
-      ghcr.io/cloudnative-pg/pgbouncer:1.26.1-202611251233-trixie@sha256:9f648625e11f67f5171f1edd31648c7d02a1a4a5e1b8adf7d4a9db30dce8c22b
+      ghcr.io/icoretech/pgbouncer-docker:1.26.1@sha256:8484791fe672410c8a42d89e35c264ec1e577bfe38a91e13a740ce162378585c
     container_name: pgbouncer
     restart: unless-stopped
-    # uid 70 owns pgbouncer/userlist.txt (setup.sh, mode 600); the image's own user (998) could not read it.
+    # Keep the uid aligned with setup.sh even across image changes. Only the owner can read userlist.txt.
     user: "70:70"
     environment:
       # For the healthcheck's psql only: PgBouncer authenticates every client with scram-sha-256

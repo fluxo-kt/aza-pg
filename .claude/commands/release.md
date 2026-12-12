@@ -334,6 +334,8 @@ The anchor commit has:
 
 The anchor merge's tree = release tree = dev's next starting point. Clean slate.
 
+Finish with `dev` checked out after verifying the anchor's parents, tree and pushed checks. The anchor script moves the ref without switching this checkout. When the shared-checkout hook reserves switches for Art, request his `! git checkout dev` and verify the resulting branch before reporting completion.
+
 ---
 
 ## Appendix B: main/release Branch Sync

@@ -21,6 +21,8 @@ Rules for code under `scripts/`. Root `AGENTS.md` applies too.
 
 ## Tests
 
+Import fixed test inputs as data (use `with { type: "text" }` for source text) so `bun test --changed` sees the dependency. Include the input kind in staged unit selection in `validate.ts`. Prove changing only the data runs its readers and skips unrelated tests.
+
 **Match file discovery to the bytes being checked.** A working-tree scan of tracked files must include staged additions and skip unstaged deletions. A scan of a committed revision must read both paths and bytes from that revision. Exercise an addition and a deletion before changing how either scan selects files.
 
 **Read Compose image references through `utils/stack-images.ts`'s YAML reader.** Pass the actual reference from `services.*.image` to pin consumers. A line search can silently omit a quoted or folded scalar from the update and security inventories. Keep distinct digests separate for scanning. Compare each current tag with its registry digest to catch rebuilds between releases.

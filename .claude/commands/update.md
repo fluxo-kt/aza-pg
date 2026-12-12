@@ -84,15 +84,9 @@ Apply [major compatibility](../../docs/VERSION-MANAGEMENT.md#major-postgresql-co
 
 ## Pre-Flight: Additional Checks (MANDATORY)
 
-5. **Test file version strings**: Search test files for hardcoded version strings of extensions being updated:
-   ```bash
-   # TypeScript test files — search ALL scripts/ subdirs (scripts/test/, scripts/docker/, scripts/config/, etc.)
-   command grep -rn -E "0\.8|2\.8|0\.5" scripts/ | command grep -iE "version|include|assert" | command grep -v "\.bun/"
-   # Hardcoded PG major in paths breaks on a PG major bump (tool checks read binaryPath/soFileName and pg_config)
-   command grep -rn -E "postgresql/[0-9]+/lib" scripts/ | command grep -v "\.bun/"
-   ```
-   Regression expected outputs hold no version strings (`scripts/docker/extension-version-check.ts` owns versions).
-   These WILL break tests if not updated alongside the extension. This is the #1 missed item.
+5. **Trace affected consumers once before edits.** Search the tracked tree for each changed component's name, actual old version, install path and PostgreSQL major path. Include tests, generated inputs, deployments and docs. Inspect partial version assertions and dedicated suites even if the full tag never appears. Keep historical migration inputs intact. Fix active assumptions at their owner.
+   - Tools take `binaryPath` or `soFileName` from the manifest. Check callers for hardcoded paths.
+   - `scripts/docker/extension-version-check.ts` owns versions. Keep version strings out of [SQL fixtures](../../tests/regression/extensions/AGENTS.md). When an install method changes, migrate distinct behaviour checks before removing obsolete files.
 
 6. **Upstream build changes**: for each extension being updated, check the upstream build system and
    dependencies at the exact new tag. An entry with `nix.package` reuses nixpkgs' recipe, which may not follow an
@@ -607,21 +601,7 @@ docker buildx imagetools inspect ORG/REPO:TAG --format '{{json .Manifest.Digest}
 
 ## Phase 6: Verify Changed Consumer Contracts
 
-### MANDATORY Pre-Test Checks
-
-Before writing tests, search for hardcoded version strings in ALL test files:
-
-```bash
-# Find hardcoded version strings in ALL scripts/ subdirs (scripts/test/, scripts/docker/, scripts/config/, etc.)
-command grep -rn -E 'includes\("0\.|includes\("1\.|includes\("2\.' scripts/ | command grep -v "\.bun/"
-# Also search for specific old version patterns:
-command grep -rn -E "0\.8|0\.5|2\.8|1\.10|5\.4" scripts/ | command grep -v "\.bun/" | command grep -iE "include|assert|version"
-# Hardcoded PG major in paths breaks on a PG major bump (tool checks read binaryPath/soFileName and pg_config)
-command grep -rn -E "postgresql/[0-9]+/lib" scripts/ | command grep -v "\.bun/"
-```
-
-These WILL break tests if not updated alongside the extension — this is the #1 missed item in
-update rounds. Update any hardcoded version strings before running the test suite.
+Exercise the consumers identified in pre-flight. For TimescaleDB compression or continuous aggregate changes, include `scripts/test/test-timescaledb-tsl.ts`.
 
 For each changed extension, identify the material consumer failure that existing checks cannot expose. Add a test only when its additional evidence justifies its maintenance and normal-run cost; feature presence and facts already guaranteed by types do not earn tests. **ALWAYS verify the actual SQL API** by
 reading the extension's SQL files or docs before writing tests — planned API signatures are
@@ -727,16 +707,6 @@ Follow [the changelog rules](../../docs/CHANGELOG-RULES.md). Compare the last re
   (`versionChunk`, `authHeader`) and rerun Phase 10.
 
 - Verify changed references, versions, URLs, generated outputs and toolchain pins at their consumers. Follow validator diagnostics on a failing case. Replace duplicated policy with its canonical source.
-- **Check for orphaned test files**: When migrating an extension's install method, search for
-  dedicated test files (`test-EXT-NAME-*.ts`) that may now be stale (wrong version assertions,
-  wrong install path descriptions). Delete or migrate their valuable tests.
-- **`scripts/test/test-timescaledb-tsl.ts`** (suite group `extensions`): compresses chunks and refreshes a
-  continuous aggregate over them; update it when a TimescaleDB release changes those APIs.
-- **Tools**: `testToolsPresent` finds each enabled tool by its manifest entry's `binaryPath` or `soFileName`,
-  so a new or moved tool is an edit to that entry. Find hardcoded PG-major paths anyway:
-  `command grep -rn -E "postgresql/[0-9]+/lib" scripts/ | command grep -v "\.bun/"`
-- **Search all test files for hardcoded version strings** that would fail after the update:
-  `command grep -rn -E 'includes|startsWith|=== "' scripts/ | command grep -E '[0-9]+\.[0-9]' | command grep -v "\.bun/"`
 - Investigate size warnings on the built candidate with `bun scripts/check-size-regression.ts`. Check the actual library, build flags and runtime behavior before adjusting `scripts/config/size-baselines.json`. Only intentional changes justify a new measured range with 10–20% headroom.
 
 ## Phase 10: Final Verification Gate (MANDATORY — The Only Acceptable End State)

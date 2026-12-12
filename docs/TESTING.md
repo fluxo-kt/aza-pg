@@ -6,13 +6,11 @@ Start with the failure an operator would notice. Reuse an existing suite unless 
 
 1. [Writing a Docker Suite](#writing-a-docker-suite)
 2. [Regression Testing](#regression-testing)
-3. [Regression Test Suites](#regression-test-suites)
-   - [Extension Regression Tests (Tier 2)](#extension-regression-tests-tier-2)
-4. [Session Isolation Pattern](#session-isolation-pattern)
-5. [Testing Extension Functionality](#testing-extension-functionality)
-6. [Common Pitfalls](#common-pitfalls)
-7. [Coverage](#coverage)
-8. [Running Tests](#running-tests)
+3. [Session Isolation Pattern](#session-isolation-pattern)
+4. [Testing Extension Functionality](#testing-extension-functionality)
+5. [Common Pitfalls](#common-pitfalls)
+6. [Coverage](#coverage)
+7. [Running Tests](#running-tests)
 
 ## Writing a Docker Suite
 
@@ -26,129 +24,13 @@ Every suite must:
 - [ ] Observe readiness with `await waitForPostgres({ container, timeout })` (`scripts/utils/docker.ts`), never a fixed sleep.
 - [ ] Name containers with `generateUniqueContainerName()` and remove them with `docker rm -f -v` in `finally`, never only on the success path.
 
-### Common Pitfalls
-
-| Pitfall                               | Symptom                                                         | Fix                                                                              |
-| ------------------------------------- | --------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| **No POSTGRES_PASSWORD**              | Container exits immediately: "superuser password not specified" | Add `POSTGRES_PASSWORD: "test"` to env                                           |
-| **No waitForPostgres()**              | "connection refused" or "No such file or directory" for socket  | Add `await waitForPostgres({ container, timeout })`                              |
-| **Override preload without defaults** | Extensions fail to load: "must be in shared_preload_libraries"  | Don't set `POSTGRES_SHARED_PRELOAD_LIBRARIES` unless you understand implications |
-| **Timeout cargo-culting**             | Increase timeout without understanding why it failed            | Add logging, measure actual time, understand root cause                          |
-
-### Template for New Test Files
-
-```typescript
-#!/usr/bin/env bun
-/**
- * [Feature Name] Test Suite
- *
- * Tests [brief description of what this tests]
- *
- * Prerequisites:
- * - [List any image requirements]
- * - [List any preload requirements]
- */
-
-import { $ } from "bun";
-import { generateUniqueContainerName, waitForPostgres } from "../utils/docker";
-import { resolveImageTag } from "./image-resolver";
-
-const container = generateUniqueContainerName("aza-pg-my-feature");
-
-async function run(): Promise<void> {
-  await $`docker run -d --name ${container} -e POSTGRES_PASSWORD=postgres ${resolveImageTag()}`.quiet();
-  await waitForPostgres({ container, timeout: 120 });
-  // Feature checks: throw on the first wrong result.
-}
-
-let failure: string | null = null;
-try {
-  await run();
-} catch (err) {
-  failure = err instanceof Error ? err.message : String(err);
-} finally {
-  // Removal runs in finally, never in a process "exit" handler: an exit handler cannot wait for async work.
-  await $`docker rm -f -v ${container}`.quiet().nothrow();
-}
-if (failure) {
-  console.error(`FAIL: my feature: ${failure}`);
-  process.exit(1);
-}
-console.log("PASS: my feature");
-```
-
----
+Use the disposable server lifecycle in `scripts/test/test-extension-regression.ts` for one-shot tests. Reuse `TEST_SERVER` and the shared startup timeout. Diagnose a timeout from the logs before changing the limit.
 
 ## Regression Testing
 
-**→ See [REGRESSION-TESTING.md](./REGRESSION-TESTING.md) for comprehensive regression testing documentation.**
-
-Quick reference:
-
-```bash
-bun scripts/test-all.ts --group regression           # Both suites, in production and regression mode
-bun scripts/test/test-extension-regression.ts        # Tier 2: extension SQL vs expected output
-```
-
----
-
-## Regression Test Suites
-
-PostgreSQL's own regression suite is not run here: the Nix build already runs it (`make check-world`, nixpkgs' install check) on the exact server the image ships.
-
-### Extension Regression Tests (Tier 2)
-
-Deterministic regression tests for PostgreSQL extensions using SQL + expected output comparison (pg_regress pattern).
-
-**Structure:**
-
-```
-tests/regression/extensions/
-├── {extension-name}/
-│   ├── sql/
-│   │   └── basic.sql      # SQL test commands
-│   └── expected/
-│       └── basic.out      # Expected psql output
-└── README.md
-```
-
-**Which suites run:** every directory whose manifest entry is not `enabled: false` (`selectSuites` in `scripts/test/test-extension-regression.ts`); a directory naming no manifest entry fails the run. `--mode=production` (default) starts the image with its own default preload list, `--mode=regression` adds optional preload libraries; neither mode runs a disabled extension.
-
-**Generating Expected Outputs:** from a known-good image, then read the result before committing: an error in the output (an extension missing from the image, say) becomes the expectation.
-
-```bash
-bun run build
-bun scripts/test/test-extension-regression.ts --generate-expected --extensions=hll
-```
-
-**Running Tests:**
-
-```bash
-bun scripts/test/test-extension-regression.ts                              # every enabled directory
-bun scripts/test/test-extension-regression.ts --extensions=hll,pg_partman # some of them
-```
-
-Use disposable containers for SQL regression. Keep fixtures transaction-safe and deterministic. Never repair missing image defaults in setup.
+Run `bun scripts/test-all.ts --group regression` for both preload modes. See [regression testing](REGRESSION-TESTING.md) for mode selection and [fixture guidance](../tests/regression/extensions/AGENTS.md) before generating expected rows.
 
 For PGMQ, prefer `bun scripts/test-all.ts scripts/test/test-pgmq-functional.ts`. Direct `--container=NAME` runs require a test server where the postgres role can create and drop a private database and install the extensions. A hard kill can leave that database behind. Verify ownership before removing anything.
-
-**Adding New Extension Tests:**
-
-1. Create directory: `tests/regression/extensions/{extension-name}/{sql,expected}/`
-2. Write SQL test: `sql/basic.sql` (see existing tests as templates)
-3. Generate expected output: `--generate-expected` flag
-4. Commit SQL + expected output files; the directory runs from then on
-
-**Test Execution Details:**
-
-- Compare [ordered CSV results](REGRESSION-TESTING.md#comparing-results) rather than echoed SQL or terminal formatting.
-- Diff generation uses `diff -c` (context diff) for readability
-- Failed tests generate `extension-regression.diffs` file
-
-**Related Documentation:**
-
-- **Extension behaviour**: `scripts/docker/test-image-lib.ts`, run by `scripts/docker/test-image.ts`
-- **Regression Runner**: `scripts/test/lib/regression-runner.ts` - Shared test infrastructure
 
 ## Session Isolation Pattern
 
@@ -322,22 +204,7 @@ await runSQL(`
 
 **Symptom**: `ERROR: replication slot "test_slot" already exists`
 
-**Cause**: Previous test didn't clean up replication slot.
-
-**Fix**: Drop slot after test OR check existence before creating:
-
-```typescript
-// Cleanup after test
-await runSQL("SELECT pg_drop_replication_slot('test_wal2json_slot')");
-
-// Or check before creating
-await runSQL(`
-  SELECT CASE
-    WHEN NOT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = 'test_slot')
-    THEN pg_create_logical_replication_slot('test_slot', 'wal2json')
-  END
-`);
-```
+A collision does not establish ownership. Use a fresh disposable server and create a unique slot. Never reuse or drop a pre-existing slot. Clean up the slot you created in `finally` or remove its disposable server.
 
 ### 6. Temp Tables Not Found
 
@@ -369,70 +236,13 @@ await runSQL(`
 
 **Symptom**: PgBouncer tests fail with error: `docker-credential-osxkeychain: executable file not found in $PATH`
 
-**Cause**: System Docker config (`~/.docker/config.json`) references credential helper but the binary is not installed or not in PATH.
+Check the child process's `PATH` and `DOCKER_CONFIG`. Preserve the inherited environment when passing overrides. Never remove credential storage from a maintainer's Docker config to make tests pass.
 
-**Fix Option 1** - Remove credential helper from Docker config (Quick):
+Stack tests use `scripts/utils/docker-test-config.ts`. It selects isolated configuration when none of the helpers it probes responds. A different working helper can mask a missing configured one. Check the executable named by Docker.
 
-```bash
-# Edit ~/.docker/config.json and remove the "credsStore" line:
-{
-  "auths": {
-    "ghcr.io": {}
-  }
-}
-```
+### 9. Missing preloads
 
-**Fix Option 2** - Install credential helper (Permanent):
-
-```bash
-# macOS
-brew install docker-credential-helper
-
-# Linux (Ubuntu/Debian)
-sudo apt-get install docker-credential-helpers
-
-# Arch Linux
-sudo pacman -S docker-credential-helpers
-```
-
-**Automatic Fallback**: `scripts/utils/docker-test-config.ts` detects a missing credential helper and gives the stack suites (through `scripts/test/staged-stack.ts`) an isolated Docker config. Another common cause is a subprocess env that drops `PATH`/`DOCKER_CONFIG`: pass `$.env({ ...Bun.env, … })`, never a bare object (AGENTS.md "Common Mistakes").
-
-### 9. Overriding Image Default Preload
-
-**Symptom**: Extension tests fail with "extension requires preload" errors even though extension works in production.
-
-**Cause**: Test script hardcodes `POSTGRES_SHARED_PRELOAD_LIBRARIES` with incomplete list.
-
-**Why This Happens**: The image has a built-in `DEFAULT_SHARED_PRELOAD_LIBRARIES` in the entrypoint (auto-generated from manifest). When tests override this env var, they may miss required modules.
-
-**Image Default**: [the generated image contents](../docker/postgres/IMAGE-CONTENTS.txt) shows the manifest's preload order.
-
-**Fix**: Don't override unless testing override behavior:
-
-```typescript
-// ❌ WRONG - Hardcoded list gets out of sync
-const exitCode = await dockerRunLive([
-  "run",
-  "-d",
-  "-e",
-  "POSTGRES_PASSWORD=test",
-  "-e",
-  "POSTGRES_SHARED_PRELOAD_LIBRARIES=auto_explain,pg_cron,pgaudit", // Missing modules!
-  image,
-]);
-
-// ✅ CORRECT - Use image default
-const exitCode = await dockerRunLive([
-  "run",
-  "-d",
-  "-e",
-  "POSTGRES_PASSWORD=test",
-  // No POSTGRES_SHARED_PRELOAD_LIBRARIES - uses image built-in default
-  image,
-]);
-```
-
-**Exception**: Only override when explicitly testing preload behavior (e.g., testing what happens when a module is NOT loaded).
+Leave `POSTGRES_SHARED_PRELOAD_LIBRARIES` unset when testing image defaults. An incomplete override can hide or cause a failure. Compare the running server's `SHOW shared_preload_libraries` with [the generated preload order](../docker/postgres/IMAGE-CONTENTS.txt). Use `preloadOverride` from `scripts/test/lib/test-mode.ts` for optional regression preloads.
 
 ## Coverage
 
@@ -440,7 +250,7 @@ The extension catalogue is the generated table in [EXTENSIONS.md](EXTENSIONS.md)
 
 **When to update tests:**
 
-- Extension added or changed → its behaviour check in `scripts/docker/test-image-lib.ts`, and a regression directory if its SQL output is worth pinning ([tests/regression/extensions/README.md](../tests/regression/extensions/README.md))
+- Extension added or changed → its behaviour check in `scripts/docker/test-image-lib.ts`, and a regression directory if its SQL output is worth pinning ([fixture guidance](../tests/regression/extensions/AGENTS.md))
 - Auto-config logic changed → `scripts/test/test-auto-config.ts` and `scripts/test/test-auto-config-units.test.ts`
 
 ## Running Tests

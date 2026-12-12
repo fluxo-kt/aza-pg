@@ -61,35 +61,7 @@ PostgreSQL's own regression suite is not run here: the Nix build already runs it
 
 Extension-specific functionality tests.
 
-**Coverage:** every directory under `tests/regression/extensions/` whose manifest entry is not `enabled: false`; a directory matching no manifest entry fails the run. Writing and updating a test: [tests/regression/extensions/README.md](../tests/regression/extensions/README.md).
-
-**Runner:** `scripts/test/test-extension-regression.ts`
-
-**Usage:**
-
-```bash
-# Run all extension tests
-bun scripts/test/test-extension-regression.ts
-
-# Run specific extensions
-bun scripts/test/test-extension-regression.ts --extensions=hll,pg_partman
-
-# Generate expected outputs
-bun scripts/test/test-extension-regression.ts --generate-expected
-
-# Verbose mode
-bun scripts/test/test-extension-regression.ts --verbose
-```
-
-**Test Structure:**
-
-```
-tests/regression/extensions/{extension}/
-├── sql/
-│   └── basic.sql           # Extension test SQL
-└── expected/
-    └── basic.out           # Expected output
-```
+For suite selection, layout, commands and expected output review, follow the [fixture guide](../tests/regression/extensions/AGENTS.md).
 
 ### Tier 3: Extension Interaction Tests
 
@@ -119,21 +91,7 @@ Use ordered SELECTs with meaningful column names. Compare psql CSV output exactl
 
 ## Generating Expected Outputs
 
-Extension tests require expected output files for comparison.
-
-**Generate for all extensions:**
-
-```bash
-bun scripts/test/test-extension-regression.ts --generate-expected
-```
-
-**Generate for specific extensions:**
-
-```bash
-bun scripts/test/test-extension-regression.ts --extensions=hll,pg_partman --generate-expected
-```
-
-Generate only from a known-good image. Any execution failure or empty result must leave the references untouched. Review the changed rows against the intended behavior before committing. A generated answer alone cannot establish correctness.
+Follow the [fixture guide](../tests/regression/extensions/AGENTS.md#add-or-update-a-test). Limit generation to the affected extensions. Any execution failure or empty result must leave the references untouched. Review changed rows against the intended behavior before committing. A generated answer alone cannot establish correctness.
 
 ## Debugging Test Failures
 

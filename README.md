@@ -236,6 +236,8 @@ See [docs/COOLIFY.md](docs/COOLIFY.md) for complete setup guide, SSL configurati
 
 PostgreSQL 18+ uses a new data directory structure (`/var/lib/postgresql/18/docker`) to support `pg_upgrade` for major version migrations. Mount the parent directory to let PostgreSQL manage its subdirectory structure.
 
+Use storage that supports `flock` on directories. If another container on this host holds the lock, startup waits for it to stop. If locking fails, startup stops before initialization. For a custom cluster path, set `PGDATA` or pass `-D` and keep any `data_directory` setting pointed at the same directory. Use `--config-file` to store configuration elsewhere.
+
 ## FAQ
 
 **Kubernetes support?** No. Use cloud-native operators.

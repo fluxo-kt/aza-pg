@@ -97,9 +97,7 @@ Check:
    dependencies at the exact new tag. An entry with `nix.package` reuses nixpkgs' recipe, which may not follow an
    upstream switch (e.g. PGXS → Meson) or a new dependency; override it in `nix/extensions.nix`.
 
-7. **Pre-plan the changelog obligation** (MANDATORY): if you touch any image-affecting source
-   (`scripts/extensions/manifest-data.ts`, `docker/postgres/`, `stacks/*/compose.yml`), you MUST update `CHANGELOG.md` in the
-   same update round before Phase 12.
+7. **Plan changelog coverage before editing.** Identify what users receive from each changed image or product. Cover each such effect before Phase 12. Never infer an entry from a file path or rebuilt digest alone.
 
 ## Phase 1: Review Upstream Changes (CRITICAL FOR TESTS & CHANGELOG)
 
@@ -163,8 +161,7 @@ to force the affected package to a patched version via a package.json `overrides
 ```
 Look up the fixed version (the advisory states it), prefer the latest compatible line, and VERIFY the
 override did not break the dependent — run its tests (e.g. `bun test scripts/pgflow/schema-fixture.test.ts`
-for @pgflow-tree deps) plus `bun run validate`. These dev/test-only deps are absent from the final image
-(no Bun, no node_modules), so the CHANGELOG note belongs under Development, not a user-facing section.
+for @pgflow-tree deps) plus `bun run validate`. Never list development or test dependencies in the changelog.
 
 **Use the separate Bun runtime verdict from pre-flight.** `bun update` only changes package dependencies.
 Keep discovery read-only. `bun upgrade` installs a runtime immediately.
@@ -622,7 +619,7 @@ docker buildx imagetools inspect ORG/REPO:TAG --format '{{json .Manifest.Digest}
    that a build lacks or spells differently, and an unknown flag only surfaces when the stack starts.
    Rename users of changed metrics (dashboards and queries in `deployments/`).
 2. Update the compose defaults; run `bun run validate` until the pin check is clean.
-3. Record companion changes in the changelog's `### Compose deployments` section. Lead with any required action for removed settings or renamed metrics.
+3. Record only operator-visible companion changes under `### Compose deployments`. Lead with any required action for removed settings or renamed metrics. Omit CI-only rebuilds.
 4. Run the stack suites (`bun scripts/test-all.ts --group stacks`); each exporter's `/metrics` must show
    `pg_up 1` / `pgbouncer_up 1`.
    For shipped Prometheus/Grafana examples, also query the metrics through Prometheus and check Grafana's provisioned datasource: a healthy exporter does not prove scrape filters retain what its dashboard needs. Use disposable Compose state and remove it after the check.
@@ -723,13 +720,12 @@ Resolution options (an old pin is not one: AGENTS.md "Latest stable versions eve
 
 ## Phase 9: Update CHANGELOG.md (Image Consumer Focus)
 
-**MANDATORY GATE**: If this round changed any image-affecting files, `CHANGELOG.md` must be
-updated before proceeding to Phase 10/12. No exceptions.
+**MANDATORY GATE**: Before Phase 10/12, cover every operator-visible change to delivered images and products in `CHANGELOG.md`. Exclude internal work even when it changes an image input or digest.
 
 **Rules**:
 1. **User-facing changes**: Full detail with migration guidance
 2. **Breaking changes**: Separate section with "action required" flag
-3. **Development (non-image) changes**: One line max, or omit if trivial
+3. **Internal tests, tooling and CI**: Never include them, even as a summary.
 
 Use the placement and category order in docs/CHANGELOG-RULES.md.
 
@@ -753,9 +749,6 @@ Use the placement and category order in docs/CHANGELOG-RULES.md.
 
 ### Added
 - New extension: xyz with feature ABC
-
-### Development (non-image)
-- Updated pgrx to 0.16.1, Rust to 1.88.0
 ```
 
 ## Phase 9.5: Review Each Focused Change Before Commit
@@ -764,9 +757,8 @@ Review every changed hunk against the requested update and the consumer behavior
 
 **Pre-commit mechanical checklist** (run these commands, check the output):
 ```bash
-# 1. Verify CHANGELOG gating
-git diff --name-only -- scripts/extensions/manifest-data.ts docker/postgres stacks
-# If non-empty → must also show: git diff --name-only -- CHANGELOG.md (non-empty)
+# 1. Check the delivered effects against the changelog in both directions.
+git diff -- scripts/extensions/manifest-data.ts docker/postgres stacks deployments CHANGELOG.md
 
 # 2. Verify no stale version strings in tests
 command grep -rn -E 'includes\(|startsWith\(' scripts/ | command grep -E '[0-9]+\.[0-9]' | command grep -v "\.bun/"
@@ -808,8 +800,8 @@ command grep -rn "uses:.*\.yml@[a-zA-Z]" .github/workflows/ | command grep -v "@
 - List files that are related to your changes but that you haven't read. Read them now.
 - Specifically: auto-generated files (`docker/postgres/extensions.manifest.json`, `docs/EXTENSIONS.md`) — did they regenerate correctly?
 
-**Mandatory doc sync** (NOT auto-generated — must be updated manually every round):
-- **`CHANGELOG.md` gate**: If `git diff --name-only -- scripts/extensions/manifest-data.ts docker/postgres stacks` is non-empty, `git diff --name-only -- CHANGELOG.md` MUST also be non-empty before Phase 12.
+**Mandatory manual review every round**:
+- **`CHANGELOG.md` gate**: Before Phase 12, match every user-visible change since the last release to an entry. Remove every proposed entry that describes only internal work.
 - **Check for orphaned test files**: When migrating an extension's install method, search for
   dedicated test files (`test-EXT-NAME-*.ts`) that may now be stale (wrong version assertions,
   wrong install path descriptions). Delete or migrate their valuable tests.
@@ -871,7 +863,7 @@ due in this round, not the next:
 - Bun package dependencies and `bun.lock`
 - GitHub Actions SHA pins, reusable workflow refs, and stale prose comments
 - Hardcoded test/doc version strings for every changed image-facing dependency
-- Generated files and `CHANGELOG.md` when any image-facing source changed
+- Generated files for changed inputs and `CHANGELOG.md` for operator-visible changes only
 - A fresh `check-updates.ts` run right before the final gate: a round takes hours, and a release published since pre-flight is this round's work
 
 After all candidate and guidance commits, run full validation and every routine suite on the scanned candidate.

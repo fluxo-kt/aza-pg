@@ -213,7 +213,7 @@ Enable/disable: Edit `scripts/extensions/manifest-data.ts` → `bun run generate
 
 ## Changelog
 
-Before writing or reviewing `CHANGELOG.md` or release notes, read [docs/CHANGELOG-RULES.md](docs/CHANGELOG-RULES.md): which section a change goes in (by what the operator must update), one entry per component, entry rules, and what never belongs.
+Before writing or reviewing `CHANGELOG.md` or release notes, read [docs/CHANGELOG-RULES.md](docs/CHANGELOG-RULES.md). Include only effects operators get from a delivered image or product. Never include internal tests, tooling or CI. Check each component once against what operators must update.
 
 ## References
 

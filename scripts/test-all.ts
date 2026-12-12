@@ -75,20 +75,13 @@ export const SUITES: Suite[] = [
   { path: "scripts/test/test-pg-cron-postgres-db.ts", group: "features" },
   { path: "scripts/test/test-pgflow.ts", group: "features" },
   { path: "scripts/test/test-pgflow-upgrade.ts", group: "features" },
-  // Extension SQL against expected output, and extension interactions, each also in regression mode, which starts the
-  // server with the optional preload libraries added to the default ones.
-  { path: "scripts/test/test-extension-regression.ts", group: "regression" },
-  { path: "scripts/test/test-extension-interactions.ts", group: "regression" },
-  {
-    path: "scripts/test/test-extension-regression.ts",
-    group: "regression",
-    args: ["--mode=regression"],
-  },
-  {
-    path: "scripts/test/test-extension-interactions.ts",
-    group: "regression",
-    args: ["--mode=regression"],
-  },
+  // Pin both modes. An inherited TEST_MODE=regression would run each suite twice without testing the shipped defaults.
+  ...["production", "regression"].flatMap((mode) =>
+    [
+      "scripts/test/test-extension-regression.ts",
+      "scripts/test/test-extension-interactions.ts",
+    ].map((path): Suite => ({ path, group: "regression", args: [`--mode=${mode}`] }))
+  ),
 ];
 
 const LOCAL_RUN = Bun.env.CI !== "true";

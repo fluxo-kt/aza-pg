@@ -111,7 +111,7 @@ The runner is `scripts/test-all.ts`, which owns which suites each group holds.
 
 ## Test Mode Selection
 
-Each suite takes its mode from `--mode=production|regression`, then the `TEST_MODE` environment variable of the process running the suite, else production (`detectTestMode` in `scripts/test/lib/test-mode.ts`).
+The runner passes both modes explicitly so an inherited `TEST_MODE` cannot skip the image defaults. For a direct suite invocation, `--mode=production|regression` overrides `TEST_MODE`, which defaults to production.
 
 ## Test Output Normalization
 

@@ -24,13 +24,11 @@ import { TEST_SERVER, generateUniqueContainerName, waitForPostgres } from "../ut
 import { resolveImageTag } from "./image-resolver";
 import { generateRegressionDiffs, runRegressionTest } from "./lib/regression-runner";
 import type { TestResult } from "./lib/regression-runner";
-import { detectTestMode, getSharedPreloadLibraries } from "./lib/test-mode";
-import type { TestMode } from "./lib/test-mode";
+import { detectTestMode, preloadOverride } from "./lib/test-mode";
 
 const SUITE_DIR = join(import.meta.dir, "../../tests/regression/extensions");
 
 interface Options {
-  mode: TestMode | null;
   only: string[];
   generateExpected: boolean;
   verbose: boolean;
@@ -40,12 +38,7 @@ interface Options {
 function parseArgs(argv: string[]): Options {
   const value = (flag: string) =>
     argv.find((a) => a.startsWith(`${flag}=`))?.slice(flag.length + 1) ?? null;
-  const mode = value("--mode");
-  if (mode !== null && mode !== "production" && mode !== "regression") {
-    throw new Error(`Invalid --mode=${mode} (production | regression)`);
-  }
   return {
-    mode,
     only: (value("--extensions") ?? "").split(",").filter(Boolean),
     generateExpected: argv.includes("--generate-expected"),
     verbose: argv.includes("--verbose"),
@@ -70,7 +63,7 @@ export async function selectSuites(): Promise<string[]> {
 
 async function main(): Promise<number> {
   const options = parseArgs(Bun.argv.slice(2));
-  const mode = options.mode ?? detectTestMode();
+  const mode = detectTestMode();
   let suites = await selectSuites();
   if (options.only.length > 0) {
     const unknown = options.only.filter((name) => !suites.includes(name));
@@ -83,12 +76,7 @@ async function main(): Promise<number> {
   const owned = options.container === null;
   try {
     if (owned) {
-      // Production mode runs the image's own default preload: passing the manifest's list would hide an image whose
-      // default differs from it. Regression mode adds the optional preloads its suites need.
-      const preloadEnv =
-        mode === "production"
-          ? []
-          : ["-e", `POSTGRES_SHARED_PRELOAD_LIBRARIES=${getSharedPreloadLibraries(mode)}`];
+      const preloadEnv = preloadOverride(mode, "sql");
       await $`docker run -d --name ${container} ${TEST_SERVER} -e POSTGRES_PASSWORD=postgres ${preloadEnv} ${resolveImageTag()}`.quiet();
       await waitForPostgres({ container, timeout: TIMEOUTS.startup });
     }

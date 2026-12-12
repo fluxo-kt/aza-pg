@@ -13,13 +13,13 @@ import { $ } from "bun";
 import { TIMEOUTS } from "../config/test-timeouts";
 import { TEST_SERVER, generateUniqueContainerName, waitForPostgres } from "../utils/docker";
 import { resolveImageTag } from "./image-resolver";
-import { getSharedPreloadLibraries } from "./lib/test-mode";
+import { defaultPreloads } from "./lib/test-mode";
 import { sqlOk } from "../utils/psql";
 
 const container = generateUniqueContainerName("aza-pg-partman-bgw");
 const sql = (query: string) => sqlOk(container, query);
 // The worker needs a database, a short interval and a role that exists (its default, partman_maintainer, does not).
-const preload = `${getSharedPreloadLibraries("production")},pg_partman_bgw`;
+const preload = `${defaultPreloads},pg_partman_bgw`;
 const bgwSettings = ["dbname=postgres", "interval=1", "role=postgres"].flatMap((s) => [
   "-c",
   `pg_partman_bgw.${s}`,

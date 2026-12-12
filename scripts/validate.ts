@@ -20,6 +20,7 @@
 import { getErrorMessage, isExecutableNotFoundError } from "./utils/errors";
 import { error, info, section, success, warning } from "./utils/logger";
 import { isDockerDaemonRunning } from "./utils/docker";
+import { isScript, stagedChanges } from "./utils/git-files";
 import { native } from "./nix/nix";
 import { SKIPPED, summarizeResults } from "./validate-summary";
 
@@ -236,11 +237,6 @@ async function runChecksSequential(checks: ValidationCheck[]): Promise<Validatio
 /**
  * Main validation function
  */
-// Staged paths, NUL-separated, without symlinks: Prettier refuses an explicitly named symlink, and a link's target is
-// checked under its own path (every nested AGENTS.md has a CLAUDE.md link beside it).
-const STAGED_FILES_NO_SYMLINKS =
-  'git diff --cached --name-only -z --diff-filter=d | xargs -0 -r sh -c \'for f; do [ -L "$f" ] || printf "%s\\0" "$f"; done\' sh';
-
 async function validate(
   mode: "fast" | "all",
   parallel?: boolean,
@@ -260,6 +256,9 @@ async function validate(
   section(`Validation Mode: ${modeLabel}${parallelLabel}${stagedLabel}`);
 
   // Core checks (always run)
+  const candidate = stagedOnly ? await stagedChanges() : undefined;
+  const files = candidate ? [...candidate.blobs.keys()].map((file) => `./${file}`) : ["."];
+  const scripts = candidate ? files.filter(isScript) : files;
   const coreChecks: ValidationCheck[] = [
     {
       name: "Environment File Check",
@@ -351,54 +350,22 @@ async function validate(
     },
     {
       name: "Oxlint",
-      command: fixMode
-        ? stagedOnly
-          ? [
-              "sh",
-              "-c",
-              "git diff --cached --name-only -z --diff-filter=d | grep -z '\\.tsx\\?$' | xargs -0 -r bun run oxlint --fix",
-            ]
-          : ["bun", "run", "oxlint:fix", "."]
-        : stagedOnly
-          ? [
-              "sh",
-              "-c",
-              "git diff --cached --name-only -z --diff-filter=d | grep -z '\\.tsx\\?$' | xargs -0 -r bun run oxlint",
-            ]
-          : ["bun", "run", "oxlint", "."],
-      description: fixMode
-        ? stagedOnly
-          ? "Auto-fixing linting issues (staged files)"
-          : "Auto-fixing linting issues"
-        : stagedOnly
-          ? "JavaScript/TypeScript linting (staged files only)"
-          : "JavaScript/TypeScript linting",
+      command: ["bun", "run", fixMode ? "oxlint:fix" : "oxlint", ...scripts],
+      description: fixMode ? "Auto-fixing linting issues" : "JavaScript/TypeScript linting",
+      affects: () => scripts.length > 0,
       required: true,
     },
     {
       name: "Prettier",
-      command: fixMode
-        ? stagedOnly
-          ? [
-              "sh",
-              "-c",
-              `${STAGED_FILES_NO_SYMLINKS} | xargs -0 -r bun run prettier:write --ignore-unknown`,
-            ]
-          : ["bun", "run", "prettier:write", "."]
-        : stagedOnly
-          ? [
-              "sh",
-              "-c",
-              `${STAGED_FILES_NO_SYMLINKS} | xargs -0 -r bun run prettier:check --ignore-unknown`,
-            ]
-          : ["bun", "run", "prettier:check", "."],
-      description: fixMode
-        ? stagedOnly
-          ? "Auto-formatting code (staged files)"
-          : "Auto-formatting code"
-        : stagedOnly
-          ? "Code formatting check (staged files only)"
-          : "Code formatting check",
+      command: [
+        "bun",
+        "run",
+        fixMode ? "prettier:write" : "prettier:check",
+        ...(candidate ? ["--ignore-unknown"] : []),
+        ...files,
+      ],
+      description: fixMode ? "Auto-formatting code" : "Code formatting check",
+      affects: () => files.length > 0,
       required: true,
     },
     {
@@ -515,19 +482,13 @@ async function validate(
   ];
 
   // Determine which checks to run
-  const staged = stagedOnly
-    ? Bun.spawnSync(["git", "diff", "--cached", "--name-only", "-z"])
-        .stdout.toString()
-        .split("\0")
-        .filter(Boolean)
-    : [];
   const checks = (
     mode === "all"
       ? [...coreChecks, ...extendedChecks]
       : // Default (fast) mode still runs the cheap extended checks (fast: true) so the defects
         // they catch are blocked at the pre-commit gate, not just in --all/CI.
         [...coreChecks, ...extendedChecks.filter((c) => c.fast)]
-  ).filter((c) => !stagedOnly || !c.affects || staged.some(c.affects));
+  ).filter((c) => !candidate || !c.affects || candidate.paths.some(c.affects));
 
   // Checks run concurrently by default: they are independent, and one by one they sum to more than the time
   // budget (--all is dominated by two network lookups that overlap everything else). No check writes the tree

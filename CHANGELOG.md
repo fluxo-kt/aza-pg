@@ -34,6 +34,7 @@ Development tooling, test infrastructure, and CI/CD changes are noted briefly if
 
 ### Fixed
 
+- **The image locks the data directory before reading startup settings.** A waiting server now reads the finished clone after taking the lock. A direct server start refuses an interrupted replica backup marked by `.aza-replica-pending` on the volume.
 - **Startup and health probes read their producer's full output.** A pattern match can no longer close the pipe early and turn a successful check into a failure under `pipefail`.
 - **Automatic major upgrades preserve files in a nonempty target and refuse to start after an interrupted transfer.** Keep both clusters and recover before clearing the pending marker named in the startup error. A finished upgrade can start even when the previous binaries cannot be reclaimed.
 - **An empty PGDATA beside another major's cluster no longer starts a new, empty database.** Starting an image of one major on a volume holding another major's cluster (`/var/lib/postgresql/<major>/docker`) ran initdb and served an empty database while the data sat unused beside it. The container now stops, naming the cluster it found; replicas stop the same way.
@@ -43,6 +44,7 @@ Development tooling, test infrastructure, and CI/CD changes are noted briefly if
 
 ### Compose deployments
 
+- **Update the replica stack together with the image** to check CPU support and hold the server’s data-directory lock throughout cloning. Replica startup requires a volume that supports `flock`. An interrupted clone can retry on an empty target. If a partial copy remains, preserve the volume and clone onto a fresh one.
 - **Phase 1 verification** runs table operations in a temporary schema and uses read-only pgbench queries to protect application tables. The daily check returns a failure status on errors. Both scripts check the application pool through PgBouncer’s admin database and require connected exporters.
 - **Phase 1 monitoring** uses the provisioned Prometheus datasource and waits for its plugin on first Grafana startup, which requires outbound access. The dashboard reads current PgBouncer counters, weights query time by query count, counts database size once, and reports active sessions, exclusive locks and index scans even when some tables have no indexes.
 - **Prometheus 3.16.0 → 3.17.0** in the Phase 1 example fixes an open redirect at `/graph` and updates Go and `x/net` for security fixes. It prevents sample loss during WAL replay for recreated and concurrently added series, corrects out-of-order handling after restart, and fixes duplicate sample statistics and overlapping compactions. It also updates scrape metadata handling, the query editor and PromQL support for dotted and Unicode names and bitwise operations.

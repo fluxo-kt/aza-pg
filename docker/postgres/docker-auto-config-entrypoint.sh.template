@@ -122,6 +122,13 @@ declare -A STORAGE_MAINT_IO_CONCURRENCY=(
     [hdd]=10
 )
 
+# Compose puts its bootstrap before the server command. The parent holds the same lock through exec.
+replica_bootstrap=""
+if [ "${1:-}" = /usr/local/bin/replica-entrypoint.sh ]; then
+    replica_bootstrap=$1
+    shift
+fi
+
 if [ "$#" -eq 0 ]; then
     set -- postgres
 elif [ "${1#-}" != "$1" ]; then
@@ -322,6 +329,81 @@ while [ "$#" -gt 0 ]; do
     OPERATOR_SET[$name]="${pair#*=}"
     OPERATOR_ARGS+=(-c "$pair")
 done
+
+upgrade_from=""
+# One server per data directory, across containers. PostgreSQL's own guard (postmaster.pid and a System V shared memory
+# key) compares PIDs and IPC keys, which another container's namespaces hide, so without a lock a second container on the
+# same volume starts a second postmaster on the same files and corrupts them. A flock lives in the host kernel, so it
+# reaches every container on this host (measured on a local volume). Unmeasured: other hosts sharing a network disk. The descriptor stays open through upstream's
+# exec into postgres, so the server holds the lock for its whole life and the kernel frees it on any death. The
+# directory itself is locked: a file inside it would make initdb refuse the directory as not empty. A failed lock
+# call keeps the warning for ordinary starts. A replica must stop before two writers could enter pg_basebackup.
+if [ "$STARTS_SERVER" = true ] && [ -n "$DATA_DIR" ]; then
+    mkdir -p "$DATA_DIR"
+    exec {data_dir_lock}<"$DATA_DIR"
+    lock_rc=0
+    flock -n -E 100 "$data_dir_lock" || lock_rc=$?
+    if [ "$lock_rc" = 100 ]; then
+        echo "[POSTGRES] [AUTO-CONFIG] another container runs a server on ${DATA_DIR}; waiting until it stops, since two servers on one data directory corrupt it" >&2
+        # In the background: tini signals only this shell, and a shell waiting on a foreground child acts on SIGINT or
+        # SIGTERM only once that child exits, so `docker stop` would hang to its timeout. The lock belongs to the open
+        # descriptor this shell shares, so it stays held after flock exits.
+        flock "$data_dir_lock" &
+        wait "$!"
+    elif [ "$lock_rc" != 0 ] && [ -n "$replica_bootstrap" ]; then
+        echo "[REPLICA] ERROR: cannot lock $DATA_DIR. Use a volume that supports flock." >&2
+        exit 1
+    elif [ "$lock_rc" != 0 ]; then
+        echo "[POSTGRES] [AUTO-CONFIG] WARNING: this filesystem cannot lock ${DATA_DIR}, so a second container started on it would not be held back" >&2
+    fi
+fi
+# An empty data directory beside another major's cluster (PGDATA paths carry the major) is an upgrade, never a fresh
+# initdb that would leave the operator's data behind. Images built with shipMajorUpgrade (manifest) carry the upgrade;
+# others stop instead. A standby is never upgraded: pg_upgrade cannot carry its replication state, it is re-cloned.
+# Clusters are told apart by the major in their path, against this image's: the highest one below it is the upgrade
+# source (lower ones are rollback copies earlier upgrades kept); one above it was made by a newer image, so this image is
+# the rollback of that upgrade and must never treat it as its own past. The path, not PG_VERSION, so a test can place a
+# same-major cluster at the major-below path.
+if [ "$STARTS_SERVER" = true ] && [ -n "$DATA_DIR" ]; then
+    upgrade_pending=/var/lib/postgresql/.aza-upgrade-pending
+    # initdb writes PG_VERSION before pg_upgrade transfers the data. A killed upgrade must never serve that target.
+    if [ -e "$upgrade_pending" ]; then
+        echo "[POSTGRES] [MAJOR-UPGRADE] ERROR: incomplete upgrade recorded in ${upgrade_pending}. Keep both data directories and restore from a verified backup or finish recovery before removing this marker." >&2
+        exit 1
+    fi
+    old_data="" old_major=0 newer=""
+    for dir in /var/lib/postgresql/*/docker; do
+        major=${dir#/var/lib/postgresql/} && major=${major%/docker}
+        case $major in '' | *[!0-9]*) continue ;; esac
+        [ "$dir" != "$DATA_DIR" ] && [ -f "${dir}/PG_VERSION" ] || continue
+        if [ "$major" -gt "$PG_MAJOR" ]; then newer=$dir; elif [ "$major" -gt "$old_major" ]; then old_data=$dir old_major=$major; fi
+    done
+    die() { echo "[POSTGRES] [MAJOR-UPGRADE] ERROR: found the PostgreSQL $(cat "${1}/PG_VERSION") cluster ${1} beside ${DATA_DIR}: ${2}" >&2; exit 1; }
+    # With PGDATA empty, a newer cluster holds the newest data: upgrading an older copy or running initdb would hide it.
+    [ -z "$newer" ] || [ -f "${DATA_DIR}/PG_VERSION" ] ||
+        die "$newer" "it is newer than this PostgreSQL ${PG_MAJOR} image; run the image that made it"
+    if [ -n "$old_data" ] && [ ! -f "${DATA_DIR}/PG_VERSION" ]; then
+        [ -z "$replica_bootstrap" ] || die "$old_data" "keep this cluster and clone the replica onto a fresh volume"
+        [ ! -f "${old_data}/standby.signal" ] || die "$old_data" "a standby is not upgraded; upgrade the primary, then re-clone this replica from it"
+        command -v aza-pg-major-upgrade >/dev/null || die "$old_data" "this image does not upgrade from that major; keep running the image that made it"
+        upgrade_from=$old_data
+    elif [ -n "$old_data" ] && [ "${old_data}/global/pg_control" -nt "${DATA_DIR}/global/pg_control" ]; then
+        # The older cluster ran after this one was made: a rollback to the previous image. Starting here would serve the
+        # copy taken at the upgrade, silently missing every write made since the rollback. (--link leaves no pg_control there to
+        # compare.) File times, not a recorded checkpoint (Unmeasured: tar and rsync -a copies keep them); a false
+        # refusal costs one choice the message names, while a recorded LSN needs stored state and an old-major control reader.
+        die "$old_data" "it ran after ${DATA_DIR} was upgraded from it, so each may hold writes the other lacks. To upgrade it again, delete ${DATA_DIR} (losing writes made there since the upgrade); to keep ${DATA_DIR}, delete ${old_data}"
+    fi
+    # A direct server start bypasses the replica script and must never serve a partial backup.
+    if [ -z "$replica_bootstrap" ] && [ -e /var/lib/postgresql/.aza-replica-pending ]; then
+        echo "[REPLICA] ERROR: incomplete clone in $DATA_DIR. Keep this volume and clone onto a fresh one." >&2
+        exit 1
+    fi
+    if [ -n "$replica_bootstrap" ]; then
+        PGDATA="$DATA_DIR" "$replica_bootstrap" --clone-only
+    fi
+fi
+
 OPERATOR_CONFIG="${OPERATOR_CONFIG:-${DATA_DIR}/postgresql.conf}"
 ALTER_SYSTEM_FILE="${DATA_DIR}/postgresql.auto.conf"
 
@@ -921,67 +1003,9 @@ if [ -f "${DATA_DIR}/standby.signal" ] || [ -f "${DATA_DIR}/recovery.signal" ]; 
     done
 fi
 
-# One server per data directory, across containers. PostgreSQL's own guard (postmaster.pid and a System V shared memory
-# key) compares PIDs and IPC keys, which another container's namespaces hide, so without a lock a second container on the
-# same volume starts a second postmaster on the same files and corrupts them. A flock lives in the host kernel, so it
-# reaches every container on this host (measured on a local volume). Unmeasured: other hosts sharing a network disk. The descriptor stays open through upstream's
-# exec into postgres, so the server holds the lock for its whole life and the kernel frees it on any death. The
-# directory itself is locked: a file inside it would make initdb refuse the directory as not empty. A failed lock
-# call (Unmeasured: which filesystems fail it) starts unguarded with a warning rather than refusing a deployment that
-# worked without the lock.
-if [ "$STARTS_SERVER" = true ] && [ -n "$DATA_DIR" ]; then
-    mkdir -p "$DATA_DIR"
-    exec {data_dir_lock}<"$DATA_DIR"
-    lock_rc=0
-    flock -n -E 100 "$data_dir_lock" || lock_rc=$?
-    if [ "$lock_rc" = 100 ]; then
-        echo "[POSTGRES] [AUTO-CONFIG] another container runs a server on ${DATA_DIR}; waiting until it stops, since two servers on one data directory corrupt it" >&2
-        # In the background: tini signals only this shell, and a shell waiting on a foreground child acts on SIGINT or
-        # SIGTERM only once that child exits, so `docker stop` would hang to its timeout. The lock belongs to the open
-        # descriptor this shell shares, so it stays held after flock exits.
-        flock "$data_dir_lock" &
-        wait "$!"
-    elif [ "$lock_rc" != 0 ]; then
-        echo "[POSTGRES] [AUTO-CONFIG] WARNING: this filesystem cannot lock ${DATA_DIR}, so a second container started on it would not be held back" >&2
-    fi
-fi
-# An empty data directory beside another major's cluster (PGDATA paths carry the major) is an upgrade, never a fresh
-# initdb that would leave the operator's data behind. Images built with shipMajorUpgrade (manifest) carry the upgrade;
-# others stop instead. A standby is never upgraded: pg_upgrade cannot carry its replication state, it is re-cloned.
-# Clusters are told apart by the major in their path, against this image's: the highest one below it is the upgrade
-# source (lower ones are rollback copies earlier upgrades kept); one above it was made by a newer image, so this image is
-# the rollback of that upgrade and must never treat it as its own past. The path, not PG_VERSION, so a test can place a
-# same-major cluster at the major-below path.
-if [ "$STARTS_SERVER" = true ] && [ -n "$DATA_DIR" ]; then
-    upgrade_pending=/var/lib/postgresql/.aza-upgrade-pending
-    # initdb writes PG_VERSION before pg_upgrade transfers the data. A killed upgrade must never serve that target.
-    if [ -e "$upgrade_pending" ]; then
-        echo "[POSTGRES] [MAJOR-UPGRADE] ERROR: incomplete upgrade recorded in ${upgrade_pending}. Keep both data directories and restore from a verified backup or finish recovery before removing this marker." >&2
-        exit 1
-    fi
-    old_data="" old_major=0 newer=""
-    for dir in /var/lib/postgresql/*/docker; do
-        major=${dir#/var/lib/postgresql/} && major=${major%/docker}
-        case $major in '' | *[!0-9]*) continue ;; esac
-        [ "$dir" != "$DATA_DIR" ] && [ -f "${dir}/PG_VERSION" ] || continue
-        if [ "$major" -gt "$PG_MAJOR" ]; then newer=$dir; elif [ "$major" -gt "$old_major" ]; then old_data=$dir old_major=$major; fi
-    done
-    die() { echo "[POSTGRES] [MAJOR-UPGRADE] ERROR: found the PostgreSQL $(cat "${1}/PG_VERSION") cluster ${1} beside ${DATA_DIR}: ${2}" >&2; exit 1; }
-    # With PGDATA empty, a newer cluster holds the newest data: upgrading an older copy or running initdb would hide it.
-    [ -z "$newer" ] || [ -f "${DATA_DIR}/PG_VERSION" ] ||
-        die "$newer" "it is newer than this PostgreSQL ${PG_MAJOR} image; run the image that made it"
-    if [ -n "$old_data" ] && [ ! -f "${DATA_DIR}/PG_VERSION" ]; then
-        [ ! -f "${old_data}/standby.signal" ] || die "$old_data" "a standby is not upgraded; upgrade the primary, then re-clone this replica from it"
-        command -v aza-pg-major-upgrade >/dev/null || die "$old_data" "this image does not upgrade from that major; keep running the image that made it"
-        as_postgres env SHARED_PRELOAD_LIBRARIES="$SHARED_PRELOAD_LIBRARIES" PGSODIUM_GETKEY_PATH="$PGSODIUM_GETKEY_PATH" \
-            aza-pg-major-upgrade "$old_data" "$DATA_DIR" "$upgrade_pending" || exit 1
-    elif [ -n "$old_data" ] && [ "${old_data}/global/pg_control" -nt "${DATA_DIR}/global/pg_control" ]; then
-        # The older cluster ran after this one was made: a rollback to the previous image. Starting here would serve the
-        # copy taken at the upgrade, silently missing every write made since the rollback. (--link leaves no pg_control there to
-        # compare.) File times, not a recorded checkpoint (Unmeasured: tar and rsync -a copies keep them); a false
-        # refusal costs one choice the message names, while a recorded LSN needs stored state and an old-major control reader.
-        die "$old_data" "it ran after ${DATA_DIR} was upgraded from it, so each may hold writes the other lacks. To upgrade it again, delete ${DATA_DIR} (losing writes made there since the upgrade); to keep ${DATA_DIR}, delete ${old_data}"
-    fi
+if [ -n "$upgrade_from" ]; then
+    as_postgres env SHARED_PRELOAD_LIBRARIES="$SHARED_PRELOAD_LIBRARIES" PGSODIUM_GETKEY_PATH="$PGSODIUM_GETKEY_PATH" \
+        aza-pg-major-upgrade "$upgrade_from" "$DATA_DIR" "$upgrade_pending" || exit 1
 fi
 # The first start on a different image fixes, before the server serves clients, what an image change breaks in an
 # existing data directory. The data directory records the image it last did this for (aza-pg-image); the key is the

@@ -37,12 +37,6 @@ Use a stable TimescaleDB release with that fix, or backport the verified support
 
 - [ ] **Bound the `/nix/var/nix/builds` tmpfs in `scripts/nix/nix.ts`'s Mac container.** It has no `size=` and the container no `--memory`, so one build may hold half the Docker VM's memory (16 GB of OrbStack's 32 GB on the owner's Mac) in RAM, on a Mac whose memory pressure caused a watchdog panic on 2026-12-02. tmpfs pages are charged to the container's cgroup (1 GB written raised `memory.current` by 1 GB of `shmem`, measured in a `nixos/nix` 2.35 container, 2026-12-02), so a `size=` alone, set without `--memory`, bounds RAM, while a `--memory` cap below the largest build plus its compilers would OOM-kill the build instead of failing with ENOSPC; a cap must be compilers plus the tmpfs size. CI is unaffected (native Nix).
 
-### Two replica containers cloning onto one empty volume at once
-
-- [ ] **Replay interrupted replica bootstrap at the shared-volume handoff.** Candidate follow-up to the shared-volume clone race. Compare the planned two-container proof with controlled interruption and restart at lock acquisition, backup completion and handoff to PostgreSQL. The operator-visible history should distinguish a usable replica, a recoverable partial clone and an explicit refusal. A scripted process or boundary fake can make the order repeatable. Real disposable containers and a volume must retain coverage of flock, `pg_basebackup`, filesystem state and recovery semantics. Source: [Deterministic Simulation Testing](https://martinfowler.com/articles/deterministic-simulation-testing.html). Vault: `06-topics/programming/Replay fault interleavings by controlling when effects become visible.md`.
-
-The entrypoint's data-directory lock is taken after `stacks/replica/scripts/replica-entrypoint.sh` has cloned with `pg_basebackup`, so two replica containers started together on one empty volume can both clone into it (one started later stops: `pg_basebackup` refuses a non-empty directory). Fix: take the same `flock` on the data directory in the replica script before cloning and keep it through the handover; prove with two replica containers started together on one volume.
-
 ### Auto-config leaves memory unused below 2 GB
 
 The memory fit charges a busy session about 11 MB at `work_mem` 1 MB; `test-memory-fit --all` measured about 8.4 MB, and peak anon + shmem stayed near 55% of a 1 GB limit (36 connections). 53 busy sessions at 1 GB were OOM-killed, so the safe count lies between. Calibrate `BUSY_SESSION_MB` and `MEMORY_HEADROOM_PERCENT` from repeated runs at 1 and 1.5 GB (variance, not one run), keeping zero OOM kills; dirty temp-file pages also need room.
@@ -50,10 +44,6 @@ The memory fit charges a busy session about 11 MB at `work_mem` 1 MB; `test-memo
 ### Unmeasured speed: `-O3` per component, Rust CPU baseline, slow suites
 
 Speed waits for correctness. The server at `-O3` measured no faster (reason at `flake.nix`'s -O comment); extension `-O3` candidates still need a measurement. Rust profiles need nothing: pg_jsonschema, timescaledb_toolkit and vectorscale release with fat LTO and `codegen-units=1` (wrappers, unshipped until an FDW is chosen, with 16 units: network-bound). Rust code still targets the generic CPU; adding the baseline must keep each crate's own `.cargo/config` rustflags (vectorscale's `+avx2,+fma`), which an env `RUSTFLAGS` replaces, and needs a speed measurement to justify the rebuild. Several Docker suites run past 30 s (backup-restore, pgbouncer-healthcheck and pgflow-upgrade longest), mostly container and stack start-up.
-
-### A replica on an unsupported CPU dies without the named error
-
-`stacks/replica/scripts/replica-entrypoint.sh` runs `pg_basebackup` before the image entrypoint's CPU check, so on a CPU below the baseline a fresh replica stops with "illegal instruction" instead of naming the missing feature. Fix by running the image's check first, without copying it (one implementation).
 
 ### arm64 BTI is off; restore it before running on Armv8.5+ hosts
 

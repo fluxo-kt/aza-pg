@@ -1,21 +1,21 @@
 #!/bin/bash
-# Replica stack entrypoint: on a volume without a database, clone the primary with pg_basebackup, then hand over to
-# the image's entrypoint, which starts the clone as a hot standby.
+# Clone before tuning so the image sees standby.signal and raises limits to the primary's values.
+# An initdb hook would run after choosing settings and throw away the fresh database.
 #
-# Why before the image entrypoint, not in /docker-entrypoint-initdb.d: by the time initdb scripts run, the image
-# entrypoint has already chosen the server settings for a fresh, non-standby database. The clone's first start then
-# used this container's RAM-sized max_connections and max_worker_processes and died when the primary's were higher.
-# Cloning first means the image entrypoint sees standby.signal and raises them to the primary's values. It also skips
-# an initdb whose result was deleted straight away.
-#
-# Never deletes anything: a data directory without PG_VERSION that is not empty makes pg_basebackup stop with
+# Never deletes database files: a data directory without PG_VERSION that is not empty makes pg_basebackup stop with
 # "exists but is not empty", and the operator decides what that directory is.
 set -euo pipefail
 
 # The image runs as postgres (USER postgres); an operator's user: root still gets a postgres-owned clone.
 as_postgres() { if [ "$(id -u)" = 0 ]; then gosu postgres "$@"; else "$@"; fi; }
 
-if [ ! -s "${PGDATA:?PGDATA is unset; it comes from the postgres base image}/PG_VERSION" ]; then
+: "${PGDATA:?PGDATA is unset; it comes from the postgres base image}"
+pending=/var/lib/postgresql/.aza-replica-pending
+if [ -e "$pending" ] && { [ -e "$PGDATA/PG_VERSION" ] || [ "${1:-}" != --clone-only ]; }; then
+    echo "[REPLICA] ERROR: incomplete clone in $PGDATA. Keep this volume and clone onto a fresh one." >&2
+    exit 1
+fi
+if [ ! -s "$PGDATA/PG_VERSION" ]; then
     : "${PRIMARY_HOST:?PRIMARY_HOST is required}"
     : "${PG_REPLICATION_PASSWORD:?PG_REPLICATION_PASSWORD is required}"
     port="${PRIMARY_PORT:-5432}"
@@ -38,9 +38,19 @@ if [ ! -s "${PGDATA:?PGDATA is unset; it comes from the postgres base image}/PG_
     # The role name is fixed: 02-replication.sh creates only "replicator", and the primary's pg_hba.conf admits
     # replication connections for that role alone.
     echo "[REPLICA] Cloning ${PRIMARY_HOST}:${port} through replication slot ${slot}..."
+    # A killed backup may already contain PG_VERSION. Keep the marker outside the empty backup target.
+    # Only the lock owner may retry an empty target after a failed attempt.
+    if [ "${1:-}" != --clone-only ] || [ ! -d "$pending" ]; then mkdir "$pending"; fi
     PGPASSWORD="$PG_REPLICATION_PASSWORD" as_postgres pg_basebackup \
         -h "$PRIMARY_HOST" -p "$port" -U replicator -D "$PGDATA" -X stream -R -S "$slot" -c fast
+    if [ ! -s "$PGDATA/PG_VERSION" ] || [ ! -f "$PGDATA/standby.signal" ]; then
+        echo "[REPLICA] ERROR: incomplete backup in $PGDATA. Keep the volume and clone onto a fresh one." >&2
+        exit 1
+    fi
+    rmdir "$pending"
     echo "[REPLICA] Clone complete"
 fi
 
+# Older images dispatch this script as a normal command and still need the handoff.
+if [ "${1:-}" = --clone-only ]; then exit 0; fi
 exec /usr/local/bin/docker-auto-config-entrypoint.sh "$@"

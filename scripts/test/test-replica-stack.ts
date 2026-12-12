@@ -15,7 +15,7 @@
 import { $ } from "bun";
 import { join } from "node:path";
 import { TIMEOUTS } from "../config/test-timeouts";
-import { waitForPostgres } from "../utils/docker";
+import { generateUniqueContainerName, waitForPostgres } from "../utils/docker";
 import { resolveImageTag } from "./image-resolver";
 import { stageStack, type StagedStack } from "./staged-stack";
 import { sqlOk } from "../utils/psql";
@@ -88,6 +88,22 @@ async function composeUp(stage: StagedStack, ...services: string[]): Promise<voi
   }
 }
 
+// Observe the first bootstrap action. A successful clone alone cannot show whether two containers raced.
+async function expectBootstrap(container: string, expected: string): Promise<void> {
+  const deadline = Date.now() + TIMEOUTS.health * 1000;
+  while (Date.now() < deadline) {
+    const result = await $`docker logs ${container}`.quiet();
+    const logs = result.stdout.toString() + result.stderr.toString();
+    const first = logs
+      .split("\n")
+      .find((line) => /\[REPLICA\]|another container runs|ERROR:/.test(line));
+    if (first?.includes(expected)) return;
+    if (first) throw new Error(`${container} expected ${expected}, got ${logs}`);
+    await Bun.sleep(200);
+  }
+  throw new Error(`${container} did not report ${expected}`);
+}
+
 const stages: StagedStack[] = [];
 const started = Date.now();
 try {
@@ -120,8 +136,58 @@ try {
   });
   stages.push(replica);
   const replicaDb = `${replica.project}-postgres-replica`;
+  // Replay interruption after PG_VERSION was copied but before the backup finished.
+  const pending = "/var/lib/postgresql/.aza-replica-pending";
+  const volumeShell = (cmd: string) =>
+    replica
+      .compose(
+        "run",
+        "--rm",
+        "--no-deps",
+        "--entrypoint",
+        "sh",
+        "postgres-replica",
+        "-ec",
+        cmd,
+        "sh",
+        pending
+      )
+      .quiet();
+  await volumeShell('mkdir -p "$PGDATA" && mkdir "$1" && echo "$PG_MAJOR" > "$PGDATA/PG_VERSION"');
+  const partial = await replica
+    .compose("run", "--rm", "--no-deps", "postgres-replica")
+    .quiet()
+    .nothrow();
+  if (partial.exitCode !== 1 || !partial.stderr.toString().includes("incomplete clone"))
+    throw new Error(`Interrupted backup was not fenced: ${partial.stderr}`);
+  // Keep the marker to exercise retry with an empty target. Verify the planted file survived the refusal.
+  await volumeShell(
+    'test "$(cat "$PGDATA/PG_VERSION")" = "$PG_MAJOR" && test -d "$1" && rm "$PGDATA/PG_VERSION"'
+  );
+  // Hold the empty volume at primary discovery. Killing that owner must let the waiter do the only clone.
+  const holder = generateUniqueContainerName("aza-pg-replica-holder");
+  try {
+    await replica
+      .compose(
+        "run",
+        "-d",
+        "--no-deps",
+        "--name",
+        holder,
+        "-e",
+        "PRIMARY_HOST=127.0.0.1",
+        "postgres-replica"
+      )
+      .quiet();
+    await expectBootstrap(holder, "[REPLICA] Waiting for the primary at 127.0.0.1");
+    await composeUp(replica, "postgres-replica");
+    await expectBootstrap(replicaDb, "another container runs a server on");
+  } finally {
+    await $`docker rm -f -v ${holder}`.nothrow().quiet();
+  }
   // Returns once the replica is healthy: its exporter's depends_on waits for the replica's healthcheck.
   await composeUp(replica);
+  await $`docker exec ${replicaDb} test ! -e ${pending}`.quiet();
 
   await step(
     "replica starts first time on its smaller defaults, raised to the primary's limits",

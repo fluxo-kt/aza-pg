@@ -423,7 +423,12 @@ async function validate(
               command: stagedOnly
                 ? ["bun", "test", "--changed=HEAD", ...testFiles]
                 : ["bun", "test", ...testFiles],
-              affects: TYPESCRIPT_INPUT,
+              // Fixed data imports also reach tests. Let Bun follow their edges
+              // even when a commit changes only a generated file or fixture.
+              affects: (path: string) =>
+                TYPESCRIPT_INPUT(path) ||
+                path === ".tool-versions" ||
+                /\.(sh|sql|tsv|ya?ml|json)$/.test(path),
               description: `Unit tests (${testFiles.length} files, auto-discovered via glob)`,
               required: true,
             };

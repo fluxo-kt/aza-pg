@@ -1,9 +1,8 @@
 import { expect, test } from "bun:test";
 import { parseDocument, isSeq } from "yaml";
+import ci from "../../.github/workflows/ci.yml" with { type: "text" };
 
-const workflow = parseDocument(
-  await Bun.file(new URL("../../.github/workflows/ci.yml", import.meta.url)).text()
-);
+const workflow = parseDocument(ci);
 const steps = workflow.getIn(["jobs", "ci-complete", "steps"], true);
 if (!isSeq(steps)) throw new Error("CI Complete has no steps");
 const gate = steps.items

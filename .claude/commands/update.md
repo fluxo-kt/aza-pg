@@ -9,35 +9,32 @@ tags: [project, update, maintenance]
 
 # /update
 
-You are updating dependencies and extensions in the aza-pg PostgreSQL container project.
+$ARGUMENTS
 
-**CRITICAL**: See AGENTS.md "AI Agent Knowledge Updates" section for surprising facts (PG18 released Sep 2025, pgrx needs Rust 1.88+, etc.)
+## Before changing anything
 
-OPTIONAL ADDITIONAL NOTES FROM USER: $ARGUMENTS
+Correct misleading guidance at the nearest auto-loaded decision point and in permanent docs, then fix this procedure before continuing. Search affected callers and copies. Verify the proposed remedy against the failure. Add a check only if it can distinguish that failure from success.
 
-# Update Process
+For every focused change, inspect the complete diff against the requested outcome. Run affected local checks, then commit only the named files with the trailer in AGENTS.md. Commit before long verification. Fix any failure in a follow-up commit. Push, publish, change branches or delegate only with explicit authorization for that operation.
 
-Apply [Repair Guidance That Failed](#phase-11-repair-guidance-that-failed) when a guidance defect surfaces, before continuing the affected step.
-
-## Pre-Flight: Docker Availability Check (FIRST)
+## Pre-Flight: Docker Availability Check
 
 The round needs a running Docker daemon (Nix runs in a container; builds and suites need it). A stopped daemon is yours to start, never a reason to stop or to report work as open:
 
 ```bash
-docker info >/dev/null 2>&1 || { orb start 2>/dev/null || open -ga OrbStack; until docker info >/dev/null 2>&1; do sleep 2; done; }
+docker info   # If stopped on the Mac, start OrbStack and confirm the daemon responds.
 ```
 
-**An update round ends only when the whole matrix below is done and Phase 12 passed.** Never stop mid-round and never move the round's own work (a bump, a migration it needs, a missing test it uncovered, a broken script or check met on the way) to `ROADMAP.md`: the roadmap is only for out-of-scope findings. Anything blocking the round is part of the round.
+Finish the full matrix, committed gate and cleanup. Resolve blockers in this round. Reserve the roadmap for unrelated work.
 
 ## Pre-Flight: Detect Available Updates (RUN IN PARALLEL)
 
 **Run `bun scripts/check-current.ts` once for pre-flight.** It checks extensions, images, nixpkgs, docker-library-postgres, sbomnix,
 Bun runtime and packages, Actions pins and local Nix at one committed revision. Exit 0 means current, 1
 means due, and 2 means a check failed. Use its detailed extension and image rows in the phases below.
-Repeat a lookup when its source or pin changed, or when Phase 12 calls for fresh evidence.
+Repeat a lookup when its source or pin changed, or when Phase 10 calls for fresh evidence.
 
-Use parallel tool calls or sub-agents only when the active environment supports them. Keep each
-check bounded, verify every returned claim locally, and never let a sub-agent make the decision.
+Parallelize independent lookups. Bound retries and verify decisive evidence at the source.
 Do not start implementation from only one row of this list. The update scope is the full matrix
 below; a clean Bun/actions update is still incomplete until nixpkgs (PostgreSQL and every library), extension
 and compose-image surfaces have also been checked.
@@ -81,6 +78,10 @@ Check:
    with Trivy, and a fixable finding left after the bump takes its reasonable route this round (AGENTS.md "CVE effort follows what we release"; method:
    Phase 5.6 "Vulnerable companion").
 
+### Decide the PostgreSQL line before selecting dependent tags
+
+Apply [major compatibility](../../docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility). Check server availability, each enabled dependency and the predecessor's versioned libraries first. Distinguish unsupported, unverified and ready. Keep updating the supported line while resolving blockers. Never drop an extension to make a major pass.
+
 ## Pre-Flight: Additional Checks (MANDATORY)
 
 5. **Test file version strings**: Search test files for hardcoded version strings of extensions being updated:
@@ -97,7 +98,7 @@ Check:
    dependencies at the exact new tag. An entry with `nix.package` reuses nixpkgs' recipe, which may not follow an
    upstream switch (e.g. PGXS → Meson) or a new dependency; override it in `nix/extensions.nix`.
 
-7. **Plan changelog coverage before editing.** Identify what users receive from each changed image or product. Cover each such effect before Phase 12. Never infer an entry from a file path or rebuilt digest alone.
+7. **Plan changelog coverage before editing.** Identify what users receive from each changed image or product. Cover each such effect before Phase 10. Never infer an entry from a file path or rebuilt digest alone.
 
 ## Phase 1: Review Upstream Changes (CRITICAL FOR TESTS & CHANGELOG)
 
@@ -312,24 +313,11 @@ version, so a bumped package's entry no longer matches: re-check its CVEs, then 
 Judge a hit from the CVE record and the nixpkgs source (applied patches, affected code path), never vulnix's version
 match alone: it reports name collisions and already-patched builds. vulnix sees only CVEs NVD has matched to a package
 name, so also read the security pages of PostgreSQL, OpenSSL and glibc for the shipped versions.
-After `bun run build` and before the Phase 12 suites, record the candidate's ID with
-`docker image inspect aza-pg:pg18 --format '{{.Id}}'` and run `bun run security:scan HEAD aza-pg:pg18`:
-vulnix on HEAD's closure, Trivy on the local image (Rust crates, bundled JS). Without the image argument Trivy scans
-the last release, not HEAD.
-Read every surface's verdict. Repair and retry a `SCAN FAILED` result before deciding exposure.
-Only a completed scan can support a finding or a clean result.
-
 ```bash
 bun scripts/nix/nix.ts flake update nixpkgs
-# Every extension at once: `bun run build` stops at the first failed derivation, so one broken recipe hides the next
-# (nixpkgs' build hooks change under all extensions together, e.g. its Rust hook forcing system C libraries).
-# `unshipped` builds the entries kept out of the image (nix.buildUnshipped): they get the same updates and must build too.
-bun scripts/nix/nix.ts build .#packages.aarch64-linux.postgresql .#packages.aarch64-linux.unshipped --no-link --keep-going   # x86_64-linux on Intel
-bun run build   # flake.nix refuses a pgVersion that differs from nixpkgs' server and names the right one
 ```
 
-- **PostgreSQL minor moved**: set `MANIFEST_METADATA.pgVersion` to the version the build names, regenerate, add the
-  CHANGELOG entry.
+- **PostgreSQL minor moved**: read the server version from locked nixpkgs, set `MANIFEST_METADATA.pgVersion`, regenerate and cover the shipped change in the changelog. The build rejects mismatches.
 - **glibc moved**: build the old and new images, run `bun scripts/nix/compare-en-us-order.ts <old> <new>`. "same" adds
   the new version to the `same` list in the entrypoint template's glibc migration; otherwise the first start on the
   new image rebuilds libc-collated indexes, which the CHANGELOG must say. Only a PostgreSQL sort decides this:
@@ -376,7 +364,7 @@ postgres`> --single -D <pgdata> postgres` and feed it SQL on stdin.
 - When a TimescaleDB bump changes the versioned library and `previousImage` has the same PostgreSQL major, run the real same-major startup migration against its compressed-data fixture. Keep that proof in `test-major-upgrade.ts` before the synthetic transfer, which uses a fixture without the old library reference. For a real major transition, the transferred fixture must retain its compressed TimescaleDB data and the previous release must provide the matching version.
 - Tool checks need no edit: `testToolsPresent` finds each tool by its manifest entry's `binaryPath`/`soFileName` and takes PG-major paths from `pg_config`; still grep `scripts/` for hardcoded `postgresql/[0-9]+/` paths
 - pgrx feature flags in manifest-data.ts (e.g., `features: ["pg18"]` → `features: ["pg19"]`)
-- `pgMajorTags` entries (pgaudit): the checker now offers the new major's tags; set each such entry to its first stable tag of that major
+- For `pgMajorTags` entries, verify the newest stable compatible tag on the selected major.
 - nixpkgs must package `postgresql_<new major>` at the locked revision; flake.nix picks it from `pgVersion`'s major
 
 ## Phase 4: Extensions (BY SOURCE TYPE)
@@ -404,10 +392,7 @@ command grep -B 30 "dependencies:.*EXTENSION_NAME" scripts/extensions/manifest-d
 # - Check dependent's changelog/releases for breaking changes
 # - Major version changes often break dependents
 
-# Test after update
-bun run generate
-bun run build  # Fails if ABI incompatible
-# Verify affected runtime behavior in Phase 8 and run the committed gate in Phase 12.
+# Batch generation and build with the other changes in Phases 7–8.
 ```
 
 **Common dependency chains:**
@@ -488,11 +473,7 @@ The version is written once: the pgflow entry's tag (`pgflow@X.Y.Z`) in `manifes
 bun scripts/pgflow/generate-schema.ts
 # 2. Client pins must equal the tag (scripts/pgflow/version.test.ts checks them in validate)
 bun add --dev @pgflow/client@X.Y.Z @pgflow/dsl@X.Y.Z
-# 3. Regenerate, then prove fresh installs AND upgrades of existing databases
-bun run generate
-bun test scripts/pgflow/
-bun run build                              # the image COPYs schema.sql and upgrade/; suites test the image
-bun scripts/test-all.ts --group features   # includes test-pgflow*.ts and test-pgflow-upgrade.ts
+# Include pgflow unit checks in validation and both fresh and upgrade cases in the final features group.
 ```
 
 Review the local layers against the new upstream: `docker/postgres/pgflow/security-patches.sql` and the
@@ -509,7 +490,7 @@ workers first; upgrade the database before deploying the new `@pgflow/client`).
 
 ### 5.2: git-ref Extensions (HEAD Drift Verification REQUIRED)
 
-These use commit SHAs. Use the git-ref rows from pre-flight for old and new SHAs. The fresh Phase 12 report
+These use commit SHAs. Use the git-ref rows from pre-flight for old and new SHAs. The fresh Phase 10 report
 must have zero enabled git-ref updates. For each enabled source, also check whether upstream now tags releases:
 
 ```bash
@@ -570,7 +551,7 @@ had the wrong `.so` filename — the dead entry went unnoticed until an explicit
 `jq -r '.entries[] | select(.enabled == false) | "\(.name) buildUnshipped=\(.nix.buildUnshipped // false)"' docker/postgres/extensions.manifest.json`
 
 An entry with `nix.buildUnshipped` is updated like a shipped one: `check-updates.ts` counts its update as work, and
-the `unshipped` build in Phase 3 must pass. Other disabled entries are updated when still tested or likely to return;
+the `unshipped` build in Phase 8 must pass. Other disabled entries are updated when still tested or likely to return;
 permanently incompatible ones are skipped.
 
 ### 5.6: Compose Stack Images (Outside Manifest)
@@ -675,12 +656,26 @@ bun run generate
 bun run validate
 ```
 
-Use affected checks for each focused commit. Run full validation, including ShellCheck and yamllint, in Phase 12. Commit before long verification and repair a failed gate in a follow-up commit.
+Use affected checks for each focused commit. Run full validation, including ShellCheck and yamllint, in Phase 10. Commit before long verification and repair a failed gate in a follow-up commit.
 
 ## Phase 8: Gather Image and Upgrade Evidence
 
-Use the Phase 3 build for security scanning and image comparisons. Run a targeted suite only when its
-result can change an update decision. Run the complete suite once on the final committed inputs in Phase 12.
+Finish and commit all inputs first. Reuse an existing build only for unchanged image inputs. Build both Nix targets after a nixpkgs change. Run a targeted suite here only when its result changes a decision.
+
+```bash
+# Every extension at once: `bun run build` stops at the first failed derivation, so one broken recipe hides the next
+# (nixpkgs' build hooks change under all extensions together, e.g. its Rust hook forcing system C libraries).
+# `unshipped` builds the entries kept out of the image (nix.buildUnshipped): they get the same updates and must build too.
+bun scripts/nix/nix.ts build .#packages.aarch64-linux.postgresql .#packages.aarch64-linux.unshipped --no-link --keep-going   # x86_64-linux on Intel
+bun run build   # flake.nix refuses a pgVersion that differs from nixpkgs' server and names the right one
+```
+
+After `bun run build` and before the Phase 10 suites, record the candidate's ID with
+`docker image inspect aza-pg:pg18 --format '{{.Id}}'` and run `bun run security:scan HEAD aza-pg:pg18`:
+vulnix on HEAD's closure, Trivy on the local image (Rust crates, bundled JS). Without the image argument Trivy scans
+the last release, not HEAD.
+Read every surface's verdict. Repair and retry a `SCAN FAILED` result before deciding exposure.
+Only a completed scan can support a finding or a clean result.
 
 A build and the suites take long, so prepare what does not read their output BEFORE starting them, and do
 the rest while they run, never idle-waiting: every edit the run reads lands first (AGENTS.md CRITICAL
@@ -695,15 +690,15 @@ diff "$t/ghcr.io_fluxo-kt_aza-pg_18" "$t/aza-pg_pg18"   # $t from mktemp -d
 ```
 
 When PostgreSQL, nixpkgs or any extension moved, run `bun scripts/test/test-memory-fit.ts --all` after
-the Phase 12 suite. Per-session memory may have grown, and the routine lane checks only 1 GB. Require
+the Phase 10 suite. Per-session memory may have grown, and the routine lane checks only 1 GB. Require
 cgroup samples through the end of the load. A failed client, maintenance job or sampler invalidates the
 measurement. Diagnose that failure before changing the tuning. An overrun
 means re-measuring the memory constants in the entrypoint (`SESSION_BASE_MB`, `SHARED_OVERHEAD_MB`, …),
 never raising a limit.
 
-**Multi-arch verification**: Image builds for both amd64 and arm64 are verified in GitHub Actions after the user pushes changes. Agents should ensure local tests pass before committing.
+**Multi-arch verification**: Record the architecture actually tested. A local pass cannot establish the other platform. Verify both platform results for the same candidate before claiming release readiness.
 
-Phase 12 combines full validation and every routine suite against this candidate. This exercises the
+Phase 10 combines full validation and every routine suite against this candidate. This exercises the
 running PostgreSQL server and its extensions after the build succeeds.
 
 ### Build Failure Troubleshooting
@@ -722,88 +717,16 @@ Resolution options (an old pin is not one: AGENTS.md "Latest stable versions eve
 
 ## Phase 9: Update CHANGELOG.md (Image Consumer Focus)
 
-**MANDATORY GATE**: Before Phase 10/12, cover every operator-visible change to delivered images and products in `CHANGELOG.md`. Exclude internal work even when it changes an image input or digest.
+Follow [the changelog rules](../../docs/CHANGELOG-RULES.md). Compare the last release with the candidate in both directions. Cover each delivered effect once, including required migration steps. Exclude internal work even when it changes an image input or digest.
 
-**Rules**:
-1. **User-facing changes**: Full detail with migration guidance
-2. **Breaking changes**: Separate section with "action required" flag
-3. **Internal tests, tooling and CI**: Never include them, even as a summary.
+### Review the candidate before the final gate
 
-Use the placement and category order in docs/CHANGELOG-RULES.md.
-
-**Format**:
-
-```markdown
-## [Unreleased]
-
-### Breaking (action required)
-- **pgflow 0.13.0**: Handler signature changed - root steps now receive `(flowInput, ctx)` instead of `(input)`. Update your handler functions.
-
-### Security
-- **pg_partman**: Patched CVE-XXXX-YYYY (privilege escalation via search_path in run_maintenance())
-
-### Fixed
-- **pg_cron**: Fixed scheduled jobs failing silently when pg_cron.max_running_jobs limit was reached
-
-### Changed (user-facing)
-- **vector 0.8.7 → 1.0.0**: Adds sparse-vector dimensions and vacuum progress for vector indexes
-- **TimescaleDB 2.24.0**: 4-5× faster recompression
-
-### Added
-- New extension: xyz with feature ABC
-```
-
-## Phase 9.5: Review Each Focused Change Before Commit
-
-Review every changed hunk against the requested update and the consumer behavior it affects. Use the relevant checks below; reuse a passing result while its inputs remain unchanged. Preserve finished work in focused commits before long checks. Phase 12 verifies the final committed tree.
-
-**Pre-commit mechanical checklist** (run these commands, check the output):
-```bash
-# 1. Check the delivered effects against the changelog in both directions.
-git diff -- scripts/extensions/manifest-data.ts docker/postgres stacks deployments CHANGELOG.md
-
-# 2. Verify no stale version strings in tests
-command grep -rn -E 'includes\(|startsWith\(' scripts/ | command grep -E '[0-9]+\.[0-9]' | command grep -v "\.bun/"
-
-# 3. Companion image pins propagated: covered by "Companion Image Pins" in Phase 12
-
-# 4. Verify no branch-pinned reusable workflow refs remain
-command grep -rn "uses:.*\.yml@[a-zA-Z]" .github/workflows/ | command grep -v "@[0-9a-f]\{40\}"
-# (non-empty output = action required)
-```
-
-**Then review these qualitative questions** — try to break your own work:
-
-**Tests**
-- Do any new tests pass trivially regardless of the fix they claim to cover?
-  (e.g., EXPLAIN test on a tiny table uses SeqScan → never touches the HNSW-specific code path)
-- Does the test actually force the execution path it claims to verify?
-  Query planner optimisations, small row counts, or default settings can silently bypass the exact
-  code path being tested. Add session-level forcing (e.g. `SET enable_seqscan = OFF`) or sufficient
-  data volume to guarantee the expected path is taken.
-- Does the test verify the actual bug mode, or just that no crash occurred?
+- Require a real failure on the broken path. For example, inspect the plan for an HNSW query because a sequential scan can return correct rows without touching the index.
 - Did secret scanning run on changed scripts, and did it flag false positives from ambiguous names
   (`token`, `secret`, `password`) used as ordinary local variables? Prefer explicit non-secret names
-  (`versionChunk`, `authHeader`) and rerun Phase 12.
+  (`versionChunk`, `authHeader`) and rerun Phase 10.
 
-**File completeness**
-- When touching a file that documents required changes (README, validator error messages,
-  skill files): do the instructions in that file still work? Are any file references stale?
-- When touching any validator: do its own fix instructions actually fix the error it reports?
-  Validators with inline copies of data must point users to update BOTH the canonical file
-  AND the validator's own inline copy.
-- Are all tooling version files in sync? (`.tool-versions`, `package.json`, lock files)
-
-**Version strings and URLs**
-- Every URL, version string, and file path you wrote or modified — verify it, don't assume.
-  GitHub repository transfers happen; org names change. Check the actual URL before "fixing" it.
-
-**What you didn't look at**
-- List files that are related to your changes but that you haven't read. Read them now.
-- Specifically: auto-generated files (`docker/postgres/extensions.manifest.json`, `docs/EXTENSIONS.md`) — did they regenerate correctly?
-
-**Mandatory manual review every round**:
-- **`CHANGELOG.md` gate**: Before Phase 12, match every user-visible change since the last release to an entry. Remove every proposed entry that describes only internal work.
+- Verify changed references, versions, URLs, generated outputs and toolchain pins at their consumers. Follow validator diagnostics on a failing case. Replace duplicated policy with its canonical source.
 - **Check for orphaned test files**: When migrating an extension's install method, search for
   dedicated test files (`test-EXT-NAME-*.ts`) that may now be stale (wrong version assertions,
   wrong install path descriptions). Delete or migrate their valuable tests.
@@ -814,42 +737,9 @@ command grep -rn "uses:.*\.yml@[a-zA-Z]" .github/workflows/ | command grep -v "@
   `command grep -rn -E "postgresql/[0-9]+/lib" scripts/ | command grep -v "\.bun/"`
 - **Search all test files for hardcoded version strings** that would fail after the update:
   `command grep -rn -E 'includes|startsWith|=== "' scripts/ | command grep -E '[0-9]+\.[0-9]' | command grep -v "\.bun/"`
-- **Size baselines after updating any tracked extension**: After updating any extension listed in
-  `scripts/config/size-baselines.json` (timescaledb, pgroonga, pg_jsonschema, wrappers,
-  vectorscale, etc.), run the size regression check. Advisory warnings indicate a stale baseline:
-  ```bash
-  bun scripts/check-size-regression.ts  # requires a built image; run bun run build first if needed
-  ```
-  If advisory warnings appear for an extension you just updated, update `scripts/config/size-baselines.json`
-  with the new observed range (keep ~10-20% headroom above measured size for the `max`).
+- Investigate size warnings on the built candidate with `bun scripts/check-size-regression.ts`. Check the actual library, build flags and runtime behavior before adjusting `scripts/config/size-baselines.json`. Only intentional changes justify a new measured range with 10–20% headroom.
 
-**The question to answer**: "If the user ran an adversarial audit on what I just did,
-what would they find?" Find it yourself first.
-
-## Phase 10: Commit
-
-**Conventional commit format**:
-- `chore(deps): update Bun dependencies`
-- `feat(extensions): upgrade pgvector and document its index defaults`
-- `fix(postgres): update TimescaleDB to 2.24.0, fixes recompression perf`
-
-**Always include** your own co-author trailer from AGENTS.md "Git Workflow" (e.g.
-`Co-Authored-By: Claude <noreply@anthropic.com>`).
-
-**Commit granularity**: One logical change per commit (e.g., one extension update, or all Bun deps).
-Commit with `git commit --only -m "…" -- <every file of the change>`: a bare `git commit` takes the
-whole index, including renames and files another agent staged.
-
-## Phase 11: Repair Guidance That Failed
-
-Apply this step when a guidance defect surfaces, before the affected code or verification. Fix the
-instruction an agent sees at that decision, then update the relevant step of this procedure. A rule
-must name the trigger, act, reason and evidence. Add a check only if it detects the failure itself.
-
-For a structural fix, search the tree for every affected caller or copy and verify the actual match.
-For a validator change, follow its diagnostic on the failing case and prove it leads to a passing result.
-
-## Phase 12: Final Verification Gate (MANDATORY — The Only Acceptable End State)
+## Phase 10: Final Verification Gate (MANDATORY — The Only Acceptable End State)
 
 Before final verification, prove the full update matrix is closed. Do not claim "update complete"
 unless every item below has either been updated or has an evidence-backed no-op/skip reason. A skip that
@@ -866,7 +756,7 @@ due in this round, not the next:
 - GitHub Actions SHA pins, reusable workflow refs, and stale prose comments
 - Hardcoded test/doc version strings for every changed image-facing dependency
 - Generated files for changed inputs and `CHANGELOG.md` for operator-visible changes only
-- A fresh `check-updates.ts` run right before the final gate: a round takes hours, and a release published since pre-flight is this round's work
+- Run `bun scripts/check-current.ts --rev HEAD` immediately before the gate. Resolve newly due items and retry failed sources before declaring currency.
 
 After all candidate and guidance commits, run full validation and every routine suite on the scanned candidate.
 Check the Docker image ID against the ID recorded at the scan before and after the gate. If image inputs changed
@@ -876,20 +766,10 @@ since the scan, rebuild and rescan first. The suite runner also checks local ima
 bun run validate:all && bun scripts/test-all.ts --image aza-pg:pg18
 ```
 
-Fix failures, commit the fix, and rerun Phase 12 until it passes with zero failures on the committed code.
-Then finish any required extended memory check before reclaiming artifacts in Phase 13.
+Fix failures, commit the fix, and rerun Phase 10 until it passes with zero failures on the committed code.
+Then finish any required extended memory check before reclaiming artifacts in Phase 11.
 
-**Why this matters**: `bun run build` succeeding is NOT sufficient — it only verifies the image
-compiles. A broken image can build successfully if `set -e` is circumvented (e.g., the `|| true`
-pattern). The Phase 12 suites start PostgreSQL, load all extensions, and run functional tests —
-verifying the image is actually correct at runtime.
-
-```
-Phase 12 → pass → required extended memory check → cleanup
-Phase 12 → fail → fix → commit fix → Phase 12 (loop)
-```
-
-## Phase 13: Reclaim Test Artifacts (MANDATORY — after the gate passes)
+## Phase 11: Reclaim Test Artifacts (MANDATORY — after the gate passes)
 
 `bun run build` removes the image it supersedes, and test containers keep PGDATA on tmpfs or remove
 their volumes, so what remains is images left by a failed build or a pull by digest, and the
@@ -905,45 +785,10 @@ identity markers — images by OCI label `org.opencontainers.image.title` ("aza-
 (`docker system/volume/image prune` would also delete other projects' orphans). Unattached aza-pg data volumes
 are only listed: the marker in them proves the image made them, not a test, so one may be an operator's database.
 
-## Recovery Procedure
+## Recovery
 
-### Before Push (Local Only)
-
-If update breaks **before pushing to remote**:
-
-```bash
-# Inspect exact damage first
-git status --short
-git diff --stat
-
-# Preferred for committed changes: revert with history
-git revert HEAD
-
-# Then regenerate/rebuild from the recovered state
-bun run generate
-bun run build
-```
-
-For uncommitted changes, use targeted `git restore -- <path>` only after verifying the diff belongs
-entirely to the failed update attempt. Never discard unrelated user work.
-
-### After User Pushes
-
-Only push when the user explicitly requested upstream publication or the current task requires it.
-Verify branch, remotes, CI status, and release invariants before and after pushing.
-
-If update breaks after user already pushed:
-
-```bash
-# Create revert commit (keeps history)
-git revert HEAD  # Or HEAD~N..HEAD for multiple
-
-# Rebuild
-bun run generate
-bun run test:all
-
-# Agent stops here - user handles remote
-```
+Inspect `git status --short`, staged and unstaged diffs, and the failing revision. Preserve concurrent edits. Correct the responsible files directly, regenerate affected outputs and commit the repair. Never assume HEAD is the failed change. Rebuild and rescan when image inputs changed.
+After a push, follow the exact revision in [Waiting for hosted checks](../../docs/BUILD.md#waiting-for-hosted-checks). Diagnose before retrying. A previous push authorizes no further push.
 
 ---
 
@@ -965,23 +810,5 @@ bun run test:all
 | Source | Command |
 |--------|---------|
 | **GitHub latest release** | `gh release view --repo OWNER/REPO --json tagName --jq .tagName` |
-| **GitHub all tags** | `git ls-remote --tags https://github.com/OWNER/REPO \| command grep -v '{}' \| tail -5` |
+| **GitHub all tags** | `git ls-remote --refs --tags https://github.com/OWNER/REPO` |
 | **nixpkgs channel head** | `git ls-remote https://github.com/NixOS/nixpkgs refs/heads/nixos-unstable` |
-
-## Parallel Execution Opportunities
-
-Use parallelism where supported for:
-- ✅ Pre-flight checks that do not share mutable state
-- ✅ Upstream changelog review (per extension in parallel)
-- ✅ Test creation (if multiple extensions updated)
-- ✅ Version lookups from different sources (GitHub, nixpkgs)
-
-**Agent prompts should**:
-- Be specific about what information to return
-- Include filtering criteria (e.g., "return only version numbers")
-- Specify output format (e.g., "provide as JSON" or "list as Markdown table")
-
-Do not trust delegated results blindly. Re-run decisive commands locally and verify every version,
-URL, digest, release note claim, and file path before editing or committing.
-
----

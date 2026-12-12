@@ -203,7 +203,7 @@ Enable/disable: Edit `scripts/extensions/manifest-data.ts` → `bun run generate
 
 **PostgreSQL Minor Drift Guard**: the server is whatever `flake.lock`'s nixpkgs ships; `flake.nix` refuses to build when `MANIFEST_METADATA.pgVersion` differs, so tags and labels cannot name a version the image lacks. A new minor arrives only by bumping `flake.lock` (`/update`).
 
-**git-ref Drift Guard**: `scripts/extensions/check-updates.ts --format=json` reports `git-ref` `current` vs remote `HEAD` `latest`; treat any enabled `updateAvailable: true` as mandatory update work (not informational), and pair image-facing manifest updates with a `CHANGELOG.md` entry in the same round.
+**git-ref Drift Guard**: `scripts/extensions/check-updates.ts --format=json` compares the pin with remote HEAD. Resolve every enabled update and document image changes in `CHANGELOG.md` this round. Before switching to a tag, check ancestry (/update §5.2) so an older release cannot undo fixes.
 
 **Secret-Scan Heuristic Trap**: the secret scan (`validate:all`, blocking) can flag ordinary local vars when names look credential-like (e.g., `token = "..."`). In non-secret code paths, use precise neutral names (`versionChunk`, `segment`, etc.) and re-run tests; don't suppress the scan blindly.
 

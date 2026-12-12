@@ -512,18 +512,19 @@ must have zero enabled git-ref updates. For each enabled source, also check whet
 
 ```bash
 # Check if upstream now has stable tags
-git ls-remote --tags https://github.com/OWNER/REPO | tail -20
+git ls-remote --tags https://github.com/OWNER/REPO
 
-# If tags exist: migrate from git-ref to git type
-# Change: type: "git-ref", ref: "..."
-# To:     type: "git", tag: "vX.Y.Z"
+# Compare the pin against the newest compatible stable tag
+gh api repos/OWNER/REPO/compare/PIN...TAG --jq '[.status,.ahead_by,.behind_by]'
 
-# If no tags: verify newer commit is PG18-compatible
-# Check: CI status, changelog mentions, no breaking changes
+# For a newer commit, check CI alongside the changelog and compatibility review
 gh api repos/OWNER/REPO/commits/COMMIT_REF/status
 ```
 
-Any non-empty output from the `jq` command above is actionable work, not an informational note.
+Switch to `type: "git"` with `tag` when the tag is identical to or ahead of the pin and preserves required fixes.
+A tag behind the pin loses commits. For divergent histories, review both ranges for lost fixes before switching.
+Without a qualifying tag, keep tracking HEAD and verify any newer commit against the target PostgreSQL major.
+Resolve failed lookups and investigate missing or failing CI before relying on a candidate.
 
 ### 5.3: cargo-pgrx Extensions (Rust Version Alignment)
 

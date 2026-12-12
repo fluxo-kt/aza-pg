@@ -13,7 +13,7 @@ You are executing a **deterministic release squash** for the aza-pg project.
 
 The Anchor Merge pattern: granular dev commits → squashed single mega-commit on `release`.
 Dev's anchor merge ensures `git merge --squash dev` applies ONLY the net delta.
-After committing, both `release` and `main` are pushed simultaneously via refspec (see Phase 6).
+Release and main must point to the same verified commit. See Phase 6 for publication.
 **Always work from `release`, never from `main`** — `main` is kept in sync by push, not by running /release on it.
 
 OPTIONAL NOTES / VERSION OVERRIDE: $ARGUMENTS
@@ -22,15 +22,17 @@ OPTIONAL NOTES / VERSION OVERRIDE: $ARGUMENTS
 
 ## ⚠️ GUARDRAILS — Read Before Every Execution
 
-1. **⚠️ Net delta only**: CHANGELOG must show ONLY v_old→v_new (the released-to-released delta). Never show intermediate steps.
-2. **⚠️ Consumer-first ordering**: Consumer outcomes first in commit message/CHANGELOG; internal/infra changes after.
+Before proceeding, fix guidance that missed a decision in its auto-loaded owner and here. Preserve all work. This procedure grants no authority to switch branches, merge, publish, push or move refs. Require Art's explicit instruction for each such operation, including the anchor merge and its push.
+
+1. Compare the last released product with the candidate. Exclude intermediate changes.
+2. Keep internal work out of CHANGELOG and release notes. The commit body may describe it after the delivered effects.
 3. **⚠️ No phantom entries**: Don't claim fixes for things not broken in the LAST RELEASED version.
 4. **⚠️ `pgdg13` = Debian 13 (Trixie)**, NOT PostgreSQL 13: manifests of the Debian-built releases carry it.
 5. **⚠️ `bun install` AFTER squash BEFORE validation** — stale node_modules cause false validation failures AND broken pre-commit hook regeneration.
 6. **⚠️ NEVER compare tree hashes after CHANGELOG edits** — trees diverge by design (that's the point).
-7. **⚠️ Use `git add -u` NOT `git add -A`** — never add untracked files (.DS_Store, .env, temp).
+7. Stage only explicitly named files of the release after reviewing their full diff.
 8. **⚠️ NEVER use `--no-verify` or `--no-gpg-sign`** — fix the root cause.
-9. **⚠️ Prefer `startsWith()` over `===`** for version assertions — never encode stale absolute versions.
+9. Compare runtime versions to canonical pins. A prefix match can accept a different version.
 10. **⚠️ NEVER `git merge dev` (without `--squash`) on main/release** — this creates a merge commit and permanently pollutes the linear history. The ONLY allowed mechanism is `git merge --squash dev`.
 
 ---
@@ -43,13 +45,13 @@ bun scripts/release/preflight.ts
 
 It refuses (exit 1, naming the fix) unless HEAD is `release` with a clean tree, local `dev` contains `origin/dev`, dev's newest Anchor Merge has the release HEAD as its second parent, and dev has commits after it. Its header gives the reasons. On success it prints `ANCHOR`, `DEV_SQUASH_TIP`, `RANGE`, the commit list and the deduplicated co-author trailers: Phases 1–4 use those values, so keep its output.
 
-Not on `release`: the agent cannot switch branches, so ask Art to run `! git checkout release`, then re-run.
+Use the printed `ANCHOR` and `DEV_SQUASH_TIP` as shell variables for the commands below. Copy only those assignments. Never evaluate commit text as shell input.
+
+If the checked-out branch differs, stop until Art explicitly requests the switch or changes branches.
 
 ### 0.8 — Everything the image ships is current
 
-Run every item of `/update`'s "Pre-Flight: Detect Available Updates" and "Pre-Flight: Additional Checks" now, on `dev`, and record one line per item: what it found, or "current". Results from an earlier session or day do not count: nixpkgs, Docker Hub, GitHub releases and npm change daily, and an update held back by the minimum release age becomes due when the age passes. Use `check-current.ts` for pre-flight. The weekly extension and image check omits Bun packages and runtime, Actions pins and the nixpkgs revision in `flake.lock`. Resolve failed checks before proceeding. Anything due ⇒ ABORT the release and run `/update` on `dev` first.
-
-Run `bun scripts/check-current.ts --rev DEV_SQUASH_TIP` (exit 0 current, 1 due, 2 a check failed: unknown, never current). It extracts that revision and runs the automatable items there, never in the checkout: the checkout is `release`, so a hand-run `flake.lock` read, `bun outdated` or `actions-up` reports the last release's pins, and stale work reads as due or due work as current. Then do `/update`'s Additional Checks by hand; with nothing due they record "n/a: no update".
+Run `bun scripts/check-current.ts --rev "$DEV_SQUASH_TIP"` once on the preflight revision. Exit 1 means something is due, 2 means unknown. Resolve either before releasing. Checking the release checkout instead reads the old pins. Use the report for the automated pre-flight items and perform the additional checks in [the update procedure](update.md#pre-flight-additional-checks-mandatory) against the same revision. Recheck expiring age holds before publishing.
 
 ---
 
@@ -62,17 +64,8 @@ The commits being squashed are the preflight's commit list; `$ANCHOR` below is i
 Scan the diff for consumer-visible changes. Look at:
 
 ```bash
-# Manifest changes (extension versions, PG version)
-git diff $ANCHOR..refs/heads/dev -- scripts/extensions/manifest-data.ts
-
-# CHANGELOG unreleased section (before squash — from dev's HEAD; no truncation)
-git show refs/heads/dev:CHANGELOG.md
-
-# Nix build changes (nixpkgs revision, build options, image contents)
-git diff $ANCHOR..refs/heads/dev -- flake.nix flake.lock nix/
-
-# Test additions/changes
-git diff $ANCHOR..refs/heads/dev --stat -- scripts/test/
+git diff "$ANCHOR..$DEV_SQUASH_TIP" --stat
+git diff "$ANCHOR..$DEV_SQUASH_TIP" -- scripts/extensions/manifest-data.ts flake.nix flake.lock nix/ stacks/ deployments/ docker/postgres/
 ```
 
 **Categorise into**:
@@ -87,7 +80,7 @@ git diff $ANCHOR..refs/heads/dev --stat -- scripts/test/
 Review dev's CHANGELOG (`[Unreleased]` section) against the net delta from Phase 1.
 
 ```bash
-git show refs/heads/dev:CHANGELOG.md
+git show "$DEV_SQUASH_TIP:CHANGELOG.md"
 ```
 
 **Audit rules**:
@@ -159,10 +152,10 @@ Write the complete message now with ALL actual values filled in (no UPPERCASE pl
 
 ```bash
 # The preflight's DEV_SQUASH_TIP, not the moving dev ref: the Dev-Squash-Tip trailer then names exactly what was squashed.
-git merge --squash DEV_SQUASH_TIP
+git merge --squash "${DEV_SQUASH_TIP:?Use the preflight revision}"
 ```
 
-This cannot conflict: the preflight proved release's HEAD is the anchor's second parent, so it is the merge base and the squash stages exactly dev's tree. A conflict means that proof broke: stop and report to Art (see [Stopping a release](#stopping-a-release)).
+Compare the staged tree with the preflight tip before applying release edits. On a conflict or mismatch stop and preserve both sides (see [Stopping a release](#stopping-a-release)).
 
 Verify changes were staged (should not be empty once the preflight passed):
 
@@ -170,7 +163,7 @@ Verify changes were staged (should not be empty once the preflight passed):
 STAGED_STAT=$(git diff --cached --stat)
 if [[ -z "$STAGED_STAT" ]]; then
   echo "ABORT: git merge --squash dev produced no staged changes."
-  echo "       Run: git rev-list $ANCHOR..refs/heads/dev --oneline (should be non-empty)"
+  echo "       Inspect the preflight range with git log --oneline $ANCHOR..$DEV_SQUASH_TIP"
   exit 1
 fi
 echo "$STAGED_STAT"
@@ -194,31 +187,14 @@ git add bun.lock
 ### 4.3 — Run validation
 
 ```bash
-bun run validate
 bun run validate:all
 ```
 
 **If validation fails** — categorise and handle:
 
 **Auto-fixable** (fix, proceed):
-
-- Prettier/formatting:
-
-  ```bash
-  bun run validate:fix
-  git add -u
-  ```
-
-- Generated files stale:
-
-  ```bash
-  bun run generate
-  git add -u
-  ```
-
-- CHANGELOG issues → edit directly, then `git add CHANGELOG.md`
-
-**Anything else** (type errors, failing tests, broken imports, shellcheck): the staged tree is dev's, so the defect is on dev. Stop the release (below), fix it on dev, then re-run /release.
+For formatting, generated outputs or CHANGELOG errors, fix the affected paths, inspect each diff and stage only those named files. Repeat validation on the corrected candidate.
+Trace other failures to the exact candidate, install and environment before attributing them to dev. Stop publication until the correction passes.
 
 ### 4.4 — Apply CHANGELOG optimisations
 
@@ -226,7 +202,7 @@ Re-read `CHANGELOG.md` as it now is in the working tree (dev's version after squ
 
 ```bash
 bun scripts/release/date-changelog.ts   # prints the tag, e.g. v18.6-202611101530
-git add -u   # Stage only tracked file modifications — NEVER git add -A
+git add -- CHANGELOG.md
 ```
 
 publish.yml names the tag and builds the GitHub notes from that newest `## [v…]` heading, and refuses a name already tagged on another commit. A redone squash takes dev's CHANGELOG afresh, so run the script again.
@@ -235,7 +211,7 @@ publish.yml names the tag and builds the GitHub notes from that newest `## [v…
 
 If doc cleanup, formatting, or other minor fixes are needed:
 - Make the edits now
-- Stage with `git add -u`
+- Review the diff, stage only named files and repeat checks whose inputs changed.
 
 These changes are squashed into the same mega-commit. The anchor merge will propagate them back to dev.
 
@@ -300,14 +276,12 @@ Then `git diff --cached --quiet` must succeed: a path missing from the list stay
 ### 5.1 — Scope of changes vs dev
 
 ```bash
-DIFF_FILES=$(git diff refs/heads/dev HEAD --name-only)
-echo "Files differing from dev:"
-echo "$DIFF_FILES"
+git diff "$DEV_SQUASH_TIP" HEAD --name-status
 ```
 
 **Expected to differ**: `CHANGELOG.md` (always, by design), `bun.lock` (if bun reformatted), any files edited in Phase 4.5.
 **Flag as unexpected**: source files, scripts, Docker files, generated extension lists — these should be IDENTICAL to dev after squash.
-**Note**: if dev has advanced since the squash (new commits landed after Phase 4.1), those files will also appear here. `anchor-merge.ts` refuses to anchor over them (Dev-Squash-Tip check).
+Check for dev advancing separately before publication. The anchor refuses to overwrite later work.
 
 Do NOT compare tree hashes — trees intentionally diverge after CHANGELOG edits.
 
@@ -320,7 +294,7 @@ git log --oneline -3
 if git rev-parse HEAD^2 >/dev/null 2>&1; then
   echo "🚨 ERROR: HEAD is a merge commit! Release squash must produce a regular commit."
   echo "   This means git merge --squash was accidentally replaced with git merge."
-  echo "   To undo: git reset --hard HEAD~1"
+  echo "Stop before publication. Inspect both parents and preserve the working tree. Do not reset."
   echo "   See guardrail 10. After undoing, re-run /release."
   exit 1
 fi
@@ -329,52 +303,15 @@ echo "Linear history confirmed — HEAD is a regular commit. ✓"
 
 ### 5.3 — Final validation
 
-```bash
-bun run validate
-```
-
-### 5.4 — Summary output
-
-```bash
-echo "=== Release Commit Summary ==="
-git log -1 --format="Hash:    %H%nShort:   %h%nAuthor:  %an%nDate:    %ai%nSubject: %s"
-echo ""
-echo "Diff from dev (CHANGELOG.md + any release-time edits):"
-git diff refs/heads/dev HEAD --name-only
-echo "=============================="
-```
+Identify the commit with `git rev-parse HEAD`. Repeat full validation if the checked inputs changed. Verify release-specific edits and rerun affected image checks before publication.
 
 ---
 
-## Phase 6: Kaizen
+## Phase 6: Publish the verified revision
 
-After every execution, reflect and update this command:
+Confirm the release commit and both target refs with Art. Use the authorized push in Appendix B only when explicitly requested. Verify both remote tips, then follow CI and publish for that revision. If a repair changed the tree, recheck it before publication. Never create a process-only commit just to finish a release.
 
-1. What was surprising or non-obvious?
-2. What should pre-flight have caught that it didn't?
-3. What CHANGELOG entries didn't match reality?
-4. What needed manual intervention that could be automated?
-5. Any new edge case or gotcha to encode as a guardrail?
-
-→ Edit this command file, commit as:
-`docs(skill): improve /release — [lesson learned]`
-
-**⚠️ Kaizen commits MUST happen BEFORE creating the Anchor Merge** (Appendix A). The anchor merge captures the release branch tree at that moment — if kaizen edits to this command file happen after the anchor merge, dev and release will drift by exactly those edits. Sequence: Phase 6 kaizen commit → push → CI → Anchor Merge.
-
-A fix that cannot ride in the release (new tooling, anything needing its own tests) waits until the anchor is pushed and Art has checked out `dev`, then lands there as a normal commit. The agent cannot leave `release` itself, since the Bash hook refuses every `git checkout`; next step 4 asks Art for it.
-
-Once kaizen is committed, output next steps for the user:
-
-```bash
-CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD)
-echo ""
-echo "Next steps (all agent work complete):"
-echo "  1. Review commit: git show HEAD"
-echo "  2. Push both branches (main mirrors release; workflow_run runs dev's definitions — a publish.yml fix must be on dev):"
-echo "       git push origin $CURRENT_BRANCH && git push origin $CURRENT_BRANCH:main"
-echo "  3. The agent waits for CI and publish (see Watching publish below), then runs bun scripts/release/anchor-merge.ts (Appendix A)"
-echo "  4. Then switch back for daily work: git checkout dev"
-```
+After successful publication, anchor the exact released tree only when the merge and push are authorized. Later edits on release would diverge from that anchor.
 
 ---
 
@@ -382,7 +319,7 @@ echo "  4. Then switch back for daily work: git checkout dev"
 
 Creates a merge commit on dev whose **tree** is forced to match the release branch's (including CHANGELOG optimisations, release-time fixes). Use git plumbing — regular `git merge <branch> --no-ff` produces the WRONG tree when release-time edits diverge from dev.
 
-Once publish has succeeded, run from any branch, with no question to the user:
+After publish succeeds, run only with explicit authorization to create the merge, move dev and push it:
 
 ```bash
 bun scripts/release/anchor-merge.ts
@@ -392,7 +329,7 @@ It picks the v* tag on `origin/release`'s tip, refuses when `dev` holds commits 
 
 The anchor commit has:
 - **Parent 1**: dev's tip (preserves dev history)
-- **Parent 2**: the release tag (the squash commit and any kaizen commits)
+- **Parent 2**: the tagged release commit
 - **Tree**: the released tree (anchored — hence "anchor merge")
 
 The anchor merge's tree = release tree = dev's next starting point. Clean slate.
@@ -403,11 +340,10 @@ The anchor merge's tree = release tree = dev's next starting point. Clean slate.
 
 GitHub's `workflow_run` triggered workflows always execute from the **default branch** (`dev`), regardless of which branch triggered the upstream CI. So the publish workflow runs `dev`'s `publish.yml`: a fix made only on `release` is silently bypassed until it is on `dev`. `main` mirrors `release`:
 
-Push to both branches simultaneously — no branch switch needed:
+For an explicitly authorized push of both refs, verify the release tip first. Request an atomic update to avoid advancing only one ref.
 
 ```bash
-CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD)
-git push origin "$CURRENT_BRANCH" "$CURRENT_BRANCH:main"
+git push --atomic origin refs/heads/release:refs/heads/release refs/heads/release:refs/heads/main
 ```
 
 Only works if history is perfectly linear (fast-forward). If the push to `main` fails (rejected), investigate — do NOT force-push `main`.
@@ -416,9 +352,9 @@ Only works if history is perfectly linear (fast-forward). If the push to `main` 
 
 ## Stopping a release
 
-Interrupted before the commit: resume where it stopped; the staged squash is still valid (`git merge --squash` leaves no merge in progress).
+After interruption, compare the index, working tree and branch tips with the recorded preflight inputs before resuming.
 
-To stop instead, report the failure and ask Art to run `! git reset --hard HEAD && bun install`: discarding work is his call, not the agent's. Nothing else needs undoing: the preflight required a clean tree, so every change present came from the squash, and the squash staged its new files, which the reset removes too.
+If stopping, preserve the index and working tree. Inspect staged, unstaged and untracked files against the preflight revision before agreeing on recovery. A clean preflight cannot establish ownership of later edits.
 
 ## Watching publish, and when it fails after the push
 

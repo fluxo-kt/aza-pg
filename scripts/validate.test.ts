@@ -16,6 +16,17 @@ const base = (over: Partial<ValidationCheck>): ValidationCheck => ({
 });
 
 describe("runCheck classification", () => {
+  test("only the optional check declaring a skip code can report it as skipped", async () => {
+    const command = ["sh", "-c", "exit 77"];
+    const optional = base({ command, required: false, skipExitCode: 77 });
+    expect(await runCheck(optional, true)).toMatchObject({ passed: false, skipped: true });
+    expect((await runCheck(base({ command, required: false }), true)).skipped).toBeFalsy();
+    expect(await runCheck({ ...optional, required: true }, true)).toMatchObject({
+      passed: false,
+      critical: true,
+    });
+  });
+
   // An OPTIONAL tool that is absent is a SKIP, never a failure: the missing executable throws in the
   // spawn, and that path must not report { passed: false } counted as "Failed".
   test("optional + missing binary → skipped, not failed", async () => {

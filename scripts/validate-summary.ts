@@ -4,6 +4,9 @@
  * imported by a test without executing the whole validation run).
  */
 
+/** Opt-in subprocess result for a check whose input was unavailable. */
+export const SKIPPED = 77;
+
 /** Minimal shape needed to tally an outcome — ValidationResult is assignable to this. */
 export type CheckOutcome = {
   passed: boolean;

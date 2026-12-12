@@ -43,10 +43,6 @@ Use a stable TimescaleDB release with that fix, or backport the verified support
 
 The entrypoint's data-directory lock is taken after `stacks/replica/scripts/replica-entrypoint.sh` has cloned with `pg_basebackup`, so two replica containers started together on one empty volume can both clone into it (one started later stops: `pg_basebackup` refuses a non-empty directory). Fix: take the same `flock` on the data directory in the replica script before cloning and keep it through the handover; prove with two replica containers started together on one volume.
 
-### Report an unavailable image size check as skipped
-
-With no `aza-pg:pg18` image present, `validate:all` prints that size regression was skipped but counts it as passed and reports zero skipped checks. Propagate the missing-image result through the existing validation summary so command success does not imply size coverage.
-
 ### Auto-config leaves memory unused below 2 GB
 
 The memory fit charges a busy session about 11 MB at `work_mem` 1 MB; `test-memory-fit --all` measured about 8.4 MB, and peak anon + shmem stayed near 55% of a 1 GB limit (36 connections). 53 busy sessions at 1 GB were OOM-killed, so the safe count lies between. Calibrate `BUSY_SESSION_MB` and `MEMORY_HEADROOM_PERCENT` from repeated runs at 1 and 1.5 GB (variance, not one run), keeping zero OOM kills; dirty temp-file pages also need room.

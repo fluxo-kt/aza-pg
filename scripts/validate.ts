@@ -20,7 +20,7 @@
 import { getErrorMessage, isExecutableNotFoundError } from "./utils/errors";
 import { error, info, section, success, warning } from "./utils/logger";
 import { isDockerDaemonRunning } from "./utils/docker";
-import { summarizeResults } from "./validate-summary";
+import { SKIPPED, summarizeResults } from "./validate-summary";
 
 /**
  * Validation check configuration
@@ -31,6 +31,7 @@ export type ValidationCheck = {
   description: string;
   required: boolean; // If false, failure only warns but doesn't fail the whole validation
   requiresDocker?: boolean; // If true, check if Docker is available
+  skipExitCode?: number; // Only for optional checks that explicitly distinguish missing input from failure.
   envOverride?: string; // Environment variable to make check non-critical
   // Extended check cheap + safety-critical enough to ALSO run in default (fast) mode. Such a check
   // costs milliseconds and needs no Docker, so gating it behind --all/CI would let its defect land via
@@ -58,7 +59,7 @@ const TYPESCRIPT_INPUT = (path: string): boolean =>
  */
 type ValidationResult = {
   passed: boolean;
-  // Sanctioned skip (requiresDocker + daemon absent + envOverride set) — counted separately from
+  // Sanctioned skip (optional tool or input unavailable) — counted separately from
   // failures so the summary count stays trustworthy. See summarizeResults in validate-summary.ts.
   skipped?: boolean;
   critical: boolean;
@@ -133,6 +134,11 @@ async function runCheckUntimed(
     }
 
     const exitCode = await proc.exited;
+
+    if (!effectivelyRequired && exitCode !== 0 && exitCode === check.skipExitCode) {
+      if (!bufferOutput) warning(`${check.name} skipped`);
+      return { passed: false, skipped: true, critical: false, name: check.name, stdout, stderr };
+    }
 
     if (exitCode === 0) {
       if (!bufferOutput) success(`${check.name} passed`);
@@ -483,9 +489,10 @@ async function validate(
     },
     {
       name: "Extension Size Regression",
-      command: ["bun", "scripts/check-size-regression.ts"],
+      command: ["bun", "scripts/check-size-regression.ts", "--report-skip"],
+      skipExitCode: SKIPPED,
       description: "Check for unexpected extension binary size increases (warn-only)",
-      required: false,
+      required: Bun.env.REQUIRE_DOCKER === "true",
     },
   ];
 

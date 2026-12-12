@@ -22,6 +22,7 @@ import { loadManifest, type ResolvedEntry } from "./config-generator/manifest-lo
 import { join } from "node:path";
 import { error, info, section, success, warning } from "./utils/logger";
 import { hasLocalImage, isDockerDaemonRunning } from "./utils/docker";
+import { SKIPPED } from "./validate-summary";
 
 // Derive project root from current file location (scripts/check-size-regression.ts)
 const PROJECT_ROOT = join(import.meta.dir, "..");
@@ -258,6 +259,7 @@ async function main() {
     warning("Docker not available - size regression check skipped");
     info("This check requires a built Docker image to inspect .so files");
     info("Run with --baseline-only to see tracked extensions");
+    if (args.includes("--report-skip")) process.exitCode = SKIPPED;
     return;
   }
 
@@ -281,6 +283,7 @@ async function main() {
     warning(`Docker image '${imageName}' not found - size regression check skipped`);
     info("Build the image first: bun run build");
     info("Or set POSTGRES_IMAGE env var to point to an existing image");
+    if (args.includes("--report-skip")) process.exitCode = SKIPPED;
     return;
   }
 

@@ -27,6 +27,7 @@
  *   --package-version-id  (Optional) GHCR package version ID for package link
  *   --compressed-size     (Optional) Compressed image size (e.g., "248MB")
  *   --uncompressed-size   (Optional) Uncompressed image size (e.g., "894MB")
+ *   --uncompressed-bytes  (Optional) Exact amd64 du size for release comparisons
  *   --layer-count         (Optional) Number of image layers
  */
 
@@ -40,6 +41,7 @@ import {
   type Manifest,
 } from "./config-generator/manifest-loader";
 import { newestRelease, releaseNoteSections } from "./release/changelog";
+import { imageComparison, previousRelease } from "./release/image-comparison";
 import { warning } from "./utils/logger";
 
 const PROJECT_ROOT = join(import.meta.dir, "..");
@@ -59,6 +61,7 @@ interface Args {
   packageVersionId?: number; // Optional for backward compatibility
   compressedSize?: string; // Optional: formatted compressed size (e.g., "248MB")
   uncompressedSize?: string; // Optional: formatted uncompressed size (e.g., "894MB")
+  uncompressedBytes?: number;
   layerCount?: number; // Optional: number of layers
 }
 
@@ -150,6 +153,15 @@ function parseArgs(): Args | null {
   const compressedSize = getArg("compressed-size"); // Optional
   const uncompressedSize = getArg("uncompressed-size"); // Optional
   const layerCount = getArg("layer-count"); // Optional
+  const rawBytes = getArg("uncompressed-bytes");
+  const uncompressedBytes = rawBytes ? Number(rawBytes) : undefined;
+  if (
+    uncompressedBytes !== undefined &&
+    (!Number.isSafeInteger(uncompressedBytes) || uncompressedBytes < 0)
+  ) {
+    console.error("ERROR: --uncompressed-bytes requires a nonnegative integer byte count");
+    return null;
+  }
 
   // Validate required args
   if (!pgVersion || !tag || !digest || !catalogEnabled || !output) {
@@ -178,6 +190,7 @@ function parseArgs(): Args | null {
     packageVersionId: packageVersionId ? parseInt(packageVersionId, 10) : undefined,
     compressedSize,
     uncompressedSize,
+    uncompressedBytes,
     layerCount: layerCount ? parseInt(layerCount, 10) : undefined,
   };
 }
@@ -389,13 +402,17 @@ function getConvenienceTags(fullTag: string, pgVersion: string): string[] {
  * The notes of the release this commit ships: the newest `## [v…]` CHANGELOG section, the same heading
  * that named the tag (scripts/release/changelog.ts).
  */
-async function extractReleaseChangelog(): Promise<string | null> {
+async function extractReleaseChangelog(version: string) {
   const changelogFile = Bun.file(CHANGELOG_PATH);
   if (!(await changelogFile.exists())) {
     warning("CHANGELOG.md not found, skipping changelog section in release notes");
-    return null;
+    return { notes: null, previous: undefined };
   }
-  return newestRelease(await changelogFile.text())?.notes || null;
+  const changelog = await changelogFile.text();
+  return {
+    notes: newestRelease(changelog)?.notes || null,
+    previous: previousRelease(changelog, version),
+  };
 }
 
 /**
@@ -613,7 +630,8 @@ function generateMarkdown(
   args: Args,
   manifest: Manifest,
   categoryGroups: CategoryGroup[],
-  changelogContent: string | null
+  changelogContent: string | null,
+  comparison: readonly string[]
 ): string {
   const lines: string[] = [];
 
@@ -696,7 +714,9 @@ function generateMarkdown(
       lines.push(`- **Compressed Size**: ${args.compressedSize} (wire transfer)`);
     }
     if (args.uncompressedSize) {
-      lines.push(`- **Uncompressed Size**: ${args.uncompressedSize} (disk usage)`);
+      lines.push(
+        `- **Uncompressed Size**: ${args.uncompressedSize} (disk usage${args.uncompressedBytes === undefined ? "" : `, ${args.uncompressedBytes} bytes`})`
+      );
     }
     if (args.layerCount !== undefined) {
       lines.push(`- **Layers**: ${args.layerCount}`);
@@ -704,6 +724,9 @@ function generateMarkdown(
   }
 
   lines.push("");
+
+  lines.push(...comparison);
+  if (comparison.length) lines.push("");
 
   // Get auto-created extension names (sorted alphabetically)
   const autoCreatedNames = manifest.entries
@@ -860,10 +883,21 @@ async function main() {
   // Group extensions by category
   const categoryGroups = groupByCategory(manifest);
 
-  const changelogContent = await extractReleaseChangelog();
+  const { notes: changelogContent, previous } = await extractReleaseChangelog(
+    args.tag.replace(/-single-node$/, "")
+  );
+  let comparison: string[] = [];
+  if (previous) {
+    try {
+      comparison = await imageComparison(REGISTRY, args.digest, previous, args);
+    } catch (cause) {
+      warning(`Previous image comparison unavailable: ${String(cause)}`);
+      comparison = ["- **Previous image comparison**: unavailable"];
+    }
+  }
 
   // Generate markdown
-  const markdown = generateMarkdown(args, manifest, categoryGroups, changelogContent);
+  const markdown = generateMarkdown(args, manifest, categoryGroups, changelogContent, comparison);
 
   // Write output
   const outputPath = join(PROJECT_ROOT, args.output);

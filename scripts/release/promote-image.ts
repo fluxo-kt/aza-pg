@@ -768,6 +768,7 @@ async function promoteImage(options: Options): Promise<void> {
             const outputs = [
               `compressed_size=${metrics.compressedFormatted}`,
               `uncompressed_size=${metrics.uncompressedFormatted}`,
+              `uncompressed_bytes=${metrics.uncompressedBytes}`,
               `layer_count=${metrics.layerCount}`,
             ].join("\n");
 

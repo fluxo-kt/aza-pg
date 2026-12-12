@@ -2,7 +2,12 @@ import { type } from "arktype";
 import { getErrorMessage } from "../utils/errors";
 
 const digest = type(/^sha256:[a-f0-9]{64}$/);
-const descriptor = type({ digest, "annotations?": "Record<string, string>" });
+const descriptor = type({
+  digest,
+  "size?": "number >= 0",
+  "annotations?": "Record<string, string>",
+  "platform?": { os: "string", architecture: "string", "variant?": "string" },
+});
 const index = type({
   schemaVersion: "2",
   "mediaType?":

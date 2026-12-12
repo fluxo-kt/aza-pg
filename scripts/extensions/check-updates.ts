@@ -25,18 +25,8 @@ import { pinnedImages } from "../utils/stack-images";
 import { inspectDigest } from "../utils/oci-metadata";
 import { TOOLS, TOOL_NAMES, toolVersions } from "../nix/tools";
 
-export interface UpdateInfo {
-  name: string;
-  current: string;
-  latest: string | null;
-  updateAvailable: boolean;
-  source: string;
-  sourceType: "git" | "git-ref";
-  releaseUrl: string | null;
-  notes: string;
-  enabled: boolean;
-  files?: string[];
-}
+import { summarizeUpdates, type UpdateInfo } from "./update-report";
+export type { UpdateInfo } from "./update-report";
 
 // ANSI colors
 const colors = {
@@ -697,7 +687,11 @@ async function checkRegistryImage(
   };
 }
 
-function printTable(updates: UpdateInfo[]) {
+function printTable({
+  rows: updates,
+  due: withUpdates,
+  failed: errors,
+}: ReturnType<typeof summarizeUpdates>) {
   console.log("");
   console.log("============================================================");
   console.log("  Extension Update Check Results");
@@ -705,19 +699,11 @@ function printTable(updates: UpdateInfo[]) {
   console.log("");
 
   // Group by update status
-  const withUpdates = updates.filter((u) => u.updateAvailable && u.enabled);
   const gitRefs = updates.filter((u) => u.sourceType === "git-ref");
   const upToDate = updates.filter(
     (u) => u.sourceType === "git" && !u.updateAvailable && u.latest !== null && u.enabled
   );
   const disabled = updates.filter((u) => !u.enabled);
-  const errors = updates.filter(
-    (u) =>
-      (u.sourceType === "git" || u.sourceType === "git-ref") &&
-      u.latest === null &&
-      u.notes.startsWith("Could not")
-  );
-
   if (withUpdates.length > 0) {
     console.log(`${colors.yellow}📦 Updates Available (${withUpdates.length}):${colors.reset}`);
     console.log("");
@@ -796,7 +782,7 @@ function printTable(updates: UpdateInfo[]) {
     console.log(`  4. Test and commit changes`);
     console.log("");
   } else if (errors.length === 0) {
-    console.log(`${colors.green}All extensions are up to date!${colors.reset}`);
+    console.log(`${colors.green}No updates due for enabled entries.${colors.reset}`);
     console.log("");
   } else {
     console.log(
@@ -805,11 +791,8 @@ function printTable(updates: UpdateInfo[]) {
   }
 }
 
-async function main() {
-  const args = parseArgs();
-
-  // Progress goes to stderr so stdout carries only the report: with --format=json, stdout must
-  // be a bare JSON array that jq and the weekly workflow can parse.
+export async function collectUpdates() {
+  // Preflight parses stdout as one JSON array. Keep diagnostics on stderr.
   console.error(
     `${colors.blue}ℹ️  Checking ${MANIFEST_ENTRIES.length} extensions for updates...${colors.reset}`
   );
@@ -919,18 +902,23 @@ async function main() {
       results.push({ ...update, current: versions[tool], notes: `${update.notes} (flake.nix)` });
   }
 
-  if (args.format === "json") {
-    console.log(JSON.stringify(results, null, 2));
-  } else {
-    printTable(results);
-  }
+  return results;
+}
 
-  // Exit with 1 if any enabled extensions have updates
-  if (results.some((r) => r.latest === null && r.notes.startsWith("Could not"))) process.exit(2);
-  const hasUpdates = results.some((r) => r.updateAvailable && r.enabled);
-  process.exit(hasUpdates ? 1 : 0);
+async function main() {
+  const args = parseArgs();
+  const report = summarizeUpdates(await collectUpdates());
+  if (args.format === "json") {
+    console.log(JSON.stringify(report.rows, null, 2));
+  } else {
+    printTable(report);
+  }
+  process.exitCode = report.exitCode;
 }
 
 if (import.meta.main) {
-  await main();
+  await main().catch((error: unknown) => {
+    console.error(error);
+    process.exitCode = 2;
+  });
 }

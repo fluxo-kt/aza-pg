@@ -19,7 +19,7 @@ import { $ } from "bun";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { UpdateInfo } from "./extensions/check-updates";
+import { readUpdateReport } from "./extensions/update-report";
 
 type Verdict = "current" | "due" | "failed";
 interface Line {
@@ -71,7 +71,7 @@ async function run(dir: string): Promise<Line[]> {
         const report = out.stdout.toString().trim();
         if (!report)
           throw new Error(out.stderr.toString().trim() || "check-updates produced no report");
-        const rows = JSON.parse(report) as UpdateInfo[];
+        const { rows, verdict } = readUpdateReport(report, out.exitCode);
         const details = rows
           .filter(
             (r) => r.updateAvailable || r.latest === null || r.sourceType === "git-ref" || r.files
@@ -81,7 +81,6 @@ async function run(dir: string): Promise<Line[]> {
             const source = r.releaseUrl ? ` · ${r.releaseUrl}` : "";
             return `${label} ${r.name} ${r.current} → ${r.latest ?? "unresolved"}${source} · ${r.notes}`;
           });
-        const verdict = out.exitCode === 0 ? "current" : out.exitCode === 1 ? "due" : "failed";
         return { verdict, detail: details.join("\n  ") };
       },
     ],

@@ -51,7 +51,8 @@ services:
       timeout: 5s
       retries: 3
       start_period: 120s
-      # Probe every second until first healthy: services waiting on service_healthy start when PostgreSQL is ready, not at the next 10s tick (Docker Engine 25+).
+      # Probe every second until healthy so dependants start as soon as PostgreSQL is ready
+      # instead of waiting for the next 10s tick (Docker Engine 25+).
       start_interval: 1s
 
   pgbouncer:
@@ -147,7 +148,7 @@ services:
 
   pgbouncer_exporter:
     image: >-
-      ${PGBOUNCER_EXPORTER_IMAGE:-prometheuscommunity/pgbouncer-exporter:master@sha256:6372098da3917faad5c8ecdf6564af01c26f5f16dcad1d97d8f12bff520711fa}
+      ${PGBOUNCER_EXPORTER_IMAGE:-prometheuscommunity/pgbouncer-exporter:master@sha256:0fa735e4d6d134cc85d891a777ac6bf8068a8b81cd5d6671921cc053190ee084}
     container_name: ${COMPOSE_PROJECT_NAME:-aza-pg}-pgbouncer-exporter-primary
     restart: unless-stopped
 

@@ -6,7 +6,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 **Focus**: This changelog tracks operator-visible changes to the release Docker image. Changes to shipped Compose files go under **Compose deployments** within the same release.
-Development tooling, test infrastructure, and CI/CD changes are noted briefly if relevant.
 
 ## [Unreleased]
 
@@ -45,10 +44,10 @@ Development tooling, test infrastructure, and CI/CD changes are noted briefly if
 ### Compose deployments
 
 - **Update the replica stack together with the image** to check CPU support and hold the server’s data-directory lock throughout cloning. Replica startup requires a volume that supports `flock`. An interrupted clone can retry on an empty target. If a partial copy remains, preserve the volume and clone onto a fresh one.
-- **Phase 1 verification** runs table operations in a temporary schema and uses read-only pgbench queries to protect application tables. The daily check returns a failure status on errors. Both scripts check the application pool through PgBouncer’s admin database and require connected exporters.
+- **Phase 1 operators can run `scripts/verify.sh` without losing existing `verify_test` or pgbench tables.** The daily health check returns a failure status when the pool or either exporter is disconnected.
 - **Phase 1 monitoring** uses the provisioned Prometheus datasource and waits for its plugin on first Grafana startup, which requires outbound access. The dashboard reads current PgBouncer counters, weights query time by query count, counts database size once, and reports active sessions, exclusive locks and index scans even when some tables have no indexes.
 - **Prometheus 3.16.0 → 3.17.0** in the Phase 1 example fixes an open redirect at `/graph` and updates Go and `x/net` for security fixes. It prevents sample loss during WAL replay for recreated and concurrently added series, corrects out-of-order handling after restart, and fixes duplicate sample statistics and overlapping compactions. It also updates scrape metadata handling, the query editor and PromQL support for dotted and Unicode names and bitwise operations.
-- **Phase 1 setup prepares credentials before starting dependent services.** Compose waits for the image healthcheck to accept the final PostgreSQL server, then setup creates the monitoring login and writes PgBouncer's credentials. An unhealthy pooler now fails setup.
+- **Phase 1 setup prepares credentials before starting dependent services.** Compose waits for the image healthcheck to accept the final PostgreSQL server, then setup creates the monitoring login and writes PgBouncer's credentials. An unhealthy pooler now fails setup. Setup requires curl on the host and waits for fresh Prometheus scrapes of all four targets, including Grafana.
 - **The Phase 1 PostgreSQL exporter accepts base64 monitoring passwords containing `/`.** Compose passes the password outside the connection URI.
 - **Grafana 13.3.2 → 13.4.0-distroless-slim** in `deployments/phase1-single-vps` fixes CVE-2026-88965 and adds an optional series limit for the Prometheus datasource. The slim image omits bundled add-on plugins and shell utilities. If you use an add-on plugin, declare it with `GF_PLUGINS_PREINSTALL`.
 - **`examples/backup/compose.yml` and the phase1 `pgbackrest.conf.example` no longer set `pg1-path`** (`/var/lib/postgresql/18/docker`): the image supplies it. A `PGBACKREST_PG1_PATH` left in your Compose environment overrides the image's and keeps pointing at the 18 path after a major upgrade: remove it.

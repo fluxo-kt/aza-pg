@@ -372,7 +372,7 @@ sudo ./scripts/setup.sh
 docker compose ps
 ```
 
-Setup starts PostgreSQL first and prepares the monitoring login and PgBouncer credentials before starting the rest of the stack. It waits for the configured health checks before reporting success.
+Setup starts PostgreSQL first and prepares the monitoring login and PgBouncer credentials before starting the rest of the stack. It requires curl on the host. It waits for Compose health checks and a fresh successful Prometheus scrape of each target before reporting success.
 
 **Expected services:**
 

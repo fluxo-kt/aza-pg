@@ -7,6 +7,27 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEPLOY_DIR="$(dirname "$SCRIPT_DIR")"
 
+# Compose can report running before Grafana is ready. A reused Prometheus volume may still
+# report success from the previous deployment, so require a new sample from each job at setup.
+targets_up() {
+    local query='timestamp(up{job=~"postgres|pgbouncer|prometheus|grafana"} == 1)'
+    curl -fsS --max-time 10 -G --data-urlencode "query=count(count by(job)($query >= $1))" \
+        http://127.0.0.1:9090/api/v1/query | grep -E '"value":\[[0-9.]+,"4"\]' >/dev/null
+}
+
+if [ "${1:-}" = --wait-for-monitoring ]; then
+    # Prometheus timestamps include fractions. Exclude samples from earlier in this same second.
+    started=$(( $(date +%s) + 1 ))
+    until targets_up "$started"; do
+        if (( SECONDS >= 300 )); then
+            echo "Monitoring startup stalled. Check Prometheus targets and docker compose logs." >&2
+            exit 1
+        fi
+        sleep 1
+    done
+    exit 0
+fi
+
 GREEN='\033[0;32m'
 RED='\033[0;31m'
 YELLOW='\033[1;33m'
@@ -182,7 +203,7 @@ else
 fi
 
 # Test 5.4: Prometheus targets
-if curl -fsS -G --data-urlencode 'query=count(count by(job)(up{job=~"postgres|pgbouncer|prometheus|grafana"} == 1))' http://localhost:9090/api/v1/query | grep -E '"value":\[[0-9.]+,"4"\]' >/dev/null; then
+if targets_up 0; then
     test_pass "Prometheus scrapes all four targets"
 else
     test_fail "Check the four scrape targets in Prometheus"

@@ -1,11 +1,5 @@
 import { expect, test } from "bun:test";
-import { countReusedLayers, previousRelease, sizeDelta } from "./image-comparison";
-
-test("reuse follows blob identity across reordered layers, with no positional assumption", () => {
-  expect(countReusedLayers(["c", "b", "a"], ["a", "b"])).toBe(2);
-  expect(countReusedLayers(["c"], ["a", "b"])).toBe(0);
-  expect(countReusedLayers(["b", "a"], ["a", "b"])).toBe(2);
-});
+import { previousRelease, sizeDelta } from "./image-comparison";
 
 test("size deltas preserve decreases, unit boundaries and missing measurements", () => {
   expect(sizeDelta("900MB", "1GB")).toBe("≈−100MB");

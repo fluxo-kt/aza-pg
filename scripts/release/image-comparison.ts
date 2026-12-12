@@ -3,6 +3,7 @@ import { type } from "arktype";
 import { newestRelease } from "./changelog";
 import { decodeRegistryManifest } from "./registry-retention";
 import { getUncompressedSize } from "../docker/image-metrics";
+import { warning } from "../utils/logger";
 
 function megabyteChange(delta: number): string {
   // Release sizes follow Docker's decimal MB, including changes smaller than one MB.
@@ -30,7 +31,7 @@ export function sizeDelta(current: string | undefined, previous: string | undefi
   return `≈${megabyteChange(delta)}`;
 }
 
-export function countReusedLayers(current: readonly string[], previous: readonly string[]): number {
+function countReusedLayers(current: readonly string[], previous: readonly string[]): number {
   // Blob identity, independent of layer position, determines whether a pull can reuse content.
   const available = new Set(previous);
   return current.filter((digest) => available.has(digest)).length;
@@ -91,11 +92,10 @@ export async function imageComparison(
     platformLayers(`${repository}@${digest}`),
     platformLayers(`${repository}@${previousDigest}`),
   ]);
-  const metric = (name: string) =>
-    new RegExp(`^- \\*\\*${name}\\*\\*: ([0-9.]+(?:B|kB|MB|GB|TB))`, "m").exec(release.body)?.[1];
   const platforms = [...current].sort(([a], [b]) => a.localeCompare(b));
-  let uncompressedDelta = sizeDelta(sizes.uncompressedSize, metric("Uncompressed Size"));
-  let approximate = true;
+  const approximateSizeChange = () =>
+    `${sizeDelta(sizes.uncompressedSize, /^- \*\*Uncompressed Size\*\*: ([0-9.]+(?:B|kB|MB|GB|TB))/m.exec(release.body)?.[1])} (rounded published sizes)`;
+  let uncompressedDelta: string;
   if (sizes.uncompressedBytes !== undefined) {
     if (!Number.isSafeInteger(sizes.uncompressedBytes) || sizes.uncompressedBytes < 0)
       throw new Error("Uncompressed size must be a nonnegative integer byte count");
@@ -103,17 +103,24 @@ export async function imageComparison(
       release.body
     )?.[1];
     let before = recorded === undefined ? undefined : Number(recorded);
-    if (before === undefined) {
-      // Older notes contain rounded sizes only. Measure the same amd64 du route once.
-      const reference = `${repository}@${previousDigest}`;
-      await $`docker pull --platform linux/amd64 ${reference}`.quiet();
-      before = await getUncompressedSize(reference);
+    try {
+      if (before === undefined) {
+        // Older notes contain rounded sizes only. Measure the same amd64 du route once.
+        const reference = `${repository}@${previousDigest}`;
+        await $`docker pull --platform linux/amd64 ${reference}`.quiet();
+        before = await getUncompressedSize(reference);
+      }
+      if (!Number.isSafeInteger(before) || before < 0)
+        throw new Error("Previous release has an invalid uncompressed byte count");
+      uncompressedDelta = megabyteChange(sizes.uncompressedBytes - before);
+    } catch (cause) {
+      // Filesystem metrics are independent of registry blob reuse. Keep the evidence already read.
+      warning(
+        `Using rounded published sizes because the previous image measurement failed (${String(cause)})`
+      );
+      uncompressedDelta = approximateSizeChange();
     }
-    if (!Number.isSafeInteger(before) || before < 0)
-      throw new Error("Previous release has an invalid uncompressed byte count");
-    uncompressedDelta = megabyteChange(sizes.uncompressedBytes - before);
-    approximate = false;
-  }
+  } else uncompressedDelta = approximateSizeChange();
   return [
     `- **Compared with**: [v${previousVersion}](${release.url})`,
     ...platforms.map(([platform, { layers }]) => {
@@ -126,6 +133,6 @@ export async function imageComparison(
       const delta = before ? image.compressedBytes - before.compressedBytes : undefined;
       return `- **Compressed size change (${platform})**: ${delta === undefined ? "unavailable" : megabyteChange(delta)}`;
     }),
-    `- **Uncompressed size change (linux/amd64)**: ${uncompressedDelta}${approximate ? " (rounded published sizes)" : ""}`,
+    `- **Uncompressed size change (linux/amd64)**: ${uncompressedDelta}`,
   ];
 }

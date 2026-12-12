@@ -70,7 +70,7 @@ Because `workflow_run` uses workflow definitions from the default branch, releas
 
 #### Automated GitHub Releases
 
-Image Details compares layer digests and compressed blob sizes separately for each platform with the preceding dated release in CHANGELOG.md. Uncompressed size uses amd64 `du` byte measurements preserved in the notes. When older notes lack bytes, pull and measure that image; without a current byte measurement, label the difference between rounded sizes approximate. A missing comparison is reported as unavailable, never as zero reuse or zero size change.
+Image Details compares layer digests and compressed blob sizes separately for each platform with the preceding dated release in CHANGELOG.md. Uncompressed size uses amd64 `du` byte measurements preserved in the notes. When older notes lack bytes, pull and measure that image; if that measurement fails or the current byte count is absent, label the difference between rounded sizes approximate. Keep independent layer and compressed-size comparisons when the filesystem measurement fails. A missing comparison is reported as unavailable, never as zero reuse or zero size change.
 
 The publish workflow automatically creates GitHub Releases to showcase image contents and extension catalog. This provides:
 

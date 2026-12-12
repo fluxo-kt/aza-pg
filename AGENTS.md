@@ -20,7 +20,7 @@ Before an update, read [.claude/commands/update.md](.claude/commands/update.md) 
 
 ## Invariants
 
-- **Manifest = image-version source of truth**: `manifest-data.ts` defines the PG version label and bundled git tags; `flake.lock` pins nixpkgs (server, glibc, every library). Companion images use the canonical Compose defaults and propagation check in `/update` §5.6.
+- **Manifest = image-version source of truth**: `manifest-data.ts` defines the PG version label and bundled git tags. Check independent `flake.lock` pins for nixpkgs (server, glibc, every library) and docker-library/postgres (entrypoint) in `/update` §3. Companion images use the canonical Compose defaults and propagation check in §5.6.
 - **Per-extension facts live on its manifest entry** (`nix`, `soFileName`, `build`, …) — NEVER add a side table keyed by extension name; generators, validators and `nix/extensions.nix` read the entry, so changing how one builds stays a one-entry edit
 - **Tools ≠ extensions** (no CREATE EXTENSION)
 - **No Bun in final image** (build-only dependency)

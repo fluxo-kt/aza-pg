@@ -8,8 +8,8 @@
  * branch's pins instead, and a stale lock reads as due work or due work reads as current. So the revision is extracted
  * into a scratch directory and every check runs there; the caller's working tree is never read.
  *
- * Checks: enabled extensions, companion and tool images (check-updates.ts), the nixpkgs revision
- * against the channel head, the sbomnix input against its newest release, the Bun runtime, Bun packages, GitHub
+ * Checks: enabled extensions, companion and tool images (check-updates.ts), moving image inputs
+ * against their upstream heads, the sbomnix input against its newest release, the Bun runtime, Bun packages, GitHub
  * Actions pins (actions-up), and local Nix against the version CI's install-nix-action installs.
  *
  * Exit: 0 everything current, 1 something is due (the normal "work to do" answer), 2 a check could not run — its
@@ -35,7 +35,7 @@ interface Line {
  */
 function outdatedPackages(output: string): string[] | undefined {
   const lines = output.split("\n").filter((line) => line.trim() !== "");
-  if (lines.every((line) => line.startsWith("bun outdated v"))) return [];
+  if (lines.length > 0 && lines.every((line) => line.startsWith("bun outdated v"))) return [];
   const rows = lines.filter((line) => line.startsWith("| ") && !line.startsWith("| Package "));
   return rows.length > 0 ? rows.map((line) => line.split("|")[1]?.trim() ?? line) : undefined;
 }
@@ -57,7 +57,8 @@ async function latestRelease(repo: string): Promise<string> {
 
 async function run(dir: string): Promise<Line[]> {
   const read = (path: string) => Bun.file(join(dir, path)).text();
-  const checks: Array<[string, () => Promise<Omit<Line, "check">>]> = [
+  type Check = [string, () => Promise<Omit<Line, "check">>];
+  const checks: Check[] = [
     [
       "extensions and images",
       async () => {
@@ -84,29 +85,37 @@ async function run(dir: string): Promise<Line[]> {
         return { verdict, detail: details.join("\n  ") };
       },
     ],
-    [
-      "nixpkgs",
+    ...["nixpkgs", "docker-library-postgres"].map((name): Check => [
+      name,
       async () => {
         const lock = JSON.parse(await read("flake.lock")) as {
-          nodes?: { nixpkgs?: { locked?: { rev?: string } } };
+          nodes?: Record<
+            string,
+            {
+              locked?: { rev?: string };
+              original?: { owner?: string; repo?: string; ref?: string };
+            }
+          >;
         };
-        const locked = lock.nodes?.nixpkgs?.locked?.rev;
-        if (!locked) return { verdict: "failed", detail: "flake.lock has no nixpkgs revision" };
-        const out =
-          await $`git ls-remote https://github.com/NixOS/nixpkgs refs/heads/nixos-unstable`
-            .nothrow()
-            .quiet();
+        const node = lock.nodes?.[name];
+        const locked = node?.locked?.rev;
+        const { owner, repo, ref } = node?.original ?? {};
+        if (!locked || !owner || !repo)
+          return { verdict: "failed", detail: `Incomplete GitHub input ${name} in flake.lock` };
+        const url = `https://github.com/${owner}/${repo}`;
+        const branch = ref ? `refs/heads/${ref}` : "HEAD";
+        const out = await $`git ls-remote ${url} ${branch}`.nothrow().quiet();
         const head = out.stdout.toString().split("\t")[0]!;
         if (out.exitCode !== 0 || !/^[0-9a-f]{40}$/.test(head))
-          return { verdict: "failed", detail: "cannot read the nixos-unstable head" };
+          return { verdict: "failed", detail: `Cannot read ${url} ${branch}` };
         return head === locked
           ? { verdict: "current", detail: locked.slice(0, 7) }
           : {
               verdict: "due",
-              detail: `locked ${locked.slice(0, 7)}, channel head ${head.slice(0, 7)}`,
+              detail: `locked ${locked.slice(0, 7)}, ${branch} ${head.slice(0, 7)}`,
             };
       },
-    ],
+    ]),
     [
       "sbomnix",
       async () => {

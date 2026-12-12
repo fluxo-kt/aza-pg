@@ -31,7 +31,7 @@ docker info >/dev/null 2>&1 || { orb start 2>/dev/null || open -ga OrbStack; unt
 
 ## Pre-Flight: Detect Available Updates (RUN IN PARALLEL)
 
-**Run `bun scripts/check-current.ts` once for pre-flight.** It checks extensions, images, nixpkgs, sbomnix,
+**Run `bun scripts/check-current.ts` once for pre-flight.** It checks extensions, images, nixpkgs, docker-library-postgres, sbomnix,
 Bun runtime and packages, Actions pins and local Nix at one committed revision. Exit 0 means current, 1
 means due, and 2 means a check failed. Use its detailed extension and image rows in the phases below.
 Repeat a lookup when its source or pin changed, or when Phase 12 calls for fresh evidence.
@@ -63,6 +63,7 @@ Check:
 
 3. **nixpkgs** (every round — see Phase 3): it supplies PostgreSQL, glibc and every library, so their security
    fixes reach the image through `flake.lock`. The pre-flight nixpkgs verdict compares the lock with the channel head.
+   Check the separate docker-library-postgres verdict too. Updating nixpkgs leaves the upstream entrypoint pinned.
 
    The `sbomnix` input (publish.yml's SBOM generator) is pinned to a release tag, which `flake update` never
    moves. If pre-flight finds a newer tag, set it in `flake.nix`,
@@ -300,7 +301,11 @@ replace the reference everywhere it appears, and run the check that uses it.
 bun run validate:all  # catches yamllint and workflow syntax issues
 ```
 
-## Phase 3: nixpkgs (ALWAYS CHECK — Security Patches!)
+## Phase 3: nixpkgs and the upstream entrypoint (always check both)
+
+When docker-library-postgres is due, run `bun scripts/nix/nix.ts flake update docker-library-postgres`.
+Review the diff for the shipped major's `trixie/docker-entrypoint.sh` against our wrapper and Nix paths.
+Check the installed script and exercise fresh and existing volumes on the candidate.
 
 `flake.lock` pins nixpkgs, which supplies PostgreSQL, glibc and every C library; their security fixes reach the image
 only by bumping it, so every round bumps it unless pre-flight item 3 shows it current. After the bump run
@@ -858,6 +863,7 @@ waits on time (a release newer than the minimum release age) records when it end
 due in this round, not the next:
 
 - nixpkgs revision (`flake.lock`): PostgreSQL minor, glibc, libraries
+- docker-library-postgres revision and the installed upstream entrypoint
 - Git/tag/git-ref extensions from `check-updates.ts`
 - Companion images: compose pins (validate-enforced) and `deployments/`-only images
 - Checkers (`scripts/nix/tools.ts`) and tool images run by scripts (Phase 2.5)

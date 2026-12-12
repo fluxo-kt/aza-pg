@@ -3,11 +3,11 @@
     "docker-library-postgres": {
       "flake": false,
       "locked": {
-        "lastModified": 1792083766,
-        "narHash": "sha256-Eobb1PdkSGWDbLNEIYcSeNSWNTypgWOsHI09z1BNuEY=",
+        "lastModified": 1796774908,
+        "narHash": "sha256-y0EsF1i2vYfZBjR42WAYQVH3KeCvAM+aiFu0VSai5nI=",
         "owner": "docker-library",
         "repo": "postgres",
-        "rev": "dfc76bb299b057785026eb2eea39556b6fe52983",
+        "rev": "b488f03fdff3cd049ba6d000ffb33d571c38654b",
         "type": "github"
       },
       "original": {

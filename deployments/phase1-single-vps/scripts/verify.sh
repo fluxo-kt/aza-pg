@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Comprehensive Verification Script
-# Tests all components of the aza-pg deployment
+# Checks the running stack. Backup jobs are selected separately by the operator.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEPLOY_DIR="$(dirname "$SCRIPT_DIR")"
@@ -245,20 +245,16 @@ else
     test_fail "Pool test failed ($failed client errors)"
 fi
 
-test_section "7. Backup Configuration"
+test_section "7. Local configuration"
 
-# Test 7.1: pgBackRest config exists
-if [ -f "$DEPLOY_DIR/pgbackrest/pgbackrest.conf" ]; then
-    test_pass "pgBackRest configuration exists"
-
-    if grep -q "CHANGE_ME\|YOUR_" "$DEPLOY_DIR/pgbackrest/pgbackrest.conf"; then
-        test_warn "pgBackRest config has placeholder values (update before use)"
-    fi
-else
-    test_warn "pgBackRest configuration not found (optional)"
+# A sample file can be present without a mount or a scheduled job. Never count it as a pass.
+backup_config="$DEPLOY_DIR/pgbackrest/pgbackrest.conf"
+if [ -f "$backup_config" ] && grep -q "CHANGE_ME\|YOUR_" "$backup_config"; then
+    test_warn "Local pgBackRest file contains placeholders. Replace them before using this repository."
 fi
+echo "Backups not tested. Verify the selected job and an isolated restore (docs/RUNBOOKS.md)."
 
-# Test 7.2: PgBouncer userlist
+# PgBouncer userlist
 if [ -f "$DEPLOY_DIR/pgbouncer/userlist.txt" ]; then
     test_pass "PgBouncer userlist.txt exists"
 
@@ -353,7 +349,7 @@ echo "Pass Rate: ${PASS_RATE}%"
 echo ""
 
 if [ "$TESTS_FAILED" -eq 0 ]; then
-    echo -e "${GREEN}✓ All tests passed! System is healthy.${NC}"
+    echo -e "${GREEN}✓ All counted tests passed. Review warnings separately. Recovery was not tested.${NC}"
     exit 0
 elif [ "$PASS_RATE" -ge 90 ]; then
     echo -e "${YELLOW}⚠ Most tests passed. Review failures above.${NC}"

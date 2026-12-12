@@ -64,7 +64,7 @@ The target time must be at least a second past the stop time of some backup (`pg
 
 ## Off-site repository
 
-A repository on the same host survives a lost container, not a lost host. Add a second repository in S3-compatible storage through the same variables. `archive-push` then sends WAL to both; a backup goes to one, repo1 unless you pass `--repo=2`, so schedule backups for each:
+A repository on the same host survives a lost container, not a lost host. If host loss is in scope and existing storage does not cover it, one option is a second repository in S3-compatible storage. Apply [recovery design](ARCHITECTURE.md#backup-strategy) before adding it. `archive-push` then sends WAL to both; a backup goes to one, repo1 unless you pass `--repo=2`, so schedule backups for each:
 
 ```yaml
 services:

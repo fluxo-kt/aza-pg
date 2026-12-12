@@ -333,6 +333,14 @@ Defined in `docker/postgres/configs/postgres_exporter_queries.yaml`, among them:
 
 ## Backup Strategy
 
+Choose the smallest setup that restores the data the workload needs within its loss, downtime and operating budgets. Keep existing copies until the replacement restores successfully. Add another destination only for a failure the current one cannot cover at an acceptable cost. Count storage, transfers, restore space and ongoing maintenance.
+
+- For a logical dump, restore the database with its required roles, extensions and [decryption key](PGSODIUM-SETUP.md#the-root-key). Keep dependent files and object versions recoverable with the rows that reference them.
+- For point-in-time recovery, verify a physical backup and the required archived WAL together. A schedule or successful upload cannot bound lost writes. Measure the last recovered application write and time to usable service on an isolated target.
+- A deletion can reach both servers in a replicated setup. Compare restore time with the cost of a standby, replication lag, preventing writes on the old primary and promoting the new one. Check the client write path after promotion.
+
+The following pgBackRest layout is optional.
+
 ```
 Primary PostgreSQL
     │

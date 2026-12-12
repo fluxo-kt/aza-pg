@@ -9,6 +9,8 @@ Before an update, read [.claude/commands/update.md](.claude/commands/update.md) 
 
 ## CRITICAL RULES
 
+- **Before recommending backups, replicas or failover**, apply [recovery design](docs/ARCHITECTURE.md#backup-strategy). Distinguish what ships, what the deployment enables and what a restore proved. Never turn examples into required services, budgets or loss guarantees. Check setup output and runbooks as well as Compose.
+
 - **Run affected local checks before each focused commit; commit before long verification, then repair any failure in a follow-up commit. Finish every edit a long run reads (build inputs, entrypoint, suites) BEFORE starting it: an edit landing after the start voids that run and costs another full round. A defect found while a run is going is fixed now anyway: the run is then void, and keeping a known defect to save a run is never an option. Complete the full update procedure's committed-code gate before presenting the update.**
 - **Before changing code or rerunning a check, fix any guidance that missed the decision in the nearest auto-loaded `AGENTS.md`, then fix its procedure.** Name the failure each probe can distinguish and what its result changes. Reuse evidence when inputs and decision match. Run the full committed gate.
 - **A pin, override or setting changed only when the running artifact reports the new value.** Read it back from what runs (the binary's `--version`, `nix derivation show` references, `pg_settings`), never from the edit or a green build: a Docker volume filled by an older image keeps its binaries, and `overrideAttrs` cannot replace a value a nixpkgs recipe takes as a call argument, while every check stays green.

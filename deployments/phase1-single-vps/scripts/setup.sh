@@ -178,7 +178,7 @@ echo ""
 
 log_info "Next steps:"
 echo "  1. Open the provisioned PostgreSQL + PgBouncer Overview dashboard in Grafana"
-echo "  2. Deploy Postgresus for backups (see DEPLOYMENT.md Step 7)"
+echo "  2. Configure and verify the backup method this workload needs (docs/ARCHITECTURE.md, Backup Strategy)"
 echo "  3. Configure your microservices to connect via PgBouncer"
 echo "  4. Run ./scripts/health-check.sh daily to monitor system"
 echo ""

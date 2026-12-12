@@ -2,6 +2,8 @@
 
 These compose files, scripts and runbooks copy the stacks' setup by hand, and no test suite boots them, so they drift from the image silently. Only `validate`'s `Image Runtime Contract` check and your own proof stand between a change here and an operator's broken deployment.
 
+The single and dual VPS examples are alternatives. Before changing backup or failover checks, trace the selected configuration to its consumer. Missing optional software is no failure. Report untested recovery explicitly. See [recovery design](../docs/ARCHITECTURE.md#backup-strategy).
+
 phase1 stays its own compose file rather than including `stacks/primary`: its monitoring is a different design — its own exporter query file (the Grafana dashboard needs those metrics), a dedicated `monitoring` login with database auto-discovery, and PgBouncer checking passwords against a generated `userlist.txt` instead of the stack's `auth_query`. An include would also split its settings across two `.env` files, because the stack's `env_file: .env` resolves in `stacks/primary/`. Merging the two means choosing one monitoring design for every stack first.
 
 - **Prove a change by booting it and connecting the way its consumers do**: from a sibling container on the compose network, over TCP, with a password — that is how pgbouncer, the exporters and a phase2 replica reach PostgreSQL. A query through `docker exec <postgres> psql` uses the container's Unix socket and proves nothing about them (the image listens on 127.0.0.1 unless `POSTGRES_BIND_IP` is set).

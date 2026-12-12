@@ -23,32 +23,13 @@ Review output for any failures or warnings.
 
 ## Backup & Restore
 
-### Hybrid Backup Strategy
+### Choose the recovery path
 
-**Daily Full Backup (Postgresus):**
-
-- Schedule: 02:00 AM UTC
-- Method: Logical backup via `pg_dump`
-- Storage: Hetzner S3
-- Retention: 7 days
-- Compression: zstd level 5
-- Encryption: AES-256-GCM
-
-**Incremental Backups (pgBackRest):**
-
-- Schedule: 08:00, 14:00, 20:00 UTC (3x/day)
-- Method: Block-level incremental
-- Storage: Separate Hetzner S3 bucket
-- Retention: 3 full + 7 differential
-- Compression: gzip (pgBackRest's default; `pgbackrest.conf.example` sets no `compress-type`)
-- Encryption: AES-256-CBC
-- Setup: phase1's `docker-compose.yml` wires no pgBackRest; set it up with [BACKUP-PGBACKREST.md](BACKUP-PGBACKREST.md) first
-
-**Result:** Max 6-hour data loss (RPO)
+Use the [method configured for this deployment](ARCHITECTURE.md#backup-strategy). The single-server example does not schedule backups. A Postgresus dump cannot supply a pgBackRest full backup. Check each repository and its own restore chain before relying on it.
 
 ### Restore from Postgresus (Full Backup)
 
-**When:** Restore from daily backup (up to 7 days ago)
+**When** Recover a logical dump retained by Postgresus. Check its timestamp and destination first.
 
 ```bash
 # 1. Access Postgresus UI
@@ -64,7 +45,7 @@ http://VPS_IP:3002
 #    - Overwrite existing database (DESTRUCTIVE)
 #    - Create new database (SAFE)
 
-# 6. Wait for completion (5-30 minutes)
+# 6. Check the restore result and errors.
 
 # 7. Verify restore
 docker exec postgres psql -U postgres -d RESTORED_DB -c "SELECT count(*) FROM your_critical_table;"
@@ -79,54 +60,11 @@ docker exec postgres psql -U postgres -d RESTORED_DB -c "SELECT count(*) FROM yo
 
 **When:** Point-in-time recovery or restore from incremental backup
 
-```bash
-# 1. Stop PostgreSQL
-docker stop postgres
-
-# 2. Backup current data directory
-docker run --rm -v aza-pg-stack_postgres_data:/data -v /tmp:/backup ubuntu \
-    tar czf /backup/postgres-data-backup-$(date +%Y%m%d%H%M%S).tar.gz /data
-
-# 3-6. pgBackRest runs inside the image, never on the host, and restore needs the server stopped, so it runs in a
-#      one-off container on the same data volume and settings: follow BACKUP-PGBACKREST.md "Restore"
-#      (latest state or --type=time point in time), then start PostgreSQL
-docker start postgres
-
-# 7. Verify recovery
-docker exec postgres psql -U postgres -c "SELECT pg_is_in_recovery();"
-# Should be 'f' (false) - not in recovery mode
-
-# 8. Test data
-docker exec postgres psql -U postgres -c "SELECT NOW();"
-```
-
-**Coolify Method:**
-
-- Go to postgres Service → click Stop button
-- Back up the data directory and run the restore from host SSH: a stopped service has no Terminal, and restore needs the server stopped
-- Go to Service → click Start button
-- Verify via Terminal tab: `psql -U postgres -c "SELECT pg_is_in_recovery();"`
+Use the [pgBackRest restore procedure](BACKUP-PGBACKREST.md#restore) with the selected repository, stanza and target volume. Verify the mount and preserve the original before overwriting any data. Run the restore in a one-off container with the target stopped. A stopped service has no Coolify terminal. Check the restored application data before routing writes.
 
 ### Manual Backup
 
-**Full logical backup:**
-
-```bash
-# Using pg_dump (included in container)
-docker exec postgres pg_dump -U postgres -Fc ${POSTGRES_DB:-main} > backup-$(date +%Y%m%d%H%M%S).dump
-
-# Compress
-gzip backup-*.dump
-
-# Upload to S3
-aws s3 cp backup-*.dump.gz s3://your-bucket/manual-backups/
-```
-
-**Coolify Method:**
-
-- Go to postgres Service → Terminal tab
-- Run: `pg_dump -U postgres -Fc ${POSTGRES_DB:-main} > /tmp/backup-$(date +%Y%m%d%H%M%S).dump`
-- Download backup file via Coolify's file browser or use Terminal to upload to S3
+For a full logical database dump, use [database backup](OPERATIONS.md#database-backup). Select the exact output file for any transfer. Preserve [the root key](PGSODIUM-SETUP.md#the-root-key) separately when required.
 
 **Incremental via pgBackRest:**
 
@@ -135,7 +73,7 @@ aws s3 cp backup-*.dump.gz s3://your-bucket/manual-backups/
 # Trigger manual incremental backup
 docker exec postgres pgbackrest --stanza=main backup --type=incr
 
-# Trigger manual full backup (weekly)
+# Trigger a full backup for this repository.
 docker exec postgres pgbackrest --stanza=main backup --type=full
 ```
 
@@ -146,36 +84,7 @@ docker exec postgres pgbackrest --stanza=main backup --type=full
 
 ### Backup Verification
 
-**Test restore monthly:**
-
-```bash
-# 1. Create test database
-docker exec postgres psql -U postgres -c "CREATE DATABASE restore_test;"
-
-# 2. Restore latest backup to test database
-# Via Postgresus: Select database → Restore to "restore_test"
-
-# 3. Verify data integrity
-docker exec -i postgres psql -U postgres -d restore_test <<EOF
-SELECT
-    schemaname,
-    tablename,
-    pg_size_pretty(pg_total_relation_size(schemaname||'.'||tablename)) AS size
-FROM pg_tables
-WHERE schemaname NOT IN ('pg_catalog', 'information_schema')
-ORDER BY pg_total_relation_size(schemaname||'.'||tablename) DESC
-LIMIT 10;
-EOF
-
-# 4. Clean up
-docker exec postgres psql -U postgres -c "DROP DATABASE restore_test;"
-```
-
-**Coolify Method:**
-
-- Go to postgres Service → Terminal tab
-- Run all commands directly in the terminal
-- Access Postgresus UI via Service → Domains for GUI restore
+Use a fresh isolated database for a dump or an isolated cluster and volume for a physical backup. Restore the selected point with the required keys. Check application reads, decryption, permissions, object references and the latest expected write. Record missing writes and elapsed time. A successful connection, table sizes or row counts alone cannot show what survived. Remove only the disposable target you created.
 
 ---
 
@@ -194,9 +103,8 @@ docker exec postgres psql -U postgres -c "DROP DATABASE restore_test;"
 **Steps:**
 
 ```bash
-# 1. Verify primary is actually down
-ping PRIMARY_VPS_IP
-ssh root@PRIMARY_VPS_IP  # Should fail
+# 1. Confirm independently that the old primary cannot accept writes or restart as a writer.
+# A network failure alone cannot establish this. Stop here if the old primary could still write.
 
 # 2. The VIP is down too: only a writable primary holds it, and the replica is still a standby
 ping 10.0.0.100  # no answer until step 6
@@ -215,17 +123,17 @@ docker exec postgres psql -U postgres -c \
 # 6. Promote replica to primary
 docker exec postgres pg_ctl promote
 
-# 7. Wait 10-30 seconds, verify promotion
+# 7. Verify promotion before routing writes.
 docker exec postgres psql -U postgres -c "SELECT pg_is_in_recovery();"
 # Should show 'f' (false - now primary)
-ip addr show eth0 | grep 10.0.0.100  # the VIP moves here within a few seconds
+ip addr show eth0 | grep 10.0.0.100
 
 # 8. Test write capability
 docker exec postgres psql -U postgres -d test_db -c \
     "INSERT INTO health_check (message) VALUES ('Failover at $(date)');"
 
 # 9. Monitor Grafana
-# - QPS should recover within 1-2 minutes
+# - Check client writes and traffic against the pre-failure workload.
 # - Connection count should normalize
 
 # 10. Document incident
@@ -234,19 +142,19 @@ Failover Event: $(date)
 Primary: PRIMARY_VPS_IP (failed)
 Replica promoted: REPLICA_VPS_IP
 Duration: X minutes
-Data loss: Estimated Y seconds of WAL
+Data loss: Compare acknowledged and recovered writes. Record any unknown interval.
 Verified by: $(whoami)
 EOF
 
 # 11. Notify team
 # Send Slack/email notification
 
-# 12. Plan primary rebuild (non-urgent, within 24h)
+# 12. Rebuild the old primary as a replica before rejoining it.
 ```
 
 **Coolify Method:**
 
-- Check replica postgres Service → Status indicator (should show running)
+- Confirm the old primary cannot write or resume writes. Check the replica service is running.
 - Go to replica postgres Service → Terminal tab
 - Run replication status checks: `psql -U postgres -c "SELECT pg_is_in_recovery();"`
 - Promote replica: `pg_ctl promote`
@@ -254,9 +162,7 @@ EOF
 - Monitor via Grafana (accessible through Coolify Domains)
 - Document incident in your preferred logging system
 
-**Expected Downtime:** 1-3 minutes
-
-**Data Loss:** 0-30 seconds (async replication lag)
+Measure interruption through the first successful client write. Asynchronous promotion may lose acknowledged writes. Lag at the last sample cannot bound that loss.
 
 ### Planned Failover
 
@@ -265,7 +171,7 @@ EOF
 ```bash
 # 1. Announce maintenance window (24h advance)
 
-# 2. Verify replication lag <1MB
+# 2. Pause writes, record the final primary WAL position and verify the intended standby has replayed it.
 docker exec postgres psql -U postgres -c \
     "SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn) AS lag_bytes \
      FROM pg_stat_replication;"
@@ -281,7 +187,7 @@ docker exec postgres pg_ctl promote
 docker exec postgres psql -U postgres -c "SELECT pg_is_in_recovery();"
 # Should be 'f' (false)
 
-# 6. Verify the VIP moved (within a few seconds of the promotion)
+# 6. Verify VIP ownership after promotion.
 ip addr show eth0 | grep 10.0.0.100
 
 # 7. Perform maintenance on old primary
@@ -296,17 +202,17 @@ ip addr show eth0 | grep 10.0.0.100
 **Coolify Method:**
 
 - Go to primary postgres Service → Terminal tab
-- Check replication lag: `psql -U postgres -c "SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn) AS lag_bytes FROM pg_stat_replication;"`
+- Pause writes and verify replay through the final primary WAL position on the intended standby: `psql -U postgres -c "SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn) AS lag_bytes FROM pg_stat_replication;"`
 - Stop the primary postgres Service
 - Switch to replica Service → Terminal tab
 - Promote: `pg_ctl promote`
 - Verify: `psql -U postgres -c "SELECT pg_is_in_recovery();"`
 
-**Expected Downtime:** 30-60 seconds (VIP migration + promotion)
+Verify writes through the client endpoint and record actual interruption.
 
 ### Rebuild Failed Primary
 
-**After failover, rebuild old primary as new replica:**
+Before reusing the old primary, reconcile any unique writes and preserve its original data. Use a fresh, empty target. Substitute the actual new volume name in the example and mount that same volume when starting the replica.
 
 ```bash
 # 1. SSH to old primary (now replica)
@@ -316,8 +222,7 @@ ssh root@OLD_PRIMARY_VPS_IP
 cd /opt/aza-pg-stack
 docker compose down
 
-# 3. Remove old data
-docker volume rm aza-pg-stack_postgres_data
+# 3. Confirm the target name below is unused and matches the replica Compose volume.
 
 # 4. Create fresh volume
 docker volume create aza-pg-stack_postgres_data
@@ -356,9 +261,7 @@ docker compose up -d
 
 **Coolify Method:**
 
-- SSH to old primary VPS for volume management (Coolify doesn't directly manage volumes)
-- Alternatively, use Coolify UI: Go to old primary Service → Stop service → delete volume via host SSH
-- Use Terminal tab for pg_basebackup and configuration steps
+- Keep the old service stopped. Use host SSH to prepare the new, empty volume and run pg_basebackup. Check that the service mounts the new volume before starting it.
 - Go to Service → Start button to bring services back up
 - Verify replication via Terminal tab: `psql -U postgres -c "SELECT pg_is_in_recovery();"`
 - Check new primary via its Service → Terminal tab: `psql -U postgres -c "SELECT * FROM pg_stat_replication;"`
@@ -736,18 +639,11 @@ docker exec postgres psql -U postgres -c \
 # Once the cause is fixed, a checkpoint recycles the segments no longer needed (pg_switch_wal frees nothing)
 docker exec postgres psql -U postgres -c "CHECKPOINT;"
 
-# Remove old backups from S3
+# Deleting remote backups cannot free space on the database host.
 
 # Vacuum databases: plain VACUUM only. VACUUM FULL rewrites each table and needs that much free space first
 docker exec postgres psql -U postgres -d ${POSTGRES_DB:-main} -c \
     "VACUUM;"
-
-# If emergency: discard WAL instead of archiving it. This breaks point-in-time recovery until the next full
-# backup. archive_mode itself only changes on restart; archive_command applies on reload
-docker exec -i postgres psql -U postgres <<EOF
-ALTER SYSTEM SET archive_command = '/bin/true';
-SELECT pg_reload_conf();
-EOF
 ```
 
 **Coolify Method:**
@@ -757,7 +653,7 @@ EOF
 - Find largest databases: `psql -U postgres` then run size query
 - Find what holds WAL and run `CHECKPOINT;` once fixed: run the pg_stat_archiver and pg_replication_slots queries above
 - Vacuum: `psql -U postgres -d ${POSTGRES_DB:-main} -c "VACUUM;"` (not VACUUM FULL: it needs free space)
-- Discard WAL in an emergency: run the archive_command ALTER SYSTEM above via Terminal tab
+- Preserve required WAL. If the archive cannot catch up before the disk fills, pause writes or make space. A command that returns success without archiving creates a recovery gap.
 
 ---
 
@@ -843,8 +739,7 @@ Configure these in Prometheus Alertmanager:
 ```bash
 # 1. Announce maintenance (24h advance)
 
-# 2. Take backup
-docker exec postgres pgbackrest --stanza=main backup --type=full
+# 2. Verify the backup and rollback required for this change using the configured method.
 
 # 3. Update packages
 apt update && apt upgrade -y
@@ -860,7 +755,7 @@ reboot
 
 **Coolify Method:**
 
-- Take backup: Go to postgres Service → Terminal tab → run `pgbackrest --stanza=main --type=full backup`
+- Verify the [configured recovery path](#backup-verification) and rollback before updating.
 - OS updates require host-level SSH access (Coolify runs on the host, not inside containers)
 - After reboot, check Service → Status indicator to ensure all services restarted
 - Verify: Go to Service → Terminal tab → run `./scripts/health-check.sh`
@@ -870,8 +765,7 @@ reboot
 ```bash
 # A minor upgrade keeps the same data directory; no pg_upgrade.
 
-# 1. Backup
-docker exec postgres pgbackrest --stanza=main backup --type=full
+# 1. Verify recovery with the configured method before replacing the image.
 
 # 2. Pull the new image (if you pin a tag or digest, update POSTGRES_IMAGE in .env first)
 docker compose pull postgres
@@ -887,7 +781,7 @@ docker exec postgres psql -U postgres -c "SELECT version();"
 
 **Coolify Method:**
 
-- Backup: Go to postgres Service → Terminal tab → `pgbackrest --stanza=main --type=full backup`
+- Verify the [configured recovery path](#backup-verification) and rollback before replacing the image.
 - Update image: Go to Service → Configuration → keep `ghcr.io/fluxo-kt/aza-pg:18`, or set the new tag or digest if you pin one
 - Restart: Click Restart button (Coolify will pull new image)
 - Verify: Go to Terminal tab → `psql -U postgres -c "SELECT version();"`

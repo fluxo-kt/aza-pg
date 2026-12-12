@@ -1,6 +1,6 @@
 # Phase 2: Dual VPS with Streaming Replication + Keepalived
 
-High availability setup with automatic VIP failover and manual database promotion.
+Optional two-server example. PostgreSQL promotion is manual. Only a writable primary qualifies for the virtual IP (VIP). Verify the old primary cannot accept writes before promoting the standby. See [recovery design](../../docs/ARCHITECTURE.md#backup-strategy).
 
 ## Architecture
 
@@ -129,8 +129,7 @@ cd /opt/aza-pg-stack-replica
 # Stop postgres if running
 docker stop postgres 2>/dev/null || true
 
-# Remove old data
-docker volume rm aza-pg-stack-replica_postgres_data || true
+# Preserve existing data. Confirm the target name below is unused and matches the replica Compose volume.
 
 # Create volume
 docker volume create aza-pg-stack-replica_postgres_data
@@ -178,7 +177,7 @@ systemctl enable --now keepalived
 Only a writable primary holds the VIP. The config's check fails on a standby and on a stopped server, and a node whose check fails gives the VIP up, so:
 
 - While the primary is down and the standby is not promoted, no node holds the VIP. Clients fail to connect instead of writing to a read-only standby.
-- Promoting the standby moves the VIP to it within a few seconds.
+- Verify the promoted primary holds the VIP before routing client writes.
 - Both nodes start as `BACKUP` with `nopreempt`: an old primary that comes back still writable does not take the VIP back. Rebuild it as a replica before starting its PostgreSQL again.
 
 **Verify the VIP is on the primary:**
@@ -189,6 +188,8 @@ ip addr show eth0 | grep 10.0.0.100
 ```
 
 ### 7. Test Failover
+
+Use a disposable pair for testing. Stopping Keepalived alone leaves PostgreSQL running.
 
 **The VIP never moves to a standby:**
 
@@ -203,7 +204,7 @@ ip addr show eth0 | grep 10.0.0.100   # prints nothing
 systemctl start keepalived
 ```
 
-**Database promotion (manual - for actual disaster):**
+**Manual promotion is a separate operation. First stop the old writer and prevent its return.**
 
 ```bash
 # On replica - promote to primary
@@ -211,7 +212,7 @@ docker exec postgres pg_ctl promote  # pg_ctl reads the container's $PGDATA
 
 # Verify promotion
 docker exec postgres psql -U postgres -c "SELECT pg_is_in_recovery();"
-# Should return 'f' (false); the VIP moves to this host within a few seconds
+# Expect 'f' (false). Verify VIP ownership and a client write separately.
 ```
 
 ## Files Required
@@ -307,7 +308,7 @@ grep virtual_router_id /etc/keepalived/keepalived.conf
 # The VIP follows the promotion. Then rebuild old primary as new replica:
 
 1. Stop old primary PostgreSQL
-2. Remove data volume
+2. Preserve any unique writes and verify recovery before replacing the old volume with an empty target.
 3. Run pg_basebackup -R from new primary (step 4; -R writes standby.signal and primary_conninfo)
 4. Start as replica
 ```

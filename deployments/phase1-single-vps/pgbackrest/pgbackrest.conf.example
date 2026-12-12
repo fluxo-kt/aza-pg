@@ -35,7 +35,7 @@ pg1-socket-path=/var/run/postgresql
 
 # INSTRUCTIONS:
 # 1. Replace YOUR_ACCESS_KEY, YOUR_SECRET_KEY, YOUR_ENCRYPTION_PASSWORD
-# 2. Create separate S3 bucket for pgBackRest (different from Postgresus)
+# 2. Select the bucket for this repository. This example does not need another backup service.
 # 3. pgBackRest ships in the image and runs inside the postgres container. Save this file as pgbackrest.conf and
 #    mount it there: under the postgres service in docker-compose.yml add
 #      volumes: ["./pgbackrest/pgbackrest.conf:/etc/pgbackrest/pgbackrest.conf:ro"]
@@ -48,10 +48,6 @@ pg1-socket-path=/var/run/postgresql
 # 6. Test: docker exec postgres pgbackrest --stanza=main check, then --type=full backup
 # Details and restore: docs/BACKUP-PGBACKREST.md
 #
-# HYBRID STRATEGY:
-# - Postgresus: Daily full backup at 02:00 (GUI, easy restore)
-# - pgBackRest: Incremental backups 3x/day (08:00, 14:00, 20:00)
-# - Result: Max 6-hour data loss (RPO), best of both worlds
-#
-# CRON SCHEDULE (add to crontab):
-# 0 8,14,20 * * * docker exec postgres pgbackrest --stanza=main --type=incr backup
+# Schedule full and incremental backups for this repository as needed. Verify archived WAL
+# and restore through the intended write. A dump from another tool cannot seed this chain.
+# See docs/BACKUP-PGBACKREST.md for example schedules. Use this deployment's container and stanza.

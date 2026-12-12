@@ -183,10 +183,8 @@ else
 fi
 echo ""
 
-# Check 10: Backup status (via Postgresus - manual check required)
-echo "10. Backup Status"
-check_warn "Check Postgresus UI manually: http://VPS_IP:3002"
-echo "   Last backup should be within 24 hours"
+# Compose has no single backup provider to query.
+echo "10. Backups not checked. Compare the selected job’s last recoverable write with the workload’s loss limit."
 echo ""
 
 # Check 11: Long-running queries
@@ -235,6 +233,5 @@ echo ""
 echo "Next actions:"
 echo "  - Review any warnings or failures above"
 echo "  - Check Grafana dashboard: http://VPS_IP:3000"
-echo "  - Check Postgresus backups: http://VPS_IP:3002"
 echo "  - Run './scripts/verify.sh' for comprehensive tests"
 exit "$status"

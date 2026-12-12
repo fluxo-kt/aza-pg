@@ -49,7 +49,7 @@ Check:
    whether a disabled entry needs an update.
    Mandatory interpretation:
    - Treat `sourceType: "git-ref"` rows exactly like tagged updates: compare `current` vs `latest`
-   - If any git-ref row has `latest: null`, stop and fix connectivity/parsing before proceeding
+   - If any row has `latest: null`, stop and resolve the source failure before proceeding. Keep known updates visible even when another lookup fails.
    - If any enabled row has `updateAvailable: true`, either update it now or document a concrete skip reason
    Verify candidate updates are true upgrades in the same release family:
    - Ignore mismatched tag-family noise (e.g., monorepo tags like `foo@X.Y.Z` vs plain `X.Y.Z`)

@@ -9,7 +9,7 @@ test("bunImage names the .tool-versions Bun", async () => {
   const toolVersions = await Bun.file(`${import.meta.dir}/../../.tool-versions`).text();
   const pinned = /^bun (\S+)$/m.exec(toolVersions)?.[1];
   expect(pinned).toBeDefined();
-  const tag = `oven/bun:${pinned}-alpine`;
+  const tag = `oven/bun:${pinned}-distroless`;
   const expected = `${tag}@sha256:`;
   if (!MANIFEST_METADATA.bunImage.startsWith(expected))
     throw new Error(

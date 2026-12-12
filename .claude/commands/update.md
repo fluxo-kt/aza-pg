@@ -71,7 +71,7 @@ Check:
    CI never runs that step, so a broken bump would otherwise surface only mid-release.
 
 4. **Companion images** — every container image the repo runs or tells operators to run (not in manifest!).
-   Pre-flight reports the upstream version and pinning files for every image. Read each image row, including
+   Pre-flight compares upstream versions and checks unchanged tags against the registry index digest. A tag can move between releases. For a changed digest, compare the two binaries’ revisions, apply §5.6 and test the new digest. Read each image row, including
    script and workflow pins such as test fixtures. For a missing `IMAGE_SOURCES` entry, add its upstream repository and use registry
    tags when published image tags differ from release tags. Re-run the checker and require a resolved tag
    for that image. Docs copying a companion pin are held to it by
@@ -171,7 +171,7 @@ Keep discovery read-only. `bun upgrade` installs a runtime immediately.
 
 If a new stable runtime is available, move every declaration of it together: `.tool-versions` (`bun X.Y.Z`),
 `package.json` `engines.bun` (`>=X.Y.Z`), and `MANIFEST_METADATA.bunImage` (the pg_net echo server,
-`oven/bun:X.Y.Z-alpine@<digest>` from `docker buildx imagetools inspect`; `bun-image-pin.test.ts` fails until it
+`oven/bun:X.Y.Z-distroless@<digest>` from `docker buildx imagetools inspect`; `bun-image-pin.test.ts` fails until it
 matches). Then `bun run generate`. Other Bun projects under `/opt/apps` move to the same version (global CLAUDE.md
 runtime alignment); remove superseded installs no running process uses (`ps -axo command | grep installs/bun/`).
 

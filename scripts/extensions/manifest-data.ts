@@ -17,13 +17,11 @@ export const MANIFEST_METADATA = {
   /** PostgreSQL version (e.g., "18.1") */
   pgVersion: "18.7",
   /**
-   * The pg_net test's echo server: oven/bun:<.tool-versions bun>-alpine at its multi-arch digest. Alpine avoids the
-   * Debian image's vulnerable zlib package (CVE-2026-85091). The tag is kept beside
-   * the digest so bun-image-pin.test.ts can fail when a Bun bump leaves it behind (the digest alone wins in Docker, so
-   * a stale one runs the old Bun silently). Re-resolve: `docker buildx imagetools inspect oven/bun:<version>-alpine`.
+   * The pg_net echo server needs only Bun. Use the distroless index to omit Alpine's BusyBox and OpenSSL
+   * packages. Check the tag against .tool-versions and the running binary against the tag in the suite.
    */
   bunImage:
-    "oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b",
+    "oven/bun:1.4.5-distroless@sha256:3a210956422ad81cf7532e1fc1f2eb9275d6ef4c2337a9d25d530f798e80726a",
   /**
    * Ship the major-upgrade machinery (previous-release symlinks, curl, tar, the upgrade step) in the released image.
    * Off while every data directory it can meet is this major's (minor releases): off, those parts have no consumer in

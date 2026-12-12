@@ -2,6 +2,12 @@
 
 Rules for code under `scripts/`. Root `AGENTS.md` applies too.
 
+**Before changing a suite or fixture:**
+
+- Establish ownership first. A supplied container is borrowed. Run destructive cases only in a disposable target you own. Prove a colliding user object survives success, failure and interruption. Never infer ownership from a name.
+- Identify the distinct failure each check catches. Delete assertions that repeat types, registration, implementation details or stronger behavior checks. Use the actual consumer to judge inputs. A local parser that disagrees with Docker can reject a valid image and approve an invalid one.
+- Exercise shipped defaults without installing or repairing missing prerequisites. Pin each runner variant explicitly and try a conflicting environment. Reuse the production configuration builder for overrides. Fail setup errors immediately and require the intended cause of a negative result, since a dead server also returns failure.
+
 **Bun APIs (ALWAYS prefer)**:
 
 - `Bun.file()`, `Bun.write()` over fs/promises

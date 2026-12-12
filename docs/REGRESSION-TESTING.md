@@ -160,21 +160,7 @@ bun scripts/test/test-extension-regression.ts --extensions=hll,pg_partman --gene
 bun scripts/test/test-extension-regression.ts --verbose
 ```
 
-### Test Locally
-
-```bash
-# Start container with test image
-docker run --name pg-test -d -e POSTGRES_PASSWORD=postgres aza-pg:pg18
-
-# Run one extension's SQL by hand (the files live in the repository, not the image)
-docker exec -i pg-test psql -X -U postgres < tests/regression/extensions/hll/sql/basic.sql
-
-# Or run the suite against the already-running container
-bun scripts/test/test-extension-regression.ts --container=pg-test --extensions=hll --verbose
-
-# Cleanup
-docker rm -f -v pg-test
-```
+For one extension, run `bun scripts/test/test-extension-regression.ts --extensions=hll --verbose`. Let the suite start and remove its own server. Reserve `--container` for an already initialized, disposable test server. The SQL files create and drop named objects in `postgres`, and the mode cannot change a running server's preload list.
 
 ### Common Issues
 

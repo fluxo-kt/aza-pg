@@ -1,6 +1,6 @@
 # Testing Guide
 
-Comprehensive guide for testing PostgreSQL extensions in aza-pg, covering critical patterns, common pitfalls, functional testing strategies, and coverage metrics.
+Start with the failure an operator would notice. Reuse an existing suite unless the case needs a different environment.
 
 ## Table of Contents
 
@@ -126,15 +126,11 @@ bun scripts/test/test-extension-regression.ts --generate-expected --extensions=h
 ```bash
 bun scripts/test/test-extension-regression.ts                              # every enabled directory
 bun scripts/test/test-extension-regression.ts --extensions=hll,pg_partman # some of them
-bun scripts/test/test-extension-regression.ts --container=my-postgres      # an existing container
 ```
 
-**Test Design Principles:**
+Use disposable containers for SQL regression. The scripts create and drop named objects in `postgres`. Keep inputs deterministic and compare meaningful results. A fixture must never repair missing image defaults.
 
-1. **Simplicity**: Each test is < 50 lines of SQL, focuses on core functionality
-2. **Determinism**: No random values, timestamps use fixed dates, outputs are predictable
-3. **Self-contained**: Tests create and clean up their own data
-4. **Basic coverage**: Tests verify extension works, not comprehensive feature coverage
+For PGMQ, prefer `bun scripts/test-all.ts scripts/test/test-pgmq-functional.ts`. Direct `--container=NAME` runs require a test server where the postgres role can create and drop a private database and install the extensions. A hard kill can leave that database behind. Verify ownership before removing anything.
 
 **Adding New Extension Tests:**
 
@@ -471,7 +467,7 @@ bun scripts/test-all.ts scripts/test/test-pgflow.ts   # one suite (bun:test suit
 | `features`   | auto-config, backup/restore, pgflow and its upgrade command, pg_cron, error handling                                        |
 | `regression` | each enabled extension's SQL against its expected output, and extension interactions, also with the optional preloads added |
 
-Suites run in parallel up to the CPU count, each in its own process with its own containers, volumes, networks and ports, so order and neighbours must not matter (`--shuffle` checks that). Each suite's full output is printed when it finishes; any failed suite makes the run exit 1.
+The runner sizes parallelism from Docker's CPUs. Each suite owns its process and resources. Use `--shuffle` to expose order dependencies. The runner reports each result on completion and exits nonzero on failure.
 
 ### Adding a Test
 

@@ -2,7 +2,9 @@
 
 **PG 18 container**: Auto-tuned config, comprehensive extensions, SHA-pinned dependencies, Bun/TS-first tooling, Compose-only deployment, digest-based releases.
 
-Before an update, read [.claude/commands/update.md](.claude/commands/update.md) and close its full matrix. Fix missing, wrong or hidden guidance BEFORE the affected work. Put the trigger, act, reason and proof where the next agent needs them.
+**Before edits, retries or tuning**, identify the operator outcome, data at risk and what would disprove success. Correct missing or misleading instructions in the nearest auto-loaded guide and the durable contract first, then reorder dependent work in the procedure, then change code. Remove superseded directions from every entry point. Keep open tasks in the roadmap and lasting constraints at the decision they govern.
+
+For updates, close the full [.claude/commands/update.md](.claude/commands/update.md) matrix. Check [major compatibility](docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility) before changing pins.
 
 • **Bun-First**: All scripts use Bun TypeScript. Prefer Bun APIs to usuals from Node.js when possible and reasonable. See Development Standards below. **But NO Bun in the final images**. And DO NOT USE bunx, `bun x`, npm, npx, pnpm, pnpx, yarn or corepack — NEVER!! (`.claude/settings.json` denies each; run a `package.json` script or `./node_modules/.bin/<tool>` instead)
 • **TS-First**: YAML workflows are orchestration only — all logic, verification, and diagnostics belong in TypeScript scripts that can be tested locally. Nix files (`flake.nix`, `nix/`) build what the manifest declares and stay as simple as possible — logic and nuances belong in TypeScript scripts.
@@ -12,7 +14,7 @@ Before an update, read [.claude/commands/update.md](.claude/commands/update.md) 
 - **Before recommending backups, replicas or failover**, apply [recovery design](docs/ARCHITECTURE.md#backup-strategy). Distinguish what ships, what the deployment enables and what a restore proved. Never turn examples into required services, budgets or loss guarantees. Check setup output and runbooks as well as Compose.
 
 - **Run affected local checks before each focused commit; commit before long verification, then repair any failure in a follow-up commit. Finish every edit a long run reads (build inputs, entrypoint, suites) BEFORE starting it: an edit landing after the start voids that run and costs another full round. A defect found while a run is going is fixed now anyway: the run is then void, and keeping a known defect to save a run is never an option. Complete the full update procedure's committed-code gate before presenting the update.**
-- **Before changing code or rerunning a check, fix any guidance that missed the decision in the nearest auto-loaded `AGENTS.md`, then fix its procedure.** Name the failure each probe can distinguish and what its result changes. Reuse evidence when inputs and decision match. Run the full committed gate.
+- **Prioritize data safety and broken behavior, then unreliable evidence, then measured cost.** Before each probe name the result that changes the decision. Reuse valid evidence on unchanged inputs. A known-broken check cannot clear a gate. Repair it before relying on it or remove it when stronger coverage makes it redundant. Keep uncovered release risks blocking.
 - **A pin, override or setting changed only when the running artifact reports the new value.** Read it back from what runs (the binary's `--version`, `nix derivation show` references, `pg_settings`), never from the edit or a green build: a Docker volume filled by an older image keeps its binaries, and `overrideAttrs` cannot replace a value a nixpkgs recipe takes as a call argument, while every check stays green.
 - **A warning on the release candidate is this round's defect.** Fix the code or the check that raises it, never let it repeat: a check that warns on every run (e.g. one measuring a loader stub instead of the library) teaches readers to skip it, so the run where it means something goes unread.
 - **A sentence saying how a tool, shell, kernel or service behaves (comment, doc, ROADMAP, commit body) is written only after a probe showed it, on both sides when the code chooses between them.** A reason reads as explanation, not claim, so it escapes the checks claims get; a wrong one keeps bad code alive or files a fake defect. A number proves an effect; prove its cause by changing it. No probe yet: run it, or open the sentence with `Unmeasured:`.
@@ -37,28 +39,9 @@ Before an update, read [.claude/commands/update.md](.claude/commands/update.md) 
 - **Local builds and checks run under CI's conditions** (Nix sandbox in `scripts/nix/nix.ts`): a local pass under looser conditions proves nothing about CI. The sandbox matches; the host does not: a CI runner is fresh Linux (a checkout owned by the runner's uid, empty test volumes, caches restored when available, checks started in parallel), while a Mac reuses warm Docker volumes and Docker Desktop shows bind mounts as root-owned. A Mac pass therefore never proves a change to how scripts start Nix, containers or tools: for each workflow job that runs the changed script, name the path it takes there (CI jobs run native Nix via `setup-nix`; `nix.ts` refuses its Mac container fallback under `CI=true`), prove local behaviour from an empty volume with concurrent callers, and call it done only when the next CI run is green with comparable job durations (`gh run view <id> --json jobs`) matching the run before, or the difference explained by observed work and conditions. Use [the cache guide](docs/BUILD.md#image-build-cache) before attributing one. A job that suddenly needs a higher `timeout-minutes` is a regression to explain, never a knob to turn
 - **Everything we build compiles as optimally as we can control.** The floor is upstream's own release build: a packaging default below it is a defect to fix on the entry (nixpkgs' Meson hook passes `--buildtype=plain`, which drops upstream's release level and any flags upstream adds only there; a Makefile's `-O0`). Read what a build type means from the build system itself (Meson `release` = optimization 3; the configure summary prints `optimization : N`), never from memory. C code uses upstream's own release level (PostgreSQL and PGXS extensions `-O2`; pgBackRest and CMake `Release` builds `-O3`), because that is the build upstream tests: a miscompile at an untested level is a silent wrong result, which costs more than the speed. A component moves to `-O3` only when it measures faster on this workload and passes the full suite at `-O3`; record the measurement at the setting. `-march=native` stays forbidden: the image must run on any CPU meeting the baseline in `flake.nix` (x86-64-v3, Armv8.2-A with dot product), which the entrypoint checks at start
 - **Data directories made by older images are migrated at the first start on a new image, before clients connect** (entrypoint block above `_main`): an image change must never leave a database failing or silently wrong. This includes every PostgreSQL major change, with no operator step (see `docker/postgres/major-upgrade.sh`). Designing and building that upgrade, including what it runs inside the image, is the maintaining agent's job, never a question for Art. Every migration step keeps state the operator changed (a paused or re-timed job, a setting, a grant): a step re-applied on every upgrade carries definitions only, and one-time effects (scheduling, seeding) run once, where upstream runs them. Every installed extension whose shipped version changed is brought up to it there (`ALTER EXTENSION … UPDATE`; with no upstream update path, recreated when it owns no tables), and one the image no longer ships is dropped when its own tables are empty, so a CHANGELOG never tells operators to run extension updates. Only proven-safe steps run unattended (e.g. a bare collation version refresh only between glibc versions `scripts/nix/compare-en-us-order.ts` measured to sort en_US the same; any other glibc change rebuilds the libc-collated indexes first); anything unrepairable stops the container naming the fix
-- **A check runs in the lane only if it fits the lane's budget and guards something a routine change can break**; evidence for a rare event is gathered in that event's `/update` step, not paid on every run
+- **Keep a routine check only for a material failure a normal change can introduce and other checks could miss.** Gather one-off evidence when its trigger occurs. Local target/warning/ceiling in seconds for unit cases 0.3/1/5, fast lanes 3/20/30, hooks 1/10/20 and complete routine lanes 30/240/300. Preserve 8–15× headroom in CI. Redesign overruns without weakening isolation, coverage or cleanup.
 
-## AI Agent Knowledge Updates (Post-Training Facts)
-
-**Critical context for AI agents with training cutoffs before 2025:**
-
-### PostgreSQL Timeline
-
-| Fact                      | Detail                                                                  |
-| ------------------------- | ----------------------------------------------------------------------- |
-| PostgreSQL 18 is RELEASED | GA Sep 25, 2025; the shipped minor is `pgVersion` in `manifest-data.ts` |
-
-### Extension Compatibility (PG18)
-
-| Extension        | Status                                                 |
-| ---------------- | ------------------------------------------------------ |
-| `pg_plan_filter` | v1.0.0 supports PG18; preload library is `plan_filter` |
-| `citus`          | FAILS TO BUILD                                         |
-| `periods`        | OBSOLETE - now in PG18 core                            |
-| `pgrx`           | Requires Rust 1.88.0+ (v0.16.1)                        |
-
-### Version String Formats
+## Version String Formats
 
 Manifests of Debian-built releases (read them for a changelog's old versions) carry apt versions:
 

@@ -10,144 +10,42 @@ Guide for upgrading PostgreSQL major versions, extensions, and handling breaking
 - [Breaking Changes](#breaking-changes)
 - [Rollback Procedures](#rollback-procedures)
 
-## Important: Codebase vs Runtime
-
-This guide covers **runtime upgrade procedures** (upgrading a running production database).
-
-**Before upgrading production**, ensure the codebase declares the target version:
-
-```bash
-# Check current PostgreSQL version in codebase
-grep pgVersion scripts/extensions/manifest-data.ts
-```
-
-**If version needs updating**: See [VERSION-MANAGEMENT.md](VERSION-MANAGEMENT.md#procedure-1-update-nixpkgs-and-postgresql) to update version declarations in the codebase, regenerate, and rebuild the image.
-
-**Then return here** to upgrade the running database.
-
----
+Use published image digests. Source changes belong in [version management](VERSION-MANAGEMENT.md). A tag or a successful fresh start does not demonstrate upgrade support.
 
 ## PostgreSQL Major Version Upgrades
 
 ### Prerequisites
 
 1. **Full backup** of all databases, plus a private copy of the pgsodium root key (`$PGDATA/pgsodium_root.key`, or the file `PGSODIUM_KEY_FILE` names): a dump does not carry it, and Vault secrets restored from one decrypt only under it ([PGSODIUM-SETUP.md](PGSODIUM-SETUP.md))
-2. **Test upgrade** on development/staging environment first
-3. **Verify extension compatibility** with new Postgres version
-4. **Plan downtime window** (typically 5-30 minutes depending on database size)
+2. Restore to a separate volume. Verify roles, data, Vault decryption and application queries before relying on the backup.
+3. Check release notes for the exact source and target, required intermediate releases and [extension compatibility](VERSION-MANAGEMENT.md#major-postgresql-compatibility). Rehearse on an isolated copy with the same mount layout. Record disk usage and downtime.
+4. Save the original image digest, Compose configuration and volume mapping. Stop application writes and background writers, take a final recoverable backup and stop replicas before changing the primary.
 
-### Upgrade Path: PostgreSQL 18 → 19 (Example)
+### Upgrade the primary
 
-#### Step 1: Update Version in Manifest
-
-Edit `scripts/extensions/manifest-data.ts` and update:
-
-```typescript
-// flake.nix builds nixpkgs' postgresql_<major of pgVersion> and refuses to build unless
-// pgVersion equals that package's version, so set it to the one nixpkgs (flake.lock) ships:
-export const MANIFEST_METADATA = {
-  pgVersion: "19.0", // Changed from 18.x
-  ...
-};
-```
-
-#### Step 2: Verify Extension Compatibility
-
-Check each extension supports PostgreSQL 19:
-
-- pgvector: https://github.com/pgvector/pgvector/releases
-- pg_cron: https://github.com/citusdata/pg_cron/releases
-- pgAudit: https://github.com/pgaudit/pgaudit/releases
-
-Update `scripts/extensions/manifest-data.ts` with compatible versions.
-
-#### Step 3: Regenerate and Build
+For a release that explicitly supports automatic upgrade from your source major, set `POSTGRES_IMAGE` to the target digest. Keep the existing volume and confirm the resolved mounts before starting. Keep clients fenced until verification.
 
 ```bash
-# Regenerate the manifest flake.nix reads
-bun run generate
-
-# Build the image (tagged aza-pg:pg<major of pgVersion>)
-bun run build
-
-# Verify PostgreSQL version
-docker run --rm aza-pg:pg19 postgres --version
-```
-
-#### Step 4: Test Locally
-
-```bash
-# Deploy test instance
-cd stacks/single
-cp .env.example .env
-# Edit POSTGRES_IMAGE=aza-pg:pg19
-docker compose up -d
-
-# Verify extensions load
-docker compose exec postgres psql -U postgres -c "\dx"
-```
-
-#### Step 5: Perform pg_upgrade (Production)
-
-**Option A: Automatic upgrade at start** (recommended)
-
-Point `POSTGRES_IMAGE` at the new major's release and start the stack on the same data volume:
-
-```bash
-docker compose pull && docker compose up -d
+docker compose pull postgres && docker compose up -d --no-deps postgres
 docker compose logs -f postgres   # [MAJOR-UPGRADE] and [AUTO-CONFIG] lines report each step
 ```
 
-The entrypoint finds the previous major's cluster (`/var/lib/postgresql/18/docker`) beside an empty PGDATA and upgrades it before any client connects:
+The entrypoint looks for the previous cluster beside an empty target data directory. It obtains the pinned server layers and runs `pg_upgrade` before admitting clients.
 
-- It downloads the previous release's server from its registry (digest-checked, removed when done) and runs `pg_upgrade`, with `--clone` where the filesystem supports reflinks, else `--link` when both directories share a filesystem (neither copies data files, so its time does not grow with the data), else `--copy` (PGDATA on its own mount: slower, needs the space).
-- It carries everything else in the old data directory: `pg_hba.conf`, `ALTER SYSTEM` settings, the pgsodium root key, TLS files.
+- Check the logged transfer mode. The script prefers `--clone` on filesystems supporting reflinks, then `--link` on the same filesystem, otherwise `--copy`. Allow space for a full copy when needed.
+- Check carried files such as `pg_hba.conf`, `ALTER SYSTEM` settings, the pgsodium root key and TLS files. Verify external mounts separately.
 - Its first-start migration then updates every extension, analyses statistics `pg_upgrade` does not carry, and runs `pgbackrest stanza-upgrade` for each configured stanza. The repository must be reachable. Unmeasured: the stanza's next backup is expected to be a full one.
-- On any failure the container stops and the old cluster is left as it was: the previous image still starts on it.
-
-The old cluster stays in the volume (the log names it). With `--clone` or `--copy` it is a complete rollback: start the previous image with `PGDATA` set to it. Once it has run, this image refuses to start on the upgraded PGDATA, since each may then hold writes the other lacks: delete PGDATA to upgrade the old cluster again (losing writes made in PGDATA since the upgrade), or delete the old cluster to keep PGDATA. With `--link` it is unusable once the new server has started. Delete it when you no longer need it.
+- If startup fails, keep the logs and both directories. Follow [rollback procedures](#rollback-procedures) before starting either image.
 
 The container stops instead of upgrading, naming the reason, for a **replica** (upgrade the primary, then re-clone the replica from it) and on an image that does not carry the upgrade, for a cluster of a major other than the one the image upgrades from, and beside a cluster of a newer major (run the image that made it; this image only serves its own PGDATA beside one, as a rollback from that upgrade).
 
-**Option B: Backup → Restore** (slower, safer)
+### Logical migration
 
-```bash
-# Backup from old version
-bun scripts/tools/backup-postgres.ts postgres backup-pg18.sql.gz
+If the release lacks an automatic path, restore a tested logical export into a **separate empty volume**. Preserve the source. Restore roles and all databases, account for extension-specific restore procedures and supply the original [pgsodium key](PGSODIUM-SETUP.md) before first startup. A single database dump cannot restore the entire cluster.
 
-# Copy the pgsodium root key out first: it lives in the data volume, the dump does not carry it, and Vault
-# secrets in the dump decrypt only under it (docs/PGSODIUM-SETUP.md)
-(umask 077; docker compose exec -T -u postgres postgres sh -c 'cat "$PGDATA/pgsodium_root.key"' > pgsodium_root.key)
+### Verify before reopening traffic
 
-# Deploy new version with fresh data directory; set PGSODIUM_KEY_FILE in .env to the copy, mounted into the
-# container, before this first start
-docker compose down
-docker volume rm postgres_data # or your POSTGRES_DATA_VOLUME
-docker compose up -d
-
-# Wait for Postgres ready
-bun scripts/test/wait-for-postgres.ts
-
-# Restore backup
-bun scripts/tools/restore-postgres.ts backup-pg18.sql.gz postgres
-```
-
-#### Step 6: Extension Versions
-
-Nothing to run: the first start on a new image updates every extension created in each database to the version the image ships, before clients connect (see "Major Extension Updates" below).
-
-#### Step 7: Verify and Optimize
-
-```sql
--- Analyze all databases
-VACUUM ANALYZE;
-
--- Check for outdated statistics
-SELECT * FROM pg_stat_database WHERE stats_reset < NOW() - INTERVAL '7 days';
-
--- Verify replication (if using replicas)
-SELECT * FROM pg_stat_replication;
-```
+Check the running server version, installed extensions in each database, critical queries, operator settings, scheduled jobs and Vault decryption. Re-clone physical replicas from the upgraded primary and verify streaming and replay. Confirm backups work on the new major before retiring the previous recovery path.
 
 ## Updating the Image (Same PostgreSQL Major)
 
@@ -163,43 +61,10 @@ A newer image starts on your existing data volume and brings the extensions insi
 
 ## Extension Updates
 
-> **Note:** This section covers upgrading extensions in a **running database**.
->
-> To update the extension **version declared in the codebase** (before building a new image), see:
->
-> - [VERSION-MANAGEMENT.md - Procedure 2](VERSION-MANAGEMENT.md#procedure-2-update-an-extension-git-tag) (Procedure 3 for cargo-pgrx extensions)
+For source pins see [version management](VERSION-MANAGEMENT.md). For a running database follow [same-major deployment](#updating-the-image-same-postgresql-major) and check the installed versions in each database.
 
-### Minor Version Updates (e.g., pgvector 0.8.1 → 0.8.2)
-
-#### Steps 1–2: Update the Manifest
-
-Change the version in `scripts/extensions/manifest-data.ts` and run `bun run generate`, following [VERSION-MANAGEMENT.md](VERSION-MANAGEMENT.md) (Procedure 2; Procedure 3 for cargo-pgrx extensions).
-
-#### Step 3: Rebuild and Test
-
-```bash
-bun run build
-
-# Test in development
-cd stacks/single
-docker compose down
-docker compose up -d
-
-# Verify extension version
-docker compose exec postgres psql -U postgres -c "SELECT extname, extversion FROM pg_extension WHERE extname = 'vector';"
-```
-
-#### Step 4: Apply to Production
-
-```bash
-# Deploy new image: set POSTGRES_IMAGE in .env to a versioned tag (e.g. 18.6-<timestamp>) or digest
-docker compose pull postgres
-
-# Rolling update (one instance at a time)
-docker compose up -d --no-deps postgres
-
-# Verify
-docker compose exec postgres psql -U postgres -c "\dx vector"
+```sql
+SELECT extname, extversion FROM pg_extension ORDER BY extname;
 ```
 
 ### Major Extension Updates (Breaking Changes)
@@ -230,43 +95,11 @@ docker compose exec postgres postgres -C <parameter-name>
 
 ## Rollback Procedures
 
-### Immediate Rollback (Within 1 Hour)
+Stop writes, preserve both clusters and record the transfer mode and whether the target server started. Elapsed time cannot determine whether the old cluster is safe.
 
-```bash
-# Stop new version
-docker compose down
-
-# Restore old image
-docker compose up -d  # Using old tag/digest
-
-# Restore backup if data corrupted
-bun scripts/tools/restore-postgres.ts backup-pre-upgrade.sql.gz postgres
-```
-
-### Delayed Rollback (After pg_upgrade)
-
-**WARNING:** pg_upgrade is one-way. Rollback requires restore from backup.
-
-```bash
-# Deploy old version
-docker pull ghcr.io/fluxo-kt/aza-pg:18
-
-# Start it on a new, empty data volume: in .env set POSTGRES_IMAGE to the 18 image, POSTGRES_DATA_VOLUME to a new
-# name (e.g. postgres_data_rollback) and PGSODIUM_KEY_FILE to the key copy taken before the upgrade, then
-docker compose up -d
-
-# Restore backup
-bun scripts/tools/restore-postgres.ts backup-pre-upgrade.sql.gz postgres
-```
-
-## Best Practices
-
-1. **Test upgrades** on development environment first
-2. **Backup before every major change** (automated + manual verification)
-3. **Monitor logs** during and after upgrade for errors
-4. **Staged rollout** for production (upgrade replicas first, verify, then primary)
-5. **Keep old backups** for at least 30 days after upgrade
-6. **Document custom changes** in your own UPGRADE_NOTES.md
+- **Link mode:** after the new server starts, shared files can have changed even before clients connect. Never restart the old cluster. Restore the verified backup to a separate volume using the original digest and key. Before first target startup, reuse the old directory only after confirming the upgrade script restored it. See [PostgreSQL recovery rules](https://www.postgresql.org/docs/18/pgupgrade.html) (read 2026-12-12).
+- **Clone or copy:** an intact old cluster can be started with the original image and its original data path after stopping the target. It lacks later writes. If either side accepted writes, reconcile them before switching traffic. Never remove a directory to bypass a divergence warning.
+- **Unknown state or incompatible in-place extension changes:** recover on a separate volume from the verified backup. Confirm data, keys and application behavior before switching over.
 
 ## Troubleshooting
 
@@ -279,8 +112,8 @@ SELECT * FROM pg_available_extensions WHERE name = 'vector';
 -- Check shared_preload_libraries
 SHOW shared_preload_libraries;
 
--- Reload config (if changed without restart)
-SELECT pg_reload_conf();
+-- A preload change requires a restart. Check for pending changes.
+SELECT name FROM pg_settings WHERE pending_restart;
 ```
 
 ### Replication Issues After Upgrade
@@ -295,23 +128,10 @@ SELECT version();  -- Run on both primary and replica
 
 ### Performance Regression
 
-```sql
--- Update table statistics
-ANALYZE VERBOSE;
-
--- Check for bloat
-SELECT schemaname, tablename,
-       pg_size_pretty(pg_total_relation_size(schemaname||'.'||tablename)) AS size
-FROM pg_tables
-ORDER BY pg_total_relation_size(schemaname||'.'||tablename) DESC
-LIMIT 20;
-
--- VACUUM FULL if needed (requires downtime)
-VACUUM FULL ANALYZE;
-```
+Compare affected query plans and table statistics before choosing maintenance. Refresh stale statistics in the affected database. Table size alone does not establish bloat.
 
 ## Resources
 
 - [PostgreSQL Upgrade Documentation](https://www.postgresql.org/docs/current/upgrading.html)
 - [pg_upgrade Documentation](https://www.postgresql.org/docs/current/pgupgrade.html)
-- [Extension Compatibility Matrix](https://www.postgresql.org/support/versioning/)
+- [PostgreSQL version support](https://www.postgresql.org/support/versioning/)

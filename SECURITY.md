@@ -37,10 +37,4 @@ This image implements the following security best practices:
 
 ## Security Scanning
 
-All images undergo automated security scanning:
-
-- **Dockle**: Best practices and CIS benchmark compliance
-- **Trivy**: CVE vulnerability scanning
-- **GitHub Security**: SARIF reports uploaded to Security tab
-
-The CI pipeline blocks releases with fixable CRITICAL/HIGH vulnerabilities that Trivy finds. Trivy finds language packages only (Rust crates compiled into extensions, bundled JavaScript): a Nix image has no package database for it to read, so the C libraries and binaries go unscanned until the CVE judging on the ROADMAP lands.
+Release checks use Vulnix for the Nix runtime closure and Trivy for language packages and secrets. Trivy blocks fixable HIGH and CRITICAL vulnerabilities, HIGH and CRITICAL secrets, and scan failures. Dockle checks image best practices. A SARIF upload reports results and cannot replace a blocking scan. See [scanner scope and exceptions](docs/TOOLING.md#image-security-scanners).

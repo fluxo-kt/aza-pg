@@ -23,6 +23,7 @@ Development tooling, test infrastructure, and CI/CD changes are noted briefly if
 
 ### Changed
 
+- **Groonga 16.1.4 → 16.1.5** prevents large indexes from overwriting an in-use buffer segment beyond 65,536 segments. It also corrects segment statistics in `check` and MessagePack output for index columns.
 - **pgroonga 4.1.0 → 4.1.1** adds the superuser setting `pgroonga.enable_plugins` to restrict the index `plugins` option. It improves generic-plan costing for plain comparisons and supports `pg_rewind` with its WAL resource manager. It fixes crashes, hangs, shutdown delays, interrupted rebuilds, WAL growth and recovery for crash-safe or replicated indexes, and invalid index-name reads in keyword extraction.
 - **plpgsql_check 2.11.1 → 2.12.1** keeps the executor's cached plans intact, checks dynamic SQL before execution, and extends injection checks to `COALESCE`, `CASE`, `NULLIF`, `GREATEST`, and `LEAST`. Passive checks roll back pragma-created objects and accept transaction control in inline code blocks. The profiler exposes branch coverage through `plpgsql_profiler_function_branches_tb` and reports raised errors as `int8[]`. Diagnostics point to malformed format strings, pragmas and options more accurately.
 - **timescaledb_toolkit 1.29.0 → 1.30.0** adopts pgrx 0.19.5 and adds `toolkit_experimental.get_toolkit_git_commit()`.
@@ -42,6 +43,9 @@ Development tooling, test infrastructure, and CI/CD changes are noted briefly if
 
 ### Compose deployments
 
+- **Phase 1 verification** runs table operations in a temporary schema and uses read-only pgbench queries to protect application tables. The daily check returns a failure status on errors. Both scripts check the application pool through PgBouncer’s admin database and require connected exporters.
+- **Phase 1 monitoring** uses the provisioned Prometheus datasource and waits for its plugin on first Grafana startup, which requires outbound access. The dashboard reads current PgBouncer counters, weights query time by query count, counts database size once, and reports active sessions, exclusive locks and index scans even when some tables have no indexes.
+- **Prometheus 3.16.0 → 3.17.0** in the Phase 1 example fixes an open redirect at `/graph` and updates Go and `x/net` for security fixes. It prevents sample loss during WAL replay for recreated and concurrently added series, corrects out-of-order handling after restart, and fixes duplicate sample statistics and overlapping compactions. It also updates scrape metadata handling, the query editor and PromQL support for dotted and Unicode names and bitwise operations.
 - **Phase 1 setup prepares credentials before starting dependent services.** Compose waits for the image healthcheck to accept the final PostgreSQL server, then setup creates the monitoring login and writes PgBouncer's credentials. An unhealthy pooler now fails setup.
 - **The Phase 1 PostgreSQL exporter accepts base64 monitoring passwords containing `/`.** Compose passes the password outside the connection URI.
 - **Grafana 13.3.2 → 13.4.0-distroless-slim** in `deployments/phase1-single-vps` fixes CVE-2026-88965 and adds an optional series limit for the Prometheus datasource. The slim image omits bundled add-on plugins and shell utilities. If you use an add-on plugin, declare it with `GF_PLUGINS_PREINSTALL`.

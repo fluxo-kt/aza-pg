@@ -458,16 +458,11 @@ Login:
 
 **6.3 Datasource and dashboard**
 
-Nothing to add by hand: `grafana/provisioning/` provisions the `Prometheus` datasource (`http://prometheus:9090`) and the "PostgreSQL Overview" dashboard.
+Open **PostgreSQL + PgBouncer Overview** in Grafana. The slim image needs outbound access to install the Prometheus plugin on first start. The files under `grafana/provisioning/` connect the dashboard to the `Prometheus` datasource (`http://prometheus:9090`).
 
 **6.4 Verify metrics**
 
-Check dashboard shows:
-
-- PostgreSQL version: 18.x
-- Uptime: >0
-- Connections: 1-5 (just monitoring)
-- QPS: 0-10 (background queries)
+Check that PostgreSQL Status and PgBouncer Status are up and Uptime increases. Send queries through PgBouncer and check Queries/sec and Avg Query Time after at least two scrapes. Average query time needs traffic in the selected window.
 
 ---
 
@@ -695,17 +690,13 @@ EOF
 **10.3 Load test with pgbench**
 
 ```bash
-# Initialize pgbench
-pgbench -U postgres -i -s 10 main
-
-# Run benchmark (1 minute, 10 clients)
-pgbench -U postgres -c 10 -j 2 -T 60 main
+# Use a read-only workload on the application database. Initializing pgbench can replace existing tables.
+docker exec -i postgres pgbench -n -f - -U postgres -c 4 -j 2 -T 10 main <<'SQL'
+SELECT 1;
+SQL
 ```
 
-**Expected results (CPX31 with NVMe):**
-
-- TPS: 2000-5000 (transactions per second)
-- Latency: <5ms average
+Compare transaction counts, latency and errors under the same load. For the built-in read/write workload, initialize pgbench only in a new disposable database.
 
 **10.4 Monitor resource usage**
 

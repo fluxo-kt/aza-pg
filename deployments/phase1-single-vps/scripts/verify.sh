@@ -25,12 +25,12 @@ test_section() {
 
 test_pass() {
     echo -e "${GREEN}✓${NC} $1"
-    ((TESTS_PASSED++))
+    ((++TESTS_PASSED))
 }
 
 test_fail() {
     echo -e "${RED}✗${NC} $1"
-    ((TESTS_FAILED++))
+    ((++TESTS_FAILED))
 }
 
 test_warn() {
@@ -38,7 +38,11 @@ test_warn() {
 }
 
 cd "$DEPLOY_DIR"
-source "$DEPLOY_DIR/.env" 2>/dev/null || true
+source "$DEPLOY_DIR/.env"
+db=${POSTGRES_DB:-main}
+admin=${POSTGRES_USER:-postgres}
+sql() { docker exec postgres psql -X -v ON_ERROR_STOP=1 -U "$admin" -d "$db" -Atq -c "$1"; }
+pool() { docker exec pgbouncer psql -X -v ON_ERROR_STOP=1 -h localhost -p 6432 -U "$admin" -d pgbouncer -Atq -c "$1"; }
 
 test_section "1. Docker Environment"
 
@@ -86,7 +90,7 @@ else
 fi
 
 # Test 3.2: Version
-PG_VERSION=$(docker exec postgres psql -U postgres -Atq -c "SELECT version();" 2>/dev/null || echo "")
+PG_VERSION=$(sql "SELECT version();")
 if [[ "$PG_VERSION" == *"PostgreSQL 18"* ]]; then
     test_pass "PostgreSQL version 18 confirmed"
 else
@@ -94,31 +98,35 @@ else
 fi
 
 # Test 3.3: Auto-config
-SHARED_BUFFERS=$(docker exec postgres psql -U postgres -Atq -c "SHOW shared_buffers;" 2>/dev/null)
-if [[ "$SHARED_BUFFERS" =~ [0-9]+MB ]]; then
+SHARED_BUFFERS=$(sql "SHOW shared_buffers;")
+if [[ "$SHARED_BUFFERS" =~ ^[0-9]+(kB|MB|GB)$ ]]; then
     test_pass "shared_buffers configured: $SHARED_BUFFERS"
 else
     test_warn "shared_buffers value unexpected: $SHARED_BUFFERS"
 fi
 
 # Test 3.4: Extensions
-EXTENSIONS=(pg_stat_statements auto_explain pgvector timescaledb pgaudit pgsodium)
+if sql "SHOW shared_preload_libraries" | tr ',' '\n' | grep -Fx auto_explain >/dev/null; then
+    test_pass "auto_explain preloaded"
+else
+    test_fail "auto_explain not preloaded"
+fi
+EXTENSIONS=(pg_stat_statements vector timescaledb pgaudit pgsodium)
 for ext in "${EXTENSIONS[@]}"; do
-    if docker exec postgres psql -U postgres -d ${POSTGRES_DB:-main} -Atq -c \
-        "SELECT 1 FROM pg_available_extensions WHERE name='$ext';" | grep "1" >/dev/null; then
+    if [ "$(sql "SELECT 1 FROM pg_available_extensions WHERE name='$ext'")" = 1 ]; then
         test_pass "Extension '$ext' available"
     else
-        test_warn "Extension '$ext' not available"
+        test_fail "Extension '$ext' not available"
     fi
 done
 
 # Test 3.5: Create test table
 # -i: without it psql gets no stdin, runs nothing and exits 0. ON_ERROR_STOP: otherwise a failed statement still exits 0.
-if docker exec -i postgres psql -U postgres -d ${POSTGRES_DB:-main} -v ON_ERROR_STOP=1 <<EOF &>/dev/null
-CREATE TABLE IF NOT EXISTS verify_test (id SERIAL PRIMARY KEY, ts TIMESTAMP DEFAULT NOW(), data TEXT);
-INSERT INTO verify_test (data) VALUES ('test-$(date +%s)');
-SELECT count(*) FROM verify_test;
-DROP TABLE verify_test;
+if docker exec -i postgres psql -X -U "$admin" -d "$db" -v ON_ERROR_STOP=1 <<'EOF' >/dev/null
+CREATE TEMP TABLE verify_test (data text);
+INSERT INTO pg_temp.verify_test VALUES ('test');
+SELECT count(*) FROM pg_temp.verify_test;
+DROP TABLE pg_temp.verify_test;
 EOF
 then
     test_pass "Table create/insert/drop operations work"
@@ -129,25 +137,22 @@ fi
 test_section "4. PgBouncer Tests"
 
 # Test 4.1: Connection
-if docker exec pgbouncer psql -h localhost -p 6432 -U postgres -d ${POSTGRES_DB:-main} -c "SELECT 1;" &>/dev/null; then
+if docker exec pgbouncer psql -h localhost -p 6432 -U "$admin" -d "$db" -c "SELECT 1;" &>/dev/null; then
     test_pass "PgBouncer connection successful"
 else
     test_fail "PgBouncer connection failed"
 fi
 
 # Test 4.2: Pool configuration
-POOL_MODE=$(docker exec pgbouncer psql -h localhost -p 6432 -U postgres -Atq -c "SHOW pool_mode;" 2>/dev/null || echo "")
-if [ "$POOL_MODE" = "transaction" ]; then
-    test_pass "Pool mode: transaction (correct)"
-elif [ "$POOL_MODE" = "session" ]; then
-    test_warn "Pool mode: session (consider using transaction mode)"
+POOL_MODE=$(pool "SHOW CONFIG" | awk -F'|' '$1 == "pool_mode" {print $2}')
+if [ "$POOL_MODE" = "${PGBOUNCER_POOL_MODE:-transaction}" ]; then
+    test_pass "Pool mode matches configuration ($POOL_MODE)"
 else
-    test_fail "Pool mode: $POOL_MODE (unexpected)"
+    test_fail "Unexpected pool mode ($POOL_MODE)"
 fi
 
 # Test 4.3: Pool stats
-POOL_STATS=$(docker exec pgbouncer psql -h localhost -p 6432 -U postgres -Atq -c "SHOW STATS;" 2>/dev/null | head -n1 || echo "")
-if [ -n "$POOL_STATS" ]; then
+if pool "SHOW STATS" | awk -F'|' -v db="$db" '$1 == db {found=1} END {exit !found}'; then
     test_pass "Pool statistics available"
 else
     test_fail "Cannot query pool statistics"
@@ -156,35 +161,35 @@ fi
 test_section "5. Monitoring Tests"
 
 # Test 5.1: postgres_exporter
-if curl -s http://localhost:9187/metrics | grep "pg_up 1" >/dev/null; then
+if curl -fsS http://localhost:9187/metrics | grep -Fx "pg_up 1" >/dev/null; then
     test_pass "postgres_exporter reporting pg_up=1"
 else
     test_fail "postgres_exporter not reporting correctly"
 fi
 
 # Test 5.2: pgbouncer_exporter
-if curl -s http://localhost:9127/metrics | grep "pgbouncer" >/dev/null; then
+if curl -fsS http://localhost:9127/metrics | grep -Fx "pgbouncer_up 1" >/dev/null; then
     test_pass "pgbouncer_exporter responding"
 else
     test_fail "pgbouncer_exporter not responding"
 fi
 
 # Test 5.3: Prometheus
-if curl -s http://localhost:9090/-/healthy | grep "Prometheus" >/dev/null; then
+if curl -fsS http://localhost:9090/-/healthy | grep "Prometheus" >/dev/null; then
     test_pass "Prometheus healthy"
 else
     test_fail "Prometheus not healthy"
 fi
 
 # Test 5.4: Prometheus targets
-if curl -s http://localhost:9090/api/v1/targets | grep "postgres-exporter" >/dev/null; then
-    test_pass "Prometheus scraping postgres-exporter"
+if curl -fsS -G --data-urlencode 'query=count(count by(job)(up{job=~"postgres|pgbouncer|prometheus|grafana"} == 1))' http://localhost:9090/api/v1/query | grep -E '"value":\[[0-9.]+,"4"\]' >/dev/null; then
+    test_pass "Prometheus scrapes all four targets"
 else
-    test_fail "Prometheus not scraping targets correctly"
+    test_fail "Check the four scrape targets in Prometheus"
 fi
 
 # Test 5.5: Grafana
-if curl -s http://localhost:3000/api/health | grep "ok" >/dev/null; then
+if curl -fsS http://localhost:3000/api/health | grep "ok" >/dev/null; then
     test_pass "Grafana API responding"
 else
     test_fail "Grafana not responding"
@@ -194,30 +199,29 @@ test_section "6. Performance Tests"
 
 # Test 6.1: Simple pgbench
 test_warn "Running pgbench (10 second test)..."
-if docker exec postgres pgbench -U postgres -i -s 1 ${POSTGRES_DB:-main} &>/dev/null; then
-    PGBENCH_RESULT=$(docker exec postgres pgbench -U postgres -c 4 -j 2 -T 10 ${POSTGRES_DB:-main} 2>&1 | grep "tps")
-    if [ -n "$PGBENCH_RESULT" ]; then
-        test_pass "pgbench completed: $PGBENCH_RESULT"
-    else
-        test_fail "pgbench failed to complete"
-    fi
+# Use a read-only workload. Initializing pgbench replaces tables in the application database.
+if PGBENCH_RESULT=$(docker exec -i postgres pgbench -n -f - -U "$admin" -c 4 -j 2 -T 10 "$db" <<< 'SELECT 1;') &&
+    grep -F 'number of failed transactions: 0 ' <<< "$PGBENCH_RESULT" >/dev/null; then
+    test_pass "Read-only pgbench completed: $(grep '^tps =' <<< "$PGBENCH_RESULT")"
 else
-    test_fail "pgbench initialization failed"
+    test_fail "Read-only pgbench failed"
 fi
 
 # Test 6.2: Connection pool stress test
 test_warn "Testing connection pooling (50 concurrent connections)..."
+clients=()
 for _ in {1..50}; do
-    docker exec pgbouncer psql -h localhost -p 6432 -U postgres -d ${POSTGRES_DB:-main} -c "SELECT pg_sleep(0.1);" &>/dev/null &
+    docker exec pgbouncer psql -h localhost -p 6432 -U "$admin" -d "$db" -c "SELECT pg_sleep(0.1);" &>/dev/null &
+    clients+=("$!")
 done
-wait
-
-POOL_INFO=$(docker exec pgbouncer psql -h localhost -p 6432 -U postgres -Atq -c "SHOW POOLS;" | head -n1)
-SV_ACTIVE=$(echo "$POOL_INFO" | cut -d'|' -f5)
-if [ "$SV_ACTIVE" -le 25 ]; then
-    test_pass "Connection pooling working (50 clients → $SV_ACTIVE server connections)"
+failed=0
+for client in "${clients[@]}"; do
+    wait "$client" || ((++failed))
+done
+if [ "$failed" = 0 ] && pool "SHOW POOLS" | awk -F'|' -v db="$db" '$1 == db {found=1} END {exit !found}'; then
+    test_pass "All 50 clients completed through the application pool"
 else
-    test_warn "Server connections: $SV_ACTIVE (expected ≤25)"
+    test_fail "Pool test failed ($failed client errors)"
 fi
 
 test_section "7. Backup Configuration"
@@ -249,10 +253,10 @@ fi
 test_section "8. Security Tests"
 
 # Test 8.1: PostgreSQL not exposed publicly
-if netstat -tuln 2>/dev/null | grep ":5432.*0.0.0.0" >/dev/null; then
-    test_fail "PostgreSQL exposed on 0.0.0.0 (security risk!)"
+if [ "$(docker port postgres 5432/tcp)" = "127.0.0.1:5432" ]; then
+    test_pass "PostgreSQL port published on loopback only"
 else
-    test_pass "PostgreSQL not exposed publicly"
+    test_fail "Check PostgreSQL port bindings"
 fi
 
 # Test 8.2: Password strength
@@ -263,7 +267,7 @@ if [ -f "$DEPLOY_DIR/.env" ]; then
         test_pass ".env passwords updated"
     fi
 
-    PG_PASS_LEN=$(grep "POSTGRES_PASSWORD=" "$DEPLOY_DIR/.env" | cut -d'=' -f2 | tr -d '"' | wc -c)
+    PG_PASS_LEN=${#POSTGRES_PASSWORD}
     if [ "$PG_PASS_LEN" -ge 20 ]; then
         test_pass "POSTGRES_PASSWORD length sufficient (${PG_PASS_LEN} chars)"
     else
@@ -273,7 +277,7 @@ fi
 
 # Test 8.3: File permissions
 # PgBouncer runs as uid 70: at mode 600 it reads the file only if it owns it
-USERLIST_PERMS=$(stat -c "%a %u" "$DEPLOY_DIR/pgbouncer/userlist.txt" 2>/dev/null || echo "000 -")
+USERLIST_PERMS=$(docker exec pgbouncer stat -c "%a %u" /etc/pgbouncer/userlist.txt)
 if [ "$USERLIST_PERMS" = "600 70" ]; then
     test_pass "userlist.txt permissions correct (600, owner uid 70)"
 elif [ "${USERLIST_PERMS#600 }" != "$USERLIST_PERMS" ]; then
@@ -299,12 +303,11 @@ test_pass "PostgreSQL memory usage: $MEM_USAGE"
 test_section "10. Disk I/O"
 
 # Test 10.1: WAL directory size
-WAL_SIZE=$(docker exec postgres psql -U postgres -Atq -c "SELECT pg_size_pretty(pg_wal_dir_size());" 2>/dev/null || echo "unknown")
+WAL_SIZE=$(sql "SELECT pg_size_pretty(sum(size)) FROM pg_ls_waldir()")
 test_pass "WAL directory size: $WAL_SIZE"
 
 # Test 10.2: Database bloat check (simple)
-BLOAT=$(docker exec postgres psql -U postgres -d ${POSTGRES_DB:-main} -Atq -c \
-    "SELECT count(*) FROM pg_stat_user_tables WHERE n_dead_tup > n_live_tup;" 2>/dev/null || echo "0")
+BLOAT=$(sql "SELECT count(*) FROM pg_stat_user_tables WHERE n_dead_tup > n_live_tup;")
 
 if [ "$BLOAT" -eq 0 ]; then
     test_pass "No tables with excessive dead tuples"

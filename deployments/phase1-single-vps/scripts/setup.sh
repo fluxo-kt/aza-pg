@@ -175,7 +175,7 @@ echo "========================================="
 echo ""
 
 log_info "Next steps:"
-echo "  1. Access Grafana and import dashboard ID 14114 (PostgreSQL Overview)"
+echo "  1. Open the provisioned PostgreSQL + PgBouncer Overview dashboard in Grafana"
 echo "  2. Deploy Postgresus for backups (see DEPLOYMENT.md Step 7)"
 echo "  3. Configure your microservices to connect via PgBouncer"
 echo "  4. Run ./scripts/health-check.sh daily to monitor system"

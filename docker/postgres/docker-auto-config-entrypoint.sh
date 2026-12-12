@@ -343,7 +343,7 @@ done
 # -D to postgres alone can initialize one directory while locking another.
 export PGDATA="${DATA_DIR:?set PGDATA or pass -D with the cluster directory}"
 OPERATOR_CONFIG="${OPERATOR_CONFIG:-${DATA_DIR}/postgresql.conf}"
-as_postgres() { if [ "$(id -u)" = 0 ]; then gosu postgres "$@"; else "$@"; fi; }
+as_postgres() { if (( EUID == 0 )); then gosu postgres "$@"; else "$@"; fi; }
 upgrade_from=""
 # One server per data directory, across containers. PostgreSQL's own guard (postmaster.pid and a System V shared memory
 # key) compares PIDs and IPC keys, which another container's namespaces hide, so without a lock a second container on the
@@ -434,13 +434,23 @@ fi
 
 ALTER_SYSTEM_FILE="${DATA_DIR}/postgresql.auto.conf"
 
-# The value the operator gave a setting with -c or ALTER SYSTEM (both beat auto-tuning), else nothing.
-# postgresql.auto.conf is written by PostgreSQL itself, one "name = 'value'" line per setting.
+# Size memory and explain overrides from the same snapshot. Only PostgreSQL's
+# machine-written ALTER SYSTEM file has this one-assignment-per-line format.
+declare -A ALTERED=()
+if [ -r "$ALTER_SYSTEM_FILE" ]; then
+    while IFS= read -r line; do
+        [[ "$line" == [a-zA-Z_]*" = "* ]] || continue
+        ALTERED["${line%% = *}"]="${line#* = }"
+    done < "$ALTER_SYSTEM_FILE"
+fi
+
+# Command-line values win. Only the two numeric memory inputs need unquoting.
 operator_value() {
     if [ -n "${OPERATOR_SET[$1]+set}" ]; then
         printf '%s' "${OPERATOR_SET[$1]}"
     else
-        awk -F ' = ' -v n="$1" '$1 == n { v = $2 } END { gsub(/\x27/, "", v); print v }' "$ALTER_SYSTEM_FILE" 2>/dev/null || true
+        local value="${ALTERED[$1]-}"
+        printf '%s' "${value//\'/}"
     fi
 }
 
@@ -469,12 +479,13 @@ OPERATOR_WORK_MEM_KB=$(memory_kb "$OPERATOR_WORK_MEM")
 # five limits below the value the primary ran with, which pg_control records (see RAISE_ARGS). max_connections also
 # sizes work_mem, so the memory fit takes the primary's as its floor instead of being raised past the fit afterwards.
 PRIMARY_CONTROLDATA=""
+PRIMARY_MAX_CONNECTIONS=0
 if [ "$STARTS_SERVER" = true ] && { [ -f "${DATA_DIR}/standby.signal" ] || [ -f "${DATA_DIR}/recovery.signal" ]; }; then
     PRIMARY_CONTROLDATA=$(as_postgres pg_controldata -D "$DATA_DIR") || PRIMARY_CONTROLDATA=""
+    PRIMARY_MAX_CONNECTIONS=$(awk -F ': *' '$1 == "max_connections setting" { print $2 }' <<<"$PRIMARY_CONTROLDATA")
+    # Unreadable: no floor here; the RAISE_ARGS block names the problem and stops.
+    [[ "$PRIMARY_MAX_CONNECTIONS" =~ ^[0-9]+$ ]] || PRIMARY_MAX_CONNECTIONS=0
 fi
-PRIMARY_MAX_CONNECTIONS=$(awk -F ': *' '$1 == "max_connections setting" { print $2 }' <<<"$PRIMARY_CONTROLDATA")
-# Unreadable: no floor here; the RAISE_ARGS block names the problem and stops.
-[[ "$PRIMARY_MAX_CONNECTIONS" =~ ^[0-9]+$ ]] || PRIMARY_MAX_CONNECTIONS=0
 
 # The share of max_connections assumed to run queries at the same moment. 100 (default) sizes work_mem so every
 # connection can be busy at once without an OOM kill; a lower value gives each query more memory, for apps whose pools
@@ -942,9 +953,9 @@ if [ "${current_key,,}" = "$PUBLISHED_PGSODIUM_KEY" ]; then
 fi
 
 # A config-file string literal doubles single quotes and treats backslash as an escape character.
-conf_quote() {
-    local q="'" text="${1//\\/\\\\}"
-    printf "'%s'" "${text//$q/$q$q}"
+conf_line() {
+    local q="'" text="${2//\\/\\\\}"
+    printf "%s '%s'\n" "$1" "${text//$q/$q$q}"
 }
 
 # /var/run/postgresql is PostgreSQL's socket directory, writable even on read-only root filesystems.
@@ -958,9 +969,9 @@ AUTO_CONFIG_FILE="${AUTO_CONFIG_DIR}/aza-auto-config.conf"
     # container, then the operator's file, then auto-tuning. A plain include, not include_if_exists: the image ships
     # the file, and a missing one should stop the server rather than silently drop the base settings.
     echo "include '/etc/postgresql/postgresql-base.conf'"
-    echo "include $(conf_quote "$OPERATOR_CONFIG")"
+    conf_line include "$OPERATOR_CONFIG"
     for setting in "${AUTO_SETTINGS[@]}"; do
-        echo "${setting%%=*} = $(conf_quote "${setting#*=}")"
+        conf_line "${setting%%=*} =" "${setting#*=}"
     done
 } > "$AUTO_CONFIG_FILE"
 chmod 0644 "$AUTO_CONFIG_FILE"
@@ -987,8 +998,7 @@ for setting in "${AUTO_SETTINGS[@]}"; do
         echo "[POSTGRES] [AUTO-CONFIG] ${name}: -c ${OPERATOR_SET[$name]} overrides auto-tuned ${tuned}"
         continue
     fi
-    # postgresql.auto.conf is written by PostgreSQL itself, one "name = 'value'" line per setting.
-    altered=$(awk -F ' = ' -v n="$name" '$1 == n { v = $2 } END { print v }' "$ALTER_SYSTEM_FILE" 2>/dev/null || true)
+    altered="${ALTERED[$name]-}"
     if [ -n "$altered" ]; then
         echo "[POSTGRES] [AUTO-CONFIG] ${name}: ALTER SYSTEM ${altered} overrides auto-tuned ${tuned}"
         continue
@@ -1279,6 +1289,6 @@ source /usr/local/bin/docker-entrypoint.sh
 eval "upstream_$(declare -f docker_setup_env)"
 docker_setup_env() {
     upstream_docker_setup_env
-    if [ "$(id -u)" != 0 ]; then export -n POSTGRES_PASSWORD; fi
+    if (( EUID != 0 )); then export -n POSTGRES_PASSWORD; fi
 }
 _main postgres -c "config_file=${AUTO_CONFIG_FILE}" "${OPERATOR_ARGS[@]}" "${RAISE_ARGS[@]}"

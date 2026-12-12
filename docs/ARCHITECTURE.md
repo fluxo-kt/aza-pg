@@ -391,28 +391,8 @@ Primary PostgreSQL
 
 ---
 
-**Key Takeaway:** Build once (extensions), deploy anywhere (auto-config), secure by default (SHA pins + SCRAM-SHA-256).
+## Runtime dependencies
 
-## Future Optimizations
+Publish one image. [The runtime closure](../nix/image.nix) keeps only dependencies a shipped feature consumes. A smaller package that pulls in a second implementation can increase the closure. Preserve Bash for operator init scripts and glibc collation compatibility for existing indexes.
 
-Candidates for later work, and why some size/speed changes were not taken:
-
-**Build Time Reduction:**
-
-- **cargo-pgrx builds:** Nix strips them; otherwise each crate keeps its upstream release profile. A global `opt-level=s`/thin-LTO override shrank timescaledb_toolkit from 186 MB to 13 MB together with stripping; measure it on the Nix build before adopting it.
-- **PostgreSQL stays at nixpkgs' release flags (`-O2`):** PostgreSQL 18 already picks CRC-32C and popcount CPU instructions at runtime, and a pgbench comparison of `-O2` and `-O3 -flto` builds showed no gain above the ±25 % run-to-run spread.
-
-**Potential Image Variant Strategy (Future Consideration):**
-
-- **Core variant:** Minimal image with essential extensions only (estimated 35% size reduction)
-- **Specialized variants:** Analytics-focused (timescaledb suite), search-focused (pgroonga, vectorscale), geospatial-focused (PostGIS suite)
-- **User benefit:** Faster deployment pulls, reduced storage requirements, clearer workload intentions
-- **Status:** Not yet implemented; currently maintaining single comprehensive image
-
-**Long-term Considerations:**
-
-- **Rust compilation optimization:** tune the cargo-pgrx source builds (`build.type: "cargo-pgrx"` in the manifest), vectorscale among them: it is built from source with `vectorscale-runtime-dispatch.patch`, so its AVX2/FMA code runs only on CPUs that have them
-- **Conditional builds:** Build-time arguments to skip large optional extensions for specific use cases
-- **Alpine base evaluation:** Potential 40% size reduction but requires extensive glibc vs musl compatibility testing
-
-See git history for detailed analysis reports including extension size breakdowns, layer analysis, and implementation roadmaps.
+Use upstream release profiles and the portable CPU baseline in [flake.nix](../flake.nix). Measure compiler changes independently from stripping symbols. A smaller stripped binary alone says nothing about throughput or query correctness.

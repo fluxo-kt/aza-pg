@@ -128,7 +128,7 @@ bun scripts/test/test-extension-regression.ts                              # eve
 bun scripts/test/test-extension-regression.ts --extensions=hll,pg_partman # some of them
 ```
 
-Use disposable containers for SQL regression. The scripts create and drop named objects in `postgres`. Keep inputs deterministic and compare meaningful results. A fixture must never repair missing image defaults.
+Use disposable containers for SQL regression. Keep fixtures transaction-safe and deterministic. Never repair missing image defaults in setup.
 
 For PGMQ, prefer `bun scripts/test-all.ts scripts/test/test-pgmq-functional.ts`. Direct `--container=NAME` runs require a test server where the postgres role can create and drop a private database and install the extensions. A hard kill can leave that database behind. Verify ownership before removing anything.
 
@@ -141,8 +141,7 @@ For PGMQ, prefer `bun scripts/test-all.ts scripts/test/test-pgmq-functional.ts`.
 
 **Test Execution Details:**
 
-- Uses `psql -X -a -q` for consistent output format
-- Output normalization handles psql formatting variations
+- Compare [ordered CSV results](REGRESSION-TESTING.md#comparing-results) rather than echoed SQL or terminal formatting.
 - Diff generation uses `diff -c` (context diff) for readability
 - Failed tests generate `extension-regression.diffs` file
 

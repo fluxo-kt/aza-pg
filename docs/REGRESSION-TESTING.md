@@ -113,20 +113,9 @@ The runner is `scripts/test-all.ts`, which owns which suites each group holds.
 
 The runner passes both modes explicitly so an inherited `TEST_MODE` cannot skip the image defaults. For a direct suite invocation, `--mode=production|regression` overrides `TEST_MODE`, which defaults to production.
 
-## Test Output Normalization
+## Comparing results
 
-Regression tests handle platform-specific output variations.
-
-**Normalizations:**
-
-- Line endings (CRLF → LF)
-- psql connection headers and prompts
-- Trailing whitespace and trailing empty lines
-- Minor floating-point display variations
-
-Data values, errors and row counts are never normalized, so a real difference still fails.
-
-**Implementation:** `scripts/test/lib/output-normalizer.ts`
+Use ordered SELECTs with meaningful column names. Compare psql CSV output exactly, including empty fields, quoted text and numeric precision. SQL text, comments and aligned terminal padding are not results. Run transaction-safe SQL only. The runner rolls back each file and stops on SQL errors. Check expected failures in SQL by their SQLSTATE.
 
 ## Generating Expected Outputs
 
@@ -144,12 +133,7 @@ bun scripts/test/test-extension-regression.ts --generate-expected
 bun scripts/test/test-extension-regression.ts --extensions=hll,pg_partman --generate-expected
 ```
 
-**Process:**
-
-1. Start production image container
-2. Run extension test SQL
-3. Capture normalized output
-4. Write to `tests/regression/extensions/{ext}/expected/basic.out`
+Generate only from a known-good image. Any execution failure or empty result must leave the references untouched. Review the changed rows against the intended behavior before committing. A generated answer alone cannot establish correctness.
 
 ## Debugging Test Failures
 
@@ -171,9 +155,7 @@ For one extension, run `bun scripts/test/test-extension-regression.ts --extensio
 
 **Output mismatch:**
 
-- Platform-specific output (locale, timezone)
-- Regenerate expected outputs: `--generate-expected`
-- Check output normalizer coverage
+Inspect the differing rows, session settings and extension behavior. Regenerate only for a separately verified change in expected results.
 
 **Container startup failure:**
 
@@ -185,16 +167,13 @@ For one extension, run `bun scripts/test/test-extension-regression.ts --extensio
 
 ### Test Development
 
-1. **Test isolation**: all files share one server's `postgres` database, so each creates uniquely named objects and drops them at the end
+1. **Isolation**: use unique object names in a disposable server. Never commit, reconnect or write outside the transaction.
 2. **Deterministic data**: Use fixed timestamps, sorted results
 3. **No versions in expected output**: `scripts/docker/extension-version-check.ts` owns versions
 
 ### Maintenance
 
-1. **Update expected outputs**: After PostgreSQL version upgrades
-2. **Add new tests**: When adding extensions or features
-3. **Review failures**: Investigate all regression test failures immediately
-4. **Keep tests fast**: Optimize slow tests, use minimal data sets
+Investigate failures before regenerating. Reuse an existing check unless a distinct behavior would otherwise go untested.
 
 ## References
 

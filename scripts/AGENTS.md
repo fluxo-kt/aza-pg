@@ -4,6 +4,8 @@ Rules for code under `scripts/`. Root `AGENTS.md` applies too.
 
 **Before changing a suite or fixture:**
 
+- Treat generated expectations as writes. Reject failed or empty executions before replacing any reference. Prove a late failure preserves earlier files. Compare deterministic results directly so cosmetic source edits cannot change the verdict.
+
 - Establish ownership first. A supplied container is borrowed. Run destructive cases only in a disposable target you own. Prove a colliding user object survives success, failure and interruption. Never infer ownership from a name.
 - Identify the distinct failure each check catches. Delete assertions that repeat types, registration, implementation details or stronger behavior checks. Use the actual consumer to judge inputs. A local parser that disagrees with Docker can reject a valid image and approve an invalid one.
 - Exercise shipped defaults without installing or repairing missing prerequisites. Pin each runner variant explicitly and try a conflicting environment. Reuse the production configuration builder for overrides. Fail setup errors immediately and require the intended cause of a negative result, since a dead server also returns failure.

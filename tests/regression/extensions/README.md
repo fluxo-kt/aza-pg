@@ -1,6 +1,6 @@
 # Extension Regression Tests (Tier 2)
 
-Each `{extension}/sql/basic.sql` runs through `psql -X -a -q` against the image, and its output must equal `{extension}/expected/basic.out` after normalization (`scripts/test/lib/regression-runner.ts`).
+Compare the [CSV results](../../../docs/REGRESSION-TESTING.md#comparing-results) of each `{extension}/sql/basic.sql` with `{extension}/expected/basic.out`. SQL errors must fail generation before any reference changes.
 
 `scripts/test/test-extension-regression.ts` runs every directory here whose manifest entry is not `enabled: false`; a directory whose name matches no manifest entry fails the run. Directories of disabled extensions stay so they run again when the extension is re-enabled.
 
@@ -20,4 +20,4 @@ A file here earns its container only with behaviour no check in `scripts/docker/
 2. `bun scripts/test/test-extension-regression.ts --extensions={extension} --generate-expected`
 3. Review the generated `expected/basic.out` diff line by line before committing: generation records whatever the image does, including a bug.
 
-All files run in the `postgres` database (pg_cron and pg_net work only there), so each file must create uniquely named objects and drop them at the end. Avoid `random()` and `now()` in selected output.
+Each file runs in a transaction in `postgres`. Use unique object names and let the runner roll back. Never commit, reconnect or use nontransactional effects. Keep selected results deterministic.

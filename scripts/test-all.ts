@@ -23,7 +23,8 @@
  *   --shuffle  random suite order; prints the seed so a failing order can be replayed
  */
 
-import { availableParallelism, loadavg } from "node:os";
+import { mkdtempDisposable } from "node:fs/promises";
+import { availableParallelism, loadavg, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ensureImageAvailable,
@@ -243,6 +244,9 @@ async function runSuiteUnguarded(
   const usesTestRunner = (await Bun.file(join(ROOT, suite.path)).text()).includes(
     'from "bun:test"'
   );
+  // SIGKILL skips the child's finally blocks. Keep its temporary keys, Compose
+  // files and archives under a parent-owned directory through the Docker sweep.
+  await using scratch = await mkdtempDisposable(join(tmpdir(), `aza-pg-${scope}-`));
   if (interrupted || performance.now() >= stopWorkBy)
     throw new Error("test lane stopped before starting this suite");
   const command = usesTestRunner
@@ -252,7 +256,7 @@ async function runSuiteUnguarded(
   // killing only the suite left `docker compose up` running, creating containers after the suite's teardown.
   const proc = Bun.spawn(command, {
     cwd: ROOT,
-    env: { ...Bun.env, POSTGRES_IMAGE: image, [TEST_SCOPE_ENV]: scope },
+    env: { ...Bun.env, TMPDIR: scratch.path, POSTGRES_IMAGE: image, [TEST_SCOPE_ENV]: scope },
     stdout: "pipe",
     stderr: "pipe",
     detached: true,

@@ -448,7 +448,7 @@ In Coolify UI:
 
 Access Grafana at: `https://grafana.yourdomain.com`
 
-**Without domain:** Access via port mapping at `http://VPS_IP:3000`
+**Without a domain**, open `http://127.0.0.1:3000` on the VPS or forward that loopback port to your workstation. The Phase 1 Compose file binds Grafana and Prometheus to loopback.
 
 Login:
 
@@ -1424,8 +1424,8 @@ All configuration files are in:
 
 **Monitoring:**
 
-- Grafana: `https://grafana.yourdomain.com` or `http://VPS_IP:3000`
-- Prometheus: `http://VPS_IP:9090` (typically internal only)
+- Grafana: `https://grafana.yourdomain.com` or `http://127.0.0.1:3000` on the VPS
+- Prometheus: `http://127.0.0.1:9090` on the VPS
 - Postgresus: `https://postgresus.yourdomain.com` or `http://VPS_IP:3002`
 
 **Logs:**

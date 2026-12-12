@@ -323,13 +323,16 @@ test_section "10. Disk I/O"
 WAL_SIZE=$(sql "SELECT pg_size_pretty(sum(size)) FROM pg_ls_waldir()")
 test_pass "WAL directory size: $WAL_SIZE"
 
-# Test 10.2: Database bloat check (simple)
-BLOAT=$(sql "SELECT count(*) FROM pg_stat_user_tables WHERE n_dead_tup > n_live_tup;")
-
-if [ "$BLOAT" -eq 0 ]; then
-    test_pass "No tables with excessive dead tuples"
+# One deletion on an empty table also trips this ratio. Show the estimates and vacuum history
+# so the operator can judge whether the table needs attention.
+DEAD_ROWS=$(sql "SELECT format('%I.%I', schemaname, relname), n_live_tup, n_dead_tup,
+    greatest(last_vacuum, last_autovacuum) FROM pg_stat_user_tables
+    WHERE n_dead_tup > n_live_tup ORDER BY n_dead_tup DESC, schemaname, relname;")
+if [ -z "$DEAD_ROWS" ]; then
+    test_pass "No table has more estimated dead rows than live rows"
 else
-    test_warn "$BLOAT tables have more dead tuples than live (run VACUUM)"
+    test_warn "More estimated dead rows than live rows. Review table | live | dead | last vacuum"
+    printf '%s\n' "$DEAD_ROWS"
 fi
 
 test_section "Summary"

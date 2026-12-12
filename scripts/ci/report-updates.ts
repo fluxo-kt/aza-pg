@@ -25,7 +25,6 @@ export function trackingIssue({ verdict, due, failed }: ReturnType<typeof summar
 
 if (import.meta.main) {
   const report = summarizeUpdates(await collectUpdates());
-  for (const row of report.failed) console.error(row.name, row.notes);
   await setGitHubOutput("issue", JSON.stringify(trackingIssue(report)));
   // A known update is a successful check. An incomplete one must still turn the job red.
   if (report.failed.length) process.exitCode = 2;

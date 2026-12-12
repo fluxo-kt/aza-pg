@@ -19,6 +19,9 @@ export interface ManifestEntry {
 }
 
 const SPDX_PREDICATE_TYPE = "https://spdx.dev/Document/v2.3";
+// A promoted image keeps the testing digest. Trust the publishing workflow independently of the registry path.
+const SOURCE_REPO = "fluxo-kt/aza-pg";
+const SIGNER_WORKFLOW = `${SOURCE_REPO}/.github/workflows/publish.yml`;
 
 /** Platform images of an index; "unknown/unknown" entries are attestation manifests, not runnable images. */
 export function runnablePlatforms(index: { manifests?: ManifestEntry[] }): ManifestEntry[] {
@@ -35,7 +38,6 @@ async function main(): Promise<void> {
     throw new Error("Usage: verify-sbom.ts --image ghcr.io/OWNER/IMAGE@sha256:...");
   }
   const repository = image.slice(0, image.indexOf("@"));
-  const owner = repository.split("/")[1];
   const raw = await $`docker buildx imagetools inspect --raw ${image}`.nothrow().quiet();
   if (raw.exitCode !== 0)
     throw new Error(`Unable to inspect ${image}: ${raw.stderr.toString().trim()}`);
@@ -44,7 +46,7 @@ async function main(): Promise<void> {
   for (const { digest, platform } of platforms) {
     const ref = `oci://${repository}@${digest}`;
     const verify =
-      await $`gh attestation verify ${ref} --owner ${owner} --predicate-type ${SPDX_PREDICATE_TYPE}`
+      await $`gh attestation verify ${ref} --repo ${SOURCE_REPO} --signer-workflow ${SIGNER_WORKFLOW} --predicate-type ${SPDX_PREDICATE_TYPE}`
         .nothrow()
         .quiet();
     if (verify.exitCode !== 0) {

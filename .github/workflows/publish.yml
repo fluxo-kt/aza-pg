@@ -50,9 +50,11 @@ jobs:
       timestamp: ${{ steps.timestamp.outputs.timestamp }}
       version_tag: ${{ steps.tags.outputs.version_tag }}
       image_tag: ${{ steps.tags.outputs.image_tag }}
-      catalog_total: ${{ steps.catalog.outputs.total }}
-      catalog_enabled: ${{ steps.catalog.outputs.enabled }}
-      catalog_disabled: ${{ steps.catalog.outputs.disabled }}
+      catalog_total: ${{ steps.catalog.outputs.catalog_total }}
+      catalog_enabled: ${{ steps.catalog.outputs.catalog_enabled }}
+      catalog_disabled: ${{ steps.catalog.outputs.catalog_disabled }}
+      catalog_modules: ${{ steps.catalog.outputs.catalog_modules }}
+      catalog_tools: ${{ steps.catalog.outputs.catalog_enabled_tools }}
       testing_image_name: ${{ steps.config.outputs.testing_image_name }}
 
     steps:
@@ -91,15 +93,7 @@ jobs:
 
       - name: Derive catalog statistics
         id: catalog
-        run: |
-          set -euo pipefail
-          eval "$(bun scripts/derive-catalog-stats.ts --format=shell)"
-          {
-            echo "total=${CATALOG_TOTAL}"
-            echo "enabled=${CATALOG_ENABLED}"
-            echo "disabled=${CATALOG_DISABLED}"
-          } >> "$GITHUB_OUTPUT"
-          echo "Catalog: ${CATALOG_ENABLED} enabled (${CATALOG_ENABLED_EXTENSIONS} ext, ${CATALOG_ENABLED_BUILTINS} builtin, ${CATALOG_ENABLED_TOOLS} tools), ${CATALOG_TOTAL} total, ${CATALOG_DISABLED} disabled"
+        run: bun scripts/derive-catalog-stats.ts --format=github-output
 
       - name: Read the PostgreSQL version
         id: pg-version
@@ -313,7 +307,7 @@ jobs:
             --tag "${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}:testing-${{ env.RELEASE_SHA }}" \
             --sources "$SOURCES" \
             --title "aza-pg Single-Node PostgreSQL" \
-            --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_enabled }} extensions (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
+            --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_modules }} extensions and ${{ needs.prep.outputs.catalog_tools }} tools (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
             --created "${{ needs.prep.outputs.timestamp }}" \
             --documentation "${{ github.server_url }}/${{ github.repository }}/blob/main/README.md" \
             --licenses "MIT" \
@@ -336,7 +330,7 @@ jobs:
             --exact-platforms \
             --require-annotations \
             --title "aza-pg Single-Node PostgreSQL" \
-            --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_enabled }} extensions (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
+            --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_modules }} extensions and ${{ needs.prep.outputs.catalog_tools }} tools (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
             --created "${{ needs.prep.outputs.timestamp }}" \
             --documentation "${{ github.server_url }}/${{ github.repository }}/blob/main/README.md" \
             --licenses "MIT" \
@@ -654,7 +648,7 @@ jobs:
             --target-repo "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}" \
             --tags "${{ needs.prep.outputs.image_tag }},${{ needs.prep.outputs.pg_version_full }}-single-node,${{ needs.prep.outputs.pg_version_major }}-single-node,${{ needs.prep.outputs.pg_version_full }},${{ needs.prep.outputs.pg_version_major }}" \
             --title "aza-pg Single-Node PostgreSQL" \
-            --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_enabled }} extensions (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
+            --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_modules }} extensions and ${{ needs.prep.outputs.catalog_tools }} tools (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
             --created "${{ needs.prep.outputs.timestamp }}" \
             --documentation "${{ github.server_url }}/${{ github.repository }}/blob/main/README.md" \
             --licenses "MIT" \
@@ -682,7 +676,7 @@ jobs:
               --exact-platforms \
               --require-annotations \
               --title "aza-pg Single-Node PostgreSQL" \
-              --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_enabled }} extensions (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
+              --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_modules }} extensions and ${{ needs.prep.outputs.catalog_tools }} tools (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
               --created "${{ needs.prep.outputs.timestamp }}" \
               --documentation "${{ github.server_url }}/${{ github.repository }}/blob/main/README.md" \
               --licenses "MIT" \
@@ -760,7 +754,8 @@ jobs:
           set -euo pipefail
           gh attestation verify \
             "oci://${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ needs.merge.outputs.image_digest }}" \
-            --owner fluxo-kt
+            --repo "${{ github.repository }}" \
+            --signer-workflow "${{ github.repository }}/.github/workflows/publish.yml"
 
       - name: Generate release summary
         run: |
@@ -803,8 +798,9 @@ jobs:
           ## Extensions
 
           - **Total catalog entries:** ${{ needs.prep.outputs.catalog_total }}
-          - **Enabled extensions:** ${{ needs.prep.outputs.catalog_enabled }}
-          - **Disabled extensions:** ${{ needs.prep.outputs.catalog_disabled }}
+          - **Enabled extensions and modules:** ${{ needs.prep.outputs.catalog_modules }}
+          - **Enabled tools:** ${{ needs.prep.outputs.catalog_tools }}
+          - **Disabled catalog entries:** ${{ needs.prep.outputs.catalog_disabled }}
           - **Preload and auto-create details:** See generated release notes and docs for the manifest-derived lists.
 
           ## Platforms
@@ -896,7 +892,8 @@ jobs:
           ```bash
           # Verify with GitHub CLI (recommended)
           gh attestation verify oci://${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ needs.merge.outputs.image_digest }} \
-            --owner fluxo-kt
+            --repo "${{ github.repository }}" \
+            --signer-workflow "${{ github.repository }}/.github/workflows/publish.yml"
 
           # Verify with Cosign
           cosign verify-attestation \
@@ -913,7 +910,7 @@ jobs:
 
           ### SBOM
 
-          Verify the BuildKit SBOM attestations generated during build:
+          Verify the signed SPDX SBOM for each platform’s Nix closure.
 
           ```bash
           bun scripts/release/verify-sbom.ts \
@@ -1105,7 +1102,7 @@ jobs:
               --exact-platforms \
               --require-annotations \
               --title "aza-pg Single-Node PostgreSQL" \
-              --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_enabled }} extensions (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
+              --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_modules }} extensions and ${{ needs.prep.outputs.catalog_tools }} tools (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
               --created "${{ needs.prep.outputs.timestamp }}" \
               --documentation "${{ github.server_url }}/${{ github.repository }}/blob/main/README.md" \
               --licenses "MIT" \
@@ -1145,7 +1142,8 @@ jobs:
 
           gh attestation verify \
             "oci://${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ needs.merge.outputs.image_digest }}" \
-            --owner fluxo-kt
+            --repo "${{ github.repository }}" \
+            --signer-workflow "${{ github.repository }}/.github/workflows/publish.yml"
 
           # The cosign route to the same provenance, as docs/PRODUCTION.md and the run summary give it;
           # running it here keeps the documented --type valid (slsaprovenance, the v0.2 type, matches nothing).

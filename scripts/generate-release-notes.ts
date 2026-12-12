@@ -22,7 +22,7 @@
  *   --pg-version          PostgreSQL version (e.g., "18.1")
  *   --tag                 Full image tag (e.g., "18.1-202511132330-single-node")
  *   --digest              Image digest (e.g., "sha256:abc123...")
- *   --catalog-enabled     Number of enabled extensions
+ *   --catalog-enabled     Number of enabled catalog entries
  *   --output              Output markdown file path
  *   --package-version-id  (Optional) GHCR package version ID for package link
  *   --compressed-size     (Optional) Compressed image size (e.g., "248MB")
@@ -547,7 +547,7 @@ function generateConfigurationSection(): string[] {
   lines.push("<details>");
   lines.push("<summary><b>Workload Type Recommendations</b></summary>");
   lines.push("");
-  lines.push("| Workload | `POSTGRES_WORKLOAD_TYPE` | Connections | Use Case |");
+  lines.push("| Workload | `POSTGRES_WORKLOAD_TYPE` | Target connections | Use Case |");
   lines.push("|----------|--------------------------|-------------|----------|");
   lines.push(
     "| Web applications | `web` | 200 | High-concurrency apps with short-lived connections |"
@@ -561,7 +561,7 @@ function generateConfigurationSection(): string[] {
   );
   lines.push("");
   lines.push(
-    "**Technical details**: Connection limits scale with RAM (<2GB: 50%, 2-4GB: 70%, 4-8GB: 85%, ≥8GB: 100%). DW workload uses a larger WAL size (min_wal_size 4GB, max_wal_size 16GB) and work_mem (up to 256MB) for complex queries."
+    "[Auto-Config](https://github.com/fluxo-kt/aza-pg/blob/main/README.md#auto-config) reduces these targets on smaller RAM tiers and can lower `max_connections` further to fit the memory budget shared with `work_mem`. The default `POSTGRES_ACTIVE_CONNECTIONS_PERCENT=100` allows for every connection to be busy. Lower it only for mostly idle pools. This increases query memory at the risk of running out under higher concurrency. `-c` and `ALTER SYSTEM` override auto-tuning. The `dw` profile uses larger WAL limits (`min_wal_size` 4 GB, `max_wal_size` 16 GB) and up to 256 MB of `work_mem` for complex queries."
   );
   lines.push("");
   lines.push("</details>");
@@ -817,7 +817,7 @@ function generateMarkdown(
   lines.push("");
   lines.push("# Verify SPDX SBOM attestations (run from a clone of this repository)");
   lines.push("bun scripts/release/verify-sbom.ts \\");
-  lines.push(`  --image ${REGISTRY}:${args.tag}`);
+  lines.push(`  --image ${REGISTRY}@${args.digest}`);
   lines.push("```");
   lines.push("");
 
@@ -872,7 +872,7 @@ async function main() {
   console.log(`✓ Release notes generated: ${outputPath}`);
   console.log(`  PostgreSQL: ${args.pgVersion}`);
   console.log(`  Tag: ${args.tag}`);
-  console.log(`  Enabled extensions: ${args.catalogEnabled}`);
+  console.log(`  Enabled catalog entries: ${args.catalogEnabled}`);
   console.log(`  Categories: ${categoryGroups.length}`);
   console.log(`  Changelog: ${changelogContent ? "included" : "not found"}`);
 }

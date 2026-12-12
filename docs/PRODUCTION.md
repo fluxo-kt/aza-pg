@@ -373,7 +373,7 @@ cosign verify \
 
 ```bash
 # Using GitHub CLI (recommended)
-gh attestation verify oci://ghcr.io/fluxo-kt/aza-pg@sha256:<digest> --owner fluxo-kt
+gh attestation verify oci://ghcr.io/fluxo-kt/aza-pg@sha256:<digest> --repo fluxo-kt/aza-pg --signer-workflow fluxo-kt/aza-pg/.github/workflows/publish.yml
 
 # Using Cosign: the provenance is SLSA v1, so `--type slsaprovenance` (v0.2) matches nothing
 cosign verify-attestation \

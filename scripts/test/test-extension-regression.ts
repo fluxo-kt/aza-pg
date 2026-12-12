@@ -7,8 +7,7 @@
  * `enabled: false` — never a hand-kept list, which silently stopped running the suites it omitted.
  * A directory with no manifest entry is an error, not a skip. The mode only picks the preload list.
  *
- * All files run in the `postgres` database because pg_cron and pg_net run their background workers
- * there; each file creates its own uniquely named objects.
+ * Use postgres for the background workers. Each trusted SQL fixture runs in a rolled-back transaction.
  *
  * Usage:
  *   bun scripts/test/test-extension-regression.ts [image] [--mode=production|regression]
@@ -80,21 +79,26 @@ async function main(): Promise<number> {
       await $`docker run -d --name ${container} ${TEST_SERVER} -e POSTGRES_PASSWORD=postgres ${preloadEnv} ${resolveImageTag()}`.quiet();
       await waitForPostgres({ container, timeout: TIMEOUTS.startup });
     }
+    if (!suites.length) throw new Error("No enabled SQL regression fixtures found");
     const results: TestResult[] = [];
+    const references = new Map<string, string>();
     for (const name of suites) {
       const sqlFile = join(SUITE_DIR, name, "sql/basic.sql");
       const expectedFile = join(SUITE_DIR, name, "expected/basic.out");
-      if (options.generateExpected && !(await Bun.file(expectedFile).exists())) {
-        await Bun.write(expectedFile, "");
-      }
-      const result = await runRegressionTest(name, sqlFile, expectedFile, {
-        containerName: container,
-        database: "postgres",
-        user: "postgres",
-      });
+      const result = await runRegressionTest(
+        name,
+        sqlFile,
+        options.generateExpected ? undefined : expectedFile,
+        {
+          containerName: container,
+          database: "postgres",
+          user: "postgres",
+        }
+      );
       results.push(result);
-      if (options.generateExpected) await Bun.write(expectedFile, result.actualOutput);
-      const mark = result.passed ? "PASS" : "FAIL";
+      if (options.generateExpected && result.passed)
+        references.set(expectedFile, result.actualOutput);
+      const mark = !result.passed ? "FAIL" : options.generateExpected ? "CAPTURED" : "PASS";
       console.log(
         `${mark}: ${name} (${Math.round(result.duration)}ms)${result.error ? ` - ${result.error}` : ""}`
       );
@@ -102,8 +106,13 @@ async function main(): Promise<number> {
         console.log(result.diff);
       }
     }
-    if (options.generateExpected) return 0;
     const failed = results.filter((r) => !r.passed);
+    if (options.generateExpected) {
+      // A late SQL error must leave even the earlier references intact.
+      if (failed.length) return 1;
+      for (const [file, output] of references) await Bun.write(file, output);
+      return 0;
+    }
     await generateRegressionDiffs(
       results,
       join(import.meta.dir, "../../extension-regression.diffs")

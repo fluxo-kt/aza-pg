@@ -14,7 +14,15 @@
  * https://github.com/opencontainers/image-spec/blob/main/annotations.md
  */
 
+import { $ } from "bun";
 import { error } from "./logger";
+
+/** Compare the registry index across platforms, independent of the platform pulled locally. */
+export function inspectDigest(ref: string) {
+  return $`docker buildx imagetools inspect ${ref} --format "{{.Manifest.Digest}}"`
+    .nothrow()
+    .quiet();
+}
 
 /**
  * OCI metadata options (all optional)

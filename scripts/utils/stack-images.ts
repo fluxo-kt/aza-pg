@@ -75,7 +75,7 @@ const TOOL_PIN =
   /\b((?:[a-z0-9-]+\.[a-z0-9.-]+\/)?[a-z0-9][a-z0-9._-]*\/[a-z0-9._-]+)(?::([A-Za-z0-9._-]+))?(@sha256:[0-9a-f]{64})/g;
 
 /**
- * Every third-party image the repo pins, one entry per repo:tag — the one list both the update check and the CVE
+ * Every third-party image the repo pins, one entry per distinct reference — the one list both the update check and the CVE
  * scan read, so an image one of them follows can never be missing from the other. `files` is the tracked file list
  * (`git ls-files`, or `git ls-tree` of a release), read under `root`:
  * - stacks/ and deployments/: service image values in YAML and image references in text snippets;
@@ -99,7 +99,7 @@ export async function pinnedImages(files: string[], root = "."): Promise<PinnedI
       const { host, repo } = splitRegistry(m[1]!);
       if (repo === "fluxo-kt/aza-pg" || repo === "aza-pg") continue;
       const tag = m[2] ?? "";
-      const key = `${host}/${repo}:${tag}`;
+      const key = `${host}/${repo}:${tag}${m[3] ?? ""}`;
       const known = images.get(key) ?? {
         host,
         repo,

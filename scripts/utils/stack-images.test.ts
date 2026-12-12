@@ -35,6 +35,16 @@ await Bun.write(path.join(root, "docs/notes.md"), "    image: unrelated/thing:1.
 const images = await pinnedImages(["stacks/x/compose.yml", "scripts/a.ts", "docs/notes.md"], root);
 const byRepo = new Map(images.map((i) => [i.repo, i]));
 
+test("scan and check separate digests even when tags match", async () => {
+  const refs = ["a", "b"].map((char) => `org/tool:edge@sha256:${char.repeat(64)}`);
+  const files: [string, string] = ["scripts/one.ts", "scripts/two.ts"];
+  await Bun.write(path.join(root, files[0]), refs.join("\n"));
+  await Bun.write(path.join(root, files[1]), refs[0]!);
+  const pins = await pinnedImages(files, root);
+  expect(pins.map((pin) => pin.ref)).toEqual(refs);
+  expect(pins.map((pin) => pin.files)).toEqual([files, [files[0]]]);
+});
+
 test("splits the registry by Docker's rule, not a host list", () => {
   expect(byRepo.get("group/tool")?.host).toBe("registry.gitlab.com");
   expect(byRepo.get("cloudnative-pg/pgbouncer")?.host).toBe("ghcr.io");

@@ -8,7 +8,42 @@ import {
   isSameReleaseLine,
   parseLsRemoteHeadOutput,
   refsPointToSameCommit,
+  withImageDigest,
 } from "./check-updates";
+
+describe("registry rebuilds", () => {
+  const digest = "sha256:" + "a".repeat(64);
+  const ref = "org/image:master@" + digest;
+  const row = {
+    name: "org/image",
+    source: "repo",
+    sourceType: "git" as const,
+    releaseUrl: null,
+    current: "master (after v1)",
+    latest: "v1",
+    enabled: true,
+    updateAvailable: false,
+    notes: "same release",
+  };
+  test("a branch rebuild is due even with no new release", () => {
+    const changed = withImageDigest(row, ref, "sha256:" + "b".repeat(64));
+    expect(changed.updateAvailable).toBeTrue();
+    expect(changed.current).toBe(ref);
+    expect(changed.latest).toContain(":master@sha256:b");
+    expect(withImageDigest(row, ref, digest)).toEqual(row);
+  });
+  test("unknown digest is unresolved and a newer release takes priority", () => {
+    for (const value of ["", "sha256:abc", "lookup failed"]) {
+      const failed = withImageDigest(row, ref, value);
+      expect(failed.latest).toBeNull();
+      expect(failed.notes).toStartWith("Could not");
+    }
+    const due = { ...row, latest: "v2", updateAvailable: true };
+    expect(withImageDigest(due, ref, "")).toEqual(due);
+    const unknown = { ...row, latest: null };
+    expect(withImageDigest(unknown, ref, digest)).toEqual(unknown);
+  });
+});
 
 describe("compareTagVersions", () => {
   test("detects newer and older comparable tags", () => {

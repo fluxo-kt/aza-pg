@@ -77,6 +77,7 @@ import {
   type OCIMetadataOptions,
   parseOCIMetadataArg,
   buildOCIAnnotations,
+  inspectDigest,
   validateOCIMetadata,
 } from "../utils/oci-metadata";
 
@@ -534,10 +535,7 @@ async function verifyExpectedDigest(imageRef: string, expectedDigest: string): P
     info(`Verifying promoted image digest matches expected: ${expectedDigest}`);
 
     // Get actual digest from manifest
-    const result =
-      await $`docker buildx imagetools inspect ${imageRef} --format "{{.Manifest.Digest}}"`
-        .nothrow()
-        .quiet();
+    const result = await inspectDigest(imageRef);
 
     if (result.exitCode !== 0) {
       error(`Failed to inspect promoted image: ${imageRef}`);

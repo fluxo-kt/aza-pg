@@ -22,6 +22,7 @@ import { MANIFEST_ENTRIES, MANIFEST_METADATA } from "./manifest-data";
 import type { ManifestEntry } from "./manifest-data";
 import { workingTreeTrackedFiles } from "../utils/git-files";
 import { pinnedImages } from "../utils/stack-images";
+import { inspectDigest } from "../utils/oci-metadata";
 import { TOOLS, TOOL_NAMES, toolVersions } from "../nix/tools";
 
 export interface UpdateInfo {
@@ -565,6 +566,41 @@ const IMAGE_SOURCES: Record<
   "grafana/grafana": { repository: "https://github.com/grafana/grafana", tags: "registry" },
 };
 
+// A newer release takes priority. For a current tag, compare what Docker actually pulls.
+export function withImageDigest(row: UpdateInfo, ref: string, digest: string): UpdateInfo {
+  if (row.updateAvailable || row.latest === null) return row;
+  const [tag, pinned] = ref.split("@");
+  if (!/^sha256:[a-f0-9]{64}$/.test(digest))
+    return {
+      ...row,
+      latest: null,
+      notes: `Could not resolve the index digest for ${tag}: ${digest || "empty result"}`,
+    };
+  if (digest === pinned) return row;
+  return {
+    ...row,
+    current: ref,
+    latest: `${tag}@${digest}`,
+    updateAvailable: true,
+    notes: "Review and scan the registry build before pinning its digest",
+  };
+}
+
+async function checkImagePin(row: UpdateInfo, ref: string, files: string[]): Promise<UpdateInfo> {
+  if (!row.updateAvailable && row.latest !== null) {
+    // Supplying the digest here would inspect the old build even after a tag moves.
+    const result = await inspectDigest(ref.split("@")[0]!);
+    row = withImageDigest(
+      row,
+      ref,
+      result.exitCode === 0
+        ? result.text().trim()
+        : `inspect exited ${result.exitCode}: ${result.stderr.toString().trim()}`
+    );
+  }
+  return { ...row, files, notes: `${row.notes} (pinned in ${files.join(", ")})` };
+}
+
 const RegistryTagList = type({ tags: "string[] | null" });
 const RegistryToken = type({ "token?": "string", "access_token?": "string" });
 
@@ -829,7 +865,7 @@ async function main() {
         image.tag,
         upstream.repository
       );
-      results.push({ ...update, files: image.files, notes: `${update.notes} (${pinnedIn})` });
+      results.push(await checkImagePin(update, image.ref, image.files));
       continue;
     }
     const onBranch = upstream.branch !== undefined && image.tag === upstream.branch;
@@ -844,12 +880,16 @@ async function main() {
       enabled: true,
     });
     if (update)
-      results.push({
-        ...update,
-        current: onBranch ? `${image.tag} (after ${upstream.base})` : image.tag,
-        files: image.files,
-        notes: `${update.notes} (${pinnedIn})`,
-      });
+      results.push(
+        await checkImagePin(
+          {
+            ...update,
+            current: onBranch ? `${image.tag} (after ${upstream.base})` : image.tag,
+          },
+          image.ref,
+          image.files
+        )
+      );
   }
 
   // The checkers come from flake.nix (scripts/nix/tools.ts), so their versions follow nixpkgs, which can trail an

@@ -128,6 +128,13 @@ declare -A STORAGE_MAINT_IO_CONCURRENCY=(
     [hdd]=10
 )
 
+# Compose puts its bootstrap before the server command. The parent holds the same lock through exec.
+replica_bootstrap=""
+if [ "${1:-}" = /usr/local/bin/replica-entrypoint.sh ]; then
+    replica_bootstrap=$1
+    shift
+fi
+
 if [ "$#" -eq 0 ]; then
     set -- postgres
 elif [ "${1#-}" != "$1" ]; then
@@ -305,7 +312,7 @@ DATA_DIR="${PGDATA:-}"
 OPERATOR_CONFIG=""
 declare -A OPERATOR_SET=() # setting name → value the operator passed on the command line
 OPERATOR_ARGS=()
-STARTS_SERVER=true # false for postgres options that print and exit (upstream's _pg_want_help list, plus -C)
+STARTS_SERVER=true
 while [ "$#" -gt 0 ]; do
     arg="$1"
     shift
@@ -313,8 +320,11 @@ while [ "$#" -gt 0 ]; do
         -c) pair="${1:-}"; [ "$#" -gt 0 ] && shift ;;
         -c*) pair="${arg#-c}" ;;
         --*=*) pair="${arg#--}" ;;
-        -C* | -'?' | --help | --describe-config | -V | --version) STARTS_SERVER=false; OPERATOR_ARGS+=("$arg"); continue ;;
-        -D) DATA_DIR="${1:-}"; OPERATOR_ARGS+=("$arg" "${1:-}"); [ "$#" -gt 0 ] && shift; continue ;;
+        -'?' | --help | --describe-config | -V | --version) exec postgres "$arg" ;;
+        -C) STARTS_SERVER=false; query="${1:?expected a setting after -C}"; shift; continue ;;
+        -C*) STARTS_SERVER=false; query="${arg#-C}"; continue ;;
+        -D) DATA_DIR="${1:?expected a data directory after -D}"; shift; continue ;;
+        -D*) DATA_DIR="${arg#-D}"; continue ;;
         *) OPERATOR_ARGS+=("$arg"); continue ;;
     esac
     # PostgreSQL accepts --config-file and -c config_file alike, and matches names case-insensitively.
@@ -328,16 +338,119 @@ while [ "$#" -gt 0 ]; do
     OPERATOR_SET[$name]="${pair#*=}"
     OPERATOR_ARGS+=(-c "$pair")
 done
+
+# initdb, key management and the upstream entrypoint all use PGDATA. Forwarding
+# -D to postgres alone can initialize one directory while locking another.
+export PGDATA="${DATA_DIR:?set PGDATA or pass -D with the cluster directory}"
 OPERATOR_CONFIG="${OPERATOR_CONFIG:-${DATA_DIR}/postgresql.conf}"
+as_postgres() { if (( EUID == 0 )); then gosu postgres "$@"; else "$@"; fi; }
+upgrade_from=""
+# One server per data directory, across containers. PostgreSQL's own guard (postmaster.pid and a System V shared memory
+# key) compares PIDs and IPC keys, which another container's namespaces hide, so without a lock a second container on the
+# same volume starts a second postmaster on the same files and corrupts them. A flock lives in the host kernel, so it
+# reaches every container on this host (measured on a local volume). Unmeasured: other hosts sharing a network disk. The descriptor stays open through upstream's
+# exec into postgres, so the server holds the lock for its whole life and the kernel frees it on any death. The
+# directory itself is locked: a file inside it would make initdb refuse the directory as not empty. Neither
+# stale PID removal nor a clone is safe without proving exclusive access first.
+if [ "$STARTS_SERVER" = true ]; then
+    mkdir -p "$DATA_DIR"
+    exec {data_dir_lock}<"$DATA_DIR"
+    lock_rc=0
+    flock -n -E 100 "$data_dir_lock" || lock_rc=$?
+    if [ "$lock_rc" = 100 ]; then
+        echo "[POSTGRES] [AUTO-CONFIG] another container runs a server on ${DATA_DIR}; waiting until it stops, since two servers on one data directory corrupt it" >&2
+        # In the background: tini signals only this shell, and a shell waiting on a foreground child acts on SIGINT or
+        # SIGTERM only once that child exits, so `docker stop` would hang to its timeout. The lock belongs to the open
+        # descriptor this shell shares, so it stays held after flock exits.
+        flock "$data_dir_lock" &
+        wait "$!"
+    elif [ "$lock_rc" != 0 ]; then
+        echo "[POSTGRES] ERROR: cannot lock $DATA_DIR (flock exited $lock_rc). Check permissions and use a volume that supports flock." >&2
+        exit 1
+    fi
+fi
+# An empty data directory beside another major's cluster (PGDATA paths carry the major) is an upgrade, never a fresh
+# initdb that would leave the operator's data behind. Images built with shipMajorUpgrade (manifest) carry the upgrade;
+# others stop instead. A standby is never upgraded: pg_upgrade cannot carry its replication state, it is re-cloned.
+# Clusters are told apart by the major in their path, against this image's: the highest one below it is the upgrade
+# source (lower ones are rollback copies earlier upgrades kept); one above it was made by a newer image, so this image is
+# the rollback of that upgrade and must never treat it as its own past. The path, not PG_VERSION, so a test can place a
+# same-major cluster at the major-below path.
+if [ "$STARTS_SERVER" = true ]; then
+    upgrade_pending=/var/lib/postgresql/.aza-upgrade-pending
+    # initdb writes PG_VERSION before pg_upgrade transfers the data. A killed upgrade must never serve that target.
+    if [ -e "$upgrade_pending" ]; then
+        echo "[POSTGRES] [MAJOR-UPGRADE] ERROR: incomplete upgrade recorded in ${upgrade_pending}. Keep both data directories and restore from a verified backup or finish recovery before removing this marker." >&2
+        exit 1
+    fi
+    old_data="" old_major=0 newer=""
+    for dir in /var/lib/postgresql/*/docker; do
+        major=${dir#/var/lib/postgresql/} && major=${major%/docker}
+        case $major in '' | *[!0-9]*) continue ;; esac
+        [ "$dir" != "$DATA_DIR" ] && [ -f "${dir}/PG_VERSION" ] || continue
+        if [ "$major" -gt "$PG_MAJOR" ]; then newer=$dir; elif [ "$major" -gt "$old_major" ]; then old_data=$dir old_major=$major; fi
+    done
+    die() { echo "[POSTGRES] [MAJOR-UPGRADE] ERROR: found the PostgreSQL $(cat "${1}/PG_VERSION") cluster ${1} beside ${DATA_DIR}: ${2}" >&2; exit 1; }
+    # With PGDATA empty, a newer cluster holds the newest data: upgrading an older copy or running initdb would hide it.
+    [ -z "$newer" ] || [ -f "${DATA_DIR}/PG_VERSION" ] ||
+        die "$newer" "it is newer than this PostgreSQL ${PG_MAJOR} image; run the image that made it"
+    if [ -n "$old_data" ] && [ ! -f "${DATA_DIR}/PG_VERSION" ]; then
+        [ -z "$replica_bootstrap" ] || die "$old_data" "keep this cluster and clone the replica onto a fresh volume"
+        [ ! -f "${old_data}/standby.signal" ] || die "$old_data" "a standby is not upgraded; upgrade the primary, then re-clone this replica from it"
+        command -v aza-pg-major-upgrade >/dev/null || die "$old_data" "this image does not upgrade from that major; keep running the image that made it"
+        upgrade_from=$old_data
+    elif [ -n "$old_data" ] && [ "${old_data}/global/pg_control" -nt "${DATA_DIR}/global/pg_control" ]; then
+        # The older cluster ran after this one was made: a rollback to the previous image. Starting here would serve the
+        # copy taken at the upgrade, silently missing every write made since the rollback. (--link leaves no pg_control there to
+        # compare.) File times, not a recorded checkpoint (Unmeasured: tar and rsync -a copies keep them); a false
+        # refusal costs one choice the message names, while a recorded LSN needs stored state and an old-major control reader.
+        die "$old_data" "it ran after ${DATA_DIR} was upgraded from it, so each may hold writes the other lacks. To upgrade it again, delete ${DATA_DIR} (losing writes made there since the upgrade); to keep ${DATA_DIR}, delete ${old_data}"
+    fi
+    # A direct server start bypasses the replica script and must never serve a partial backup.
+    if [ -z "$replica_bootstrap" ] && [ -e /var/lib/postgresql/.aza-replica-pending ]; then
+        echo "[REPLICA] ERROR: incomplete clone in $DATA_DIR. Keep this volume and clone onto a fresh one." >&2
+        exit 1
+    fi
+    require_locked_directory() {
+        # Compare directory identity so symlink aliases keep working.
+        if ! [ "$1" -ef "/proc/self/fd/$data_dir_lock" ]; then
+            echo "[POSTGRES] ERROR: data_directory '$1' differs from locked PGDATA '$DATA_DIR'. Set PGDATA to the cluster directory and use --config-file for a separate configuration." >&2
+            exit 1
+        fi
+    }
+    if [ -n "${OPERATOR_SET[data_directory]+set}" ]; then
+        require_locked_directory "${OPERATOR_SET[data_directory]}"
+    fi
+    if [ -n "$replica_bootstrap" ]; then
+        "$replica_bootstrap" --clone-only
+    fi
+    # Let PostgreSQL resolve includes and ALTER SYSTEM itself. Even the private
+    # migration server reads this file without the final server's command line.
+    if [ -f "$OPERATOR_CONFIG" ]; then
+        configured_dir=$(as_postgres postgres -C data_directory -c "config_file=$OPERATOR_CONFIG")
+        require_locked_directory "$configured_dir"
+    fi
+fi
+
 ALTER_SYSTEM_FILE="${DATA_DIR}/postgresql.auto.conf"
 
-# The value the operator gave a setting with -c or ALTER SYSTEM (both beat auto-tuning), else nothing.
-# postgresql.auto.conf is written by PostgreSQL itself, one "name = 'value'" line per setting.
+# Size memory and explain overrides from the same snapshot. Only PostgreSQL's
+# machine-written ALTER SYSTEM file has this one-assignment-per-line format.
+declare -A ALTERED=()
+if [ -r "$ALTER_SYSTEM_FILE" ]; then
+    while IFS= read -r line; do
+        [[ "$line" == [a-zA-Z_]*" = "* ]] || continue
+        ALTERED["${line%% = *}"]="${line#* = }"
+    done < "$ALTER_SYSTEM_FILE"
+fi
+
+# Command-line values win. Only the two numeric memory inputs need unquoting.
 operator_value() {
     if [ -n "${OPERATOR_SET[$1]+set}" ]; then
         printf '%s' "${OPERATOR_SET[$1]}"
     else
-        awk -F ' = ' -v n="$1" '$1 == n { v = $2 } END { gsub(/\x27/, "", v); print v }' "$ALTER_SYSTEM_FILE" 2>/dev/null || true
+        local value="${ALTERED[$1]-}"
+        printf '%s' "${value//\'/}"
     fi
 }
 
@@ -362,18 +475,17 @@ OPERATOR_WORK_MEM_KB=$(memory_kb "$OPERATOR_WORK_MEM")
 [ -n "$OPERATOR_WORK_MEM" ] && [ -z "$OPERATOR_WORK_MEM_KB" ] &&
     echo "[POSTGRES] [AUTO-CONFIG] WARNING: work_mem '${OPERATOR_WORK_MEM}' is not a whole number with a unit (e.g. 1536kB), so the memory fit sizes max_connections without it; the memory verdict below may be wrong" >&2
 
-as_postgres() { if [ "$(id -u)" = 0 ]; then gosu postgres "$@"; else "$@"; fi; }
-
 # A server recovering WAL (standby.signal: a replica; recovery.signal: a backup restore) refuses to start with any of
 # five limits below the value the primary ran with, which pg_control records (see RAISE_ARGS). max_connections also
 # sizes work_mem, so the memory fit takes the primary's as its floor instead of being raised past the fit afterwards.
 PRIMARY_CONTROLDATA=""
+PRIMARY_MAX_CONNECTIONS=0
 if [ "$STARTS_SERVER" = true ] && { [ -f "${DATA_DIR}/standby.signal" ] || [ -f "${DATA_DIR}/recovery.signal" ]; }; then
     PRIMARY_CONTROLDATA=$(as_postgres pg_controldata -D "$DATA_DIR") || PRIMARY_CONTROLDATA=""
+    PRIMARY_MAX_CONNECTIONS=$(awk -F ': *' '$1 == "max_connections setting" { print $2 }' <<<"$PRIMARY_CONTROLDATA")
+    # Unreadable: no floor here; the RAISE_ARGS block names the problem and stops.
+    [[ "$PRIMARY_MAX_CONNECTIONS" =~ ^[0-9]+$ ]] || PRIMARY_MAX_CONNECTIONS=0
 fi
-PRIMARY_MAX_CONNECTIONS=$(awk -F ': *' '$1 == "max_connections setting" { print $2 }' <<<"$PRIMARY_CONTROLDATA")
-# Unreadable: no floor here; the RAISE_ARGS block names the problem and stops.
-[[ "$PRIMARY_MAX_CONNECTIONS" =~ ^[0-9]+$ ]] || PRIMARY_MAX_CONNECTIONS=0
 
 # The share of max_connections assumed to run queries at the same moment. 100 (default) sizes work_mem so every
 # connection can be busy at once without an OOM kill; a lower value gives each query more memory, for apps whose pools
@@ -652,6 +764,9 @@ PG_SHAREDIR=$(pg_config --sharedir)
 # and the Nix image's sharedir is a read-only store path. pgsodium.getkey_script below points the server at it.
 PGSODIUM_GETKEY_PATH="/usr/share/postgresql/${PG_MAJOR}/extension/pgsodium_getkey"
 SHARED_PRELOAD_LIBRARIES=${POSTGRES_SHARED_PRELOAD_LIBRARIES:-$DEFAULT_SHARED_PRELOAD_LIBRARIES}
+# pg1-path is by definition the data directory this server runs (pgBackRest takes the environment over its config
+# file), so archive_command and stanza-upgrade below hold even with a custom PGDATA or an old path in the config.
+[ -z "$DATA_DIR" ] || export PGBACKREST_PG1_PATH="$DATA_DIR"
 
 # WAL level configuration (logical for CDC, replica for replication, minimal for single-node)
 # Default: logical (safest, enables CDC extensions like wal2json)
@@ -771,8 +886,8 @@ else # cmp could not read one of them: the image is broken, and guessing either 
     printf '%s\n' "[POSTGRES] [AUTO-CONFIG] ERROR: cannot compare pgsodium_getkey with the image's copy" >&2
     exit 1
 fi
-if [ "$image_getkey" = false ]; then
-    : # the operator's getkey owns the key: nothing to check, write or warn about
+if [ "$image_getkey" = false ] || [ "$STARTS_SERVER" = false ]; then
+    : # A configuration query must never create a key or change its recorded source.
 elif [ -n "${PGSODIUM_KEY_FILE:-}" ]; then
     operator_key=$(as_postgres cat "$PGSODIUM_KEY_FILE" 2>/dev/null | tr -d '[:space:]' || true)
     if ! [[ "$operator_key" =~ ^[0-9a-fA-F]{64}$ ]]; then
@@ -838,9 +953,9 @@ if [ "${current_key,,}" = "$PUBLISHED_PGSODIUM_KEY" ]; then
 fi
 
 # A config-file string literal doubles single quotes and treats backslash as an escape character.
-conf_quote() {
-    local q="'" text="${1//\\/\\\\}"
-    printf "'%s'" "${text//$q/$q$q}"
+conf_line() {
+    local q="'" text="${2//\\/\\\\}"
+    printf "%s '%s'\n" "$1" "${text//$q/$q$q}"
 }
 
 # /var/run/postgresql is PostgreSQL's socket directory, writable even on read-only root filesystems.
@@ -854,9 +969,9 @@ AUTO_CONFIG_FILE="${AUTO_CONFIG_DIR}/aza-auto-config.conf"
     # container, then the operator's file, then auto-tuning. A plain include, not include_if_exists: the image ships
     # the file, and a missing one should stop the server rather than silently drop the base settings.
     echo "include '/etc/postgresql/postgresql-base.conf'"
-    echo "include $(conf_quote "$OPERATOR_CONFIG")"
+    conf_line include "$OPERATOR_CONFIG"
     for setting in "${AUTO_SETTINGS[@]}"; do
-        echo "${setting%%=*} = $(conf_quote "${setting#*=}")"
+        conf_line "${setting%%=*} =" "${setting#*=}"
     done
 } > "$AUTO_CONFIG_FILE"
 chmod 0644 "$AUTO_CONFIG_FILE"
@@ -883,8 +998,7 @@ for setting in "${AUTO_SETTINGS[@]}"; do
         echo "[POSTGRES] [AUTO-CONFIG] ${name}: -c ${OPERATOR_SET[$name]} overrides auto-tuned ${tuned}"
         continue
     fi
-    # postgresql.auto.conf is written by PostgreSQL itself, one "name = 'value'" line per setting.
-    altered=$(awk -F ' = ' -v n="$name" '$1 == n { v = $2 } END { print v }' "$ALTER_SYSTEM_FILE" 2>/dev/null || true)
+    altered="${ALTERED[$name]-}"
     if [ -n "$altered" ]; then
         echo "[POSTGRES] [AUTO-CONFIG] ${name}: ALTER SYSTEM ${altered} overrides auto-tuned ${tuned}"
         continue
@@ -898,6 +1012,13 @@ for setting in "${AUTO_SETTINGS[@]}"; do
         echo "[POSTGRES] [AUTO-CONFIG] ${name}: ${in_file} from ${OPERATOR_CONFIG} is ignored, auto-tuned ${applied} applies (base units; override with ALTER SYSTEM or -c)"
     fi
 done
+
+if [ "$STARTS_SERVER" = false ]; then
+    # Upstream treats -C as a server start and runs initdb on an empty volume.
+    # Pass the query first so other flags cannot consume it as their argument.
+    as_postgres postgres -C "$query" -c "config_file=${AUTO_CONFIG_FILE}" "${OPERATOR_ARGS[@]}"
+    exit
+fi
 
 # A server recovering WAL (standby.signal: a replica; recovery.signal: a backup restore) refuses to start with
 # "insufficient parameter settings" when any of these five is below the value the primary ran with: they size
@@ -924,6 +1045,10 @@ if [ -f "${DATA_DIR}/standby.signal" ] || [ -f "${DATA_DIR}/recovery.signal" ]; 
     done
 fi
 
+if [ -n "$upgrade_from" ]; then
+    as_postgres env SHARED_PRELOAD_LIBRARIES="$SHARED_PRELOAD_LIBRARIES" PGSODIUM_GETKEY_PATH="$PGSODIUM_GETKEY_PATH" \
+        aza-pg-major-upgrade "$upgrade_from" "$DATA_DIR" "$upgrade_pending" || exit 1
+fi
 # The first start on a different image fixes, before the server serves clients, what an image change breaks in an
 # existing data directory. The data directory records the image it last did this for (aza-pg-image); the key is the
 # resolved server binary: nixpkgs' withPackages wraps bin/postgres in the env's own store path, which changes with
@@ -1081,10 +1206,10 @@ migrate_database() {
 # A postmaster.pid left by an unclean stop (OOM kill, docker kill, stop timeout) names a PID that a fresh container
 # reuses: tini is PID 1, which older images' postmaster recorded, and later PIDs come back in the same order.
 # PostgreSQL ignores a stale lock only when that PID is its own or its parent's, so the temporary server below (a
-# pg_ctl child) refused to start on every such data directory. Nothing in this container runs postgres yet, and a
-# server in another container is invisible to the lock's PID check anyway, so a lock not naming a live postgres here
-# is stale.
-if [ "$STARTS_SERVER" = true ] && [ -f "${DATA_DIR}/postmaster.pid" ]; then
+# pg_ctl child) would refuse to start on every such data directory. Nothing in this container runs postgres yet, and the
+# flock above keeps any other container's server off this directory, so a lock not naming a live postgres here is
+# stale.
+if [ -f "${DATA_DIR}/postmaster.pid" ]; then
     lock_pid="" lock_comm=""
     read -r lock_pid <"${DATA_DIR}/postmaster.pid" || true
     read -r lock_comm 2>/dev/null <"/proc/${lock_pid:-0}/comm" || true
@@ -1093,7 +1218,7 @@ if [ "$STARTS_SERVER" = true ] && [ -f "${DATA_DIR}/postmaster.pid" ]; then
         echo "[POSTGRES] [AUTO-CONFIG] removed the stale postmaster.pid an unclean stop left (PID ${lock_pid:-unknown} is not a running server)" >&2
     fi
 fi
-if [ "$STARTS_SERVER" = true ] && [ -f "${DATA_DIR}/PG_VERSION" ] && [ ! -f "${DATA_DIR}/standby.signal" ] &&
+if [ -f "${DATA_DIR}/PG_VERSION" ] && [ ! -f "${DATA_DIR}/standby.signal" ] &&
     [ ! -f "${DATA_DIR}/recovery.signal" ] && [ "$previous_image" != "$image_key" ]; then
     update_dir=$(as_postgres mktemp -d)
     # shellcheck disable=SC2016 # $1 is the inner sh's argument
@@ -1102,6 +1227,24 @@ if [ "$STARTS_SERVER" = true ] && [ -f "${DATA_DIR}/PG_VERSION" ] && [ ! -f "${D
         { cat "${update_dir}/server.log" >&2; exit 1; }
     update_failed=""
     echo "[POSTGRES] [AUTO-CONFIG] first start on this image: updating extensions and rebuilding indexes whose text order changed with glibc; clients wait until it is done" >&2
+    # Each pgBackRest stanza records the cluster's system id and major; after a major upgrade archive_command fails
+    # until stanza-upgrade, so it runs before the steps below write WAL (the archiver would retry every segment and
+    # stall this start). It is a no-op otherwise ("already up to date"), so it runs on every image change, retried
+    # with the rest until it succeeds, and no state records whether an upgrade happened. `pgbackrest info` lists no
+    # stanzas (exit 0) where pgBackRest is not configured; its "stanza: <name>" lines name the configured ones.
+    if stanzas=$(as_postgres pgbackrest info 2>&1); then
+        for stanza in $(printf '%s\n' "$stanzas" | sed -n 's/^stanza: //p'); do
+            # Exit 0 means the stanza now matches this cluster (upgraded or already so): the operator's proof that
+            # backups follow it.
+            if out=$(as_postgres pgbackrest --stanza="$stanza" --pg1-socket-path="$update_dir" stanza-upgrade 2>&1); then
+                echo "[POSTGRES] [AUTO-CONFIG] pgBackRest stanza '${stanza}' matches this cluster" >&2
+            else
+                update_failed+="pgbackrest --stanza=${stanza} stanza-upgrade: ${out}"$'\n'
+            fi
+        done
+    else
+        update_failed+="pgbackrest info (its repository must be reachable to keep backups working): ${stanzas}"$'\n'
+    fi
     # postgres first: until then an older timescaledb there fails the queries below too. A command substitution, not
     # `< <(…)`: a failed listing must stop the container, never read as "no databases". template0 records no version.
     migrate_database postgres
@@ -1117,6 +1260,11 @@ if [ "$STARTS_SERVER" = true ] && [ -f "${DATA_DIR}/PG_VERSION" ] && [ ! -f "${D
     while IFS= read -r db; do
         [ -z "$db" ] || migrate_database "$db"
     done <<<"$databases"
+    # pg_upgrade carries planner statistics since PostgreSQL 18 but not extended ones (CREATE STATISTICS), so after a
+    # major upgrade the first queries would plan blind. --missing-stats-only makes it a no-op otherwise, so like
+    # stanza-upgrade above it runs on every image change.
+    as_postgres vacuumdb -h "$update_dir" --all --analyze-in-stages --missing-stats-only -q ||
+        update_failed+="vacuumdb --analyze-in-stages failed"$'\n'
     as_postgres pg_ctl -D "$DATA_DIR" -w -m fast stop >/dev/null
     if [ -n "$update_failed" ]; then
         printf '%s\n%s' "[POSTGRES] [AUTO-CONFIG] ERROR: the first start on this image could not bring these databases up to it, so the server was not started; every step is idempotent and the next start retries them all:" "$update_failed" >&2
@@ -1141,6 +1289,6 @@ source /usr/local/bin/docker-entrypoint.sh
 eval "upstream_$(declare -f docker_setup_env)"
 docker_setup_env() {
     upstream_docker_setup_env
-    if [ "$(id -u)" != 0 ]; then export -n POSTGRES_PASSWORD; fi
+    if (( EUID != 0 )); then export -n POSTGRES_PASSWORD; fi
 }
 _main postgres -c "config_file=${AUTO_CONFIG_FILE}" "${OPERATOR_ARGS[@]}" "${RAISE_ARGS[@]}"

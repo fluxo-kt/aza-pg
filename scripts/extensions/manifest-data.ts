@@ -17,13 +17,29 @@ export const MANIFEST_METADATA = {
   /** PostgreSQL version (e.g., "18.1") */
   pgVersion: "18.7",
   /**
-   * The pg_net test's echo server: oven/bun:<.tool-versions bun>-alpine at its multi-arch digest. Alpine avoids the
-   * Debian image's vulnerable zlib package (CVE-2026-85091). The tag is kept beside
-   * the digest so bun-image-pin.test.ts can fail when a Bun bump leaves it behind (the digest alone wins in Docker, so
-   * a stale one runs the old Bun silently). Re-resolve: `docker buildx imagetools inspect oven/bun:<version>-alpine`.
+   * The pg_net echo server needs only Bun. Use the distroless index to omit Alpine's BusyBox and OpenSSL
+   * packages. Check the tag against .tool-versions and the running binary against the tag in the suite.
    */
   bunImage:
-    "oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b",
+    "oven/bun:1.4.5-distroless@sha256:3a210956422ad81cf7532e1fc1f2eb9275d6ef4c2337a9d25d530f798e80726a",
+  /**
+   * Ship the major-upgrade machinery (previous-release symlinks, curl, tar, the upgrade step) in the released image.
+   * Off while every data directory it can meet is this major's (minor releases): off, those parts have no consumer in
+   * the image, so they stay out. Turn on in the release that bumps the major. A release with it off stops, naming the
+   * cluster, when it meets an older-major data directory, so an operator reaches the new major through a release that
+   * carries it.
+   */
+  shipMajorUpgrade: false,
+  /**
+   * The release whose server upgrades older data directories: the last release of the previous PostgreSQL major, by
+   * index digest (a tag can move). A data directory from an older major is upgraded with pg_upgrade by this release's
+   * server, fetched at first start (generate-previous-image.ts records its layers and store paths). `/update` repins it
+   * in the round that bumps the major; within one major it stays the newest release, so the upgrade path is testable.
+   * Shipped only when shipMajorUpgrade is true; the flake's image-major-upgrade output always includes it, so the
+   * upgrade suite proves it on every change either way.
+   */
+  previousImage:
+    "ghcr.io/fluxo-kt/aza-pg:18.7-202611261839-single-node@sha256:4f9649bf84a00cfb586ae0bdd2bb648ba962bc717d714abf5e57fe94c4f2b8d3",
   /**
    * glibc locales the image ships (UTF-8), so a session can `SET lc_monetary|lc_numeric|lc_time = '<name>.utf8'`.
    * PostgreSQL reads these from glibc, never from ICU, for to_char's L/D/G/TM patterns and the money type. New
@@ -183,6 +199,8 @@ export interface ManifestEntry {
   license?: string;
   nix?: {
     package?: string;
+    /** PostgreSQL build targets declared by a pinned source whose nixpkgs recipe gates a different release. */
+    pgMajors?: number[];
     inputs?: string[];
     nativeInputs?: string[];
     mesonFlags?: string[];
@@ -228,7 +246,7 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     source: {
       type: "git",
       repository: "https://github.com/pgvector/pgvector.git",
-      tag: "v0.8.7",
+      tag: "v1.0.0",
     },
     runtime: {
       sharedPreload: false,
@@ -382,7 +400,7 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     source: {
       type: "git",
       repository: "https://github.com/HypoPG/hypopg.git",
-      tag: "1.4.5",
+      tag: "1.4.6",
     },
     build: { type: "pgxs" },
     runtime: {
@@ -423,7 +441,7 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     source: {
       type: "git",
       repository: "https://github.com/okbob/plpgsql_check.git",
-      tag: "v2.11.1",
+      tag: "v2.12.1",
     },
     build: { type: "pgxs" },
     runtime: {
@@ -574,7 +592,7 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     source: {
       type: "git",
       repository: "https://github.com/pgroonga/pgroonga.git",
-      tag: "4.1.0",
+      tag: "4.1.1",
     },
     build: { type: "meson" },
     runtime: { sharedPreload: false, defaultEnable: false },
@@ -911,7 +929,7 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
   },
   {
     name: "timescaledb",
-    nix: { package: "timescaledb" },
+    nix: { package: "timescaledb", pgMajors: [16, 17, 18] },
     kind: "extension",
     soFileName: "timescaledb.so",
     category: "timeseries",
@@ -920,7 +938,7 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     source: {
       type: "git",
       repository: "https://github.com/timescale/timescaledb.git",
-      tag: "2.32.1",
+      tag: "2.32.3",
     },
     build: {
       type: "timescaledb",
@@ -938,15 +956,15 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
   },
   {
     name: "timescaledb_toolkit",
-    nix: { package: "timescaledb_toolkit" },
+    nix: { package: "timescaledb_toolkit", pgMajors: [16, 17, 18, 19] },
     kind: "extension",
-    soFileName: "timescaledb_toolkit-1.28.0.so",
+    soFileName: "timescaledb_toolkit-1.30.0.so",
     category: "timeseries",
     description: "Analytical hyperfunctions and sketches extending TimescaleDB.",
     source: {
       type: "git",
       repository: "https://github.com/timescale/timescaledb-toolkit.git",
-      tag: "1.29.0",
+      tag: "1.30.0",
     },
     build: {
       type: "cargo-pgrx",

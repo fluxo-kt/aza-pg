@@ -12,7 +12,6 @@ services:
     environment:
       PGBACKREST_STANZA: main
       PGBACKREST_REPO1_PATH: /backup/pgbackrest
-      PGBACKREST_PG1_PATH: /var/lib/postgresql/18/docker # the image's PGDATA
       PGBACKREST_REPO1_RETENTION_FULL: "7"
       PGBACKREST_REPO1_RETENTION_DIFF: "4"
       PGBACKREST_COMPRESS_TYPE: lz4
@@ -20,7 +19,7 @@ services:
       PGBACKREST_REPO1_BLOCK: "y"
     volumes:
       # The primary stack already mounts its backup volume here; this adds it to the single stack. A volume on the
-      # same host survives a lost container, not a lost host: add an off-site repository (repo2, e.g. S3) for that.
+      # same host cannot cover host loss. Choose storage for the failures in scope (docs/ARCHITECTURE.md).
       - postgres_backup:/backup
 
 volumes:

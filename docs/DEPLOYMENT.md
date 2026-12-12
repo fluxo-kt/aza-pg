@@ -4,13 +4,13 @@ Complete step-by-step guide for deploying aza-pg PostgreSQL 18 on Coolify-manage
 
 ## Quick Start (Phase 1: Single VPS)
 
-**Cost:** €12/month | **Complexity:** Low
+This example uses one VPS. Check [recovery needs](ARCHITECTURE.md#backup-strategy) and current costs before provisioning.
 
-This gets you production-ready PostgreSQL with:
+The example covers:
 
 - Auto-tuned configuration (5GB RAM, SSD optimized)
 - Connection pooling (2000 clients → 25 DB connections)
-- Daily backups to S3 (7-day retention, encrypted)
+- Optional Postgresus setup for daily S3 backups with seven-day retention
 - Prometheus + Grafana monitoring
 - The image's PostgreSQL extensions pre-installed ([catalog](EXTENSIONS.md))
 
@@ -21,7 +21,7 @@ This gets you production-ready PostgreSQL with:
 ### Required
 
 - [ ] Hetzner Cloud account with API token
-- [ ] Domain name (for Grafana/Postgresus web UIs)
+- [ ] Domain name if using named endpoints for Grafana or a separate Postgresus deployment
 - [ ] SSH key pair (`ssh-keygen -t ed25519`)
 - [ ] Docker installed locally (for testing configs)
 - [ ] Git repository for storing configs
@@ -46,7 +46,6 @@ Navigate to: Hetzner Cloud Console → Create Server
 - Type: CPX31 (4 vCPU, 8GB RAM, 160GB NVMe SSD)
 - Location: Falkenstein (fsn1) - Germany
 - Image: Ubuntu 24.04 LTS
-- Cost: ~€12/month
 
 **Bare VPS Alternative (CLI):**
 
@@ -76,7 +75,7 @@ hcloud server ip aza-pg-primary
 Create A records in your DNS provider:
 
 - `grafana.yourdomain.com` → VPS IP
-- `postgresus.yourdomain.com` → VPS IP
+- `postgresus.yourdomain.com` → VPS IP (only for a separately deployed UI)
 
 ---
 
@@ -303,7 +302,7 @@ MONITORING_PASSWORD=CHANGE_ME_TO_SECURE_PASSWORD
 GRAFANA_ADMIN_PASSWORD=CHANGE_ME_TO_SECURE_PASSWORD
 GRAFANA_ROOT_URL=https://grafana.yourdomain.com
 
-# Hetzner S3 Configuration (for backups)
+# Optional values for the Postgresus example. Configure storage in its UI.
 S3_ENDPOINT=fsn1.your-objectstorage.hetzner.cloud
 S3_BUCKET=aza-pg-backups-experimental
 S3_ACCESS_KEY=CHANGE_ME
@@ -366,11 +365,13 @@ Check the Services tab - all containers should show "Running" status.
 
 ```bash
 cd /opt/aza-pg-stack
-docker compose up -d
+sudo ./scripts/setup.sh
 
 # Check all services started
 docker compose ps
 ```
+
+Setup starts PostgreSQL first and prepares the monitoring login and PgBouncer credentials before starting the rest of the stack. It requires curl on the host. It waits for Compose health checks and a fresh successful Prometheus scrape of each target before reporting success.
 
 **Expected services:**
 
@@ -388,9 +389,8 @@ In Coolify UI, go to: Services → postgres → Logs → Execute Command
 Run these commands:
 
 ```bash
-# Check PostgreSQL is ready
-pg_isready
-# Expected: /var/run/postgresql:5432 - accepting connections
+# Check PostgreSQL has finished starting
+/usr/local/bin/healthcheck.sh
 
 # Check auto-config applied
 psql -U postgres -c "SHOW shared_buffers;"
@@ -406,7 +406,7 @@ psql -U postgres -c "SHOW random_page_cost;"
 **Bare VPS Alternative:**
 
 ```bash
-docker exec postgres pg_isready
+docker exec postgres /usr/local/bin/healthcheck.sh
 docker exec postgres psql -U postgres -c "SHOW shared_buffers;"
 docker exec postgres psql -U postgres -c "SHOW max_connections;"
 docker exec postgres psql -U postgres -c "SHOW random_page_cost;"
@@ -448,7 +448,7 @@ In Coolify UI:
 
 Access Grafana at: `https://grafana.yourdomain.com`
 
-**Without domain:** Access via port mapping at `http://VPS_IP:3000`
+**Without a domain**, open `http://127.0.0.1:3000` on the VPS or forward that loopback port to your workstation. The Phase 1 Compose file binds Grafana and Prometheus to loopback.
 
 Login:
 
@@ -457,20 +457,17 @@ Login:
 
 **6.3 Datasource and dashboard**
 
-Nothing to add by hand: `grafana/provisioning/` provisions the `Prometheus` datasource (`http://prometheus:9090`) and the "PostgreSQL Overview" dashboard.
+Open **PostgreSQL + PgBouncer Overview** in Grafana. The slim image needs outbound access to install the Prometheus plugin on first start. The files under `grafana/provisioning/` connect the dashboard to the `Prometheus` datasource (`http://prometheus:9090`).
 
 **6.4 Verify metrics**
 
-Check dashboard shows:
-
-- PostgreSQL version: 18.x
-- Uptime: >0
-- Connections: 1-5 (just monitoring)
-- QPS: 0-10 (background queries)
+Check that PostgreSQL Status and PgBouncer Status are up and Uptime increases. Send queries through PgBouncer and check Queries/sec and Avg Query Time after at least two scrapes. Average query time needs traffic in the selected window.
 
 ---
 
 ### Step 7: Configure Backups with Postgresus
+
+Only follow this example if you selected Postgresus and S3. Reuse an adequate existing system. For dumps or physical recovery see [backup strategy](OPERATIONS.md#backup-strategy). The single-server Compose file deploys neither Postgresus nor a backup schedule.
 
 **7.1 Create Hetzner Object Storage bucket**
 
@@ -559,7 +556,7 @@ Access Postgresus:
 
 1. In Postgresus UI: Click "Backup Now"
 2. Wait for completion
-3. Verify in Hetzner S3 bucket: Should see backup file
+3. Confirm the object was written, then verify the restore in step 10.2.
 
 ---
 
@@ -616,7 +613,7 @@ postgresql://postgres:PASSWORD@postgres:5432/main
 **Via PgBouncer (RECOMMENDED for all applications):**
 
 ```
-postgresql://postgres:PASSWORD@pgbouncer:6432/main?pgbouncer=true
+postgresql://postgres:PASSWORD@pgbouncer:6432/main
 ```
 
 **For services in different Coolify stacks:**
@@ -679,32 +676,18 @@ EOF
 
 **10.2 Test backup and restore**
 
-1. Trigger backup via Postgresus UI
-2. Download backup file from S3 (optional verification)
-3. Create test restore database:
-   ```bash
-   psql -U postgres -c "CREATE DATABASE test_restore;"
-   ```
-4. Upload backup via Postgresus UI to test_restore database
-5. Verify data exists:
-   ```bash
-   psql -U postgres -d test_restore -c "SELECT * FROM health_check;"
-   ```
+Follow [backup verification](RUNBOOKS.md#backup-verification) with the selected method. For Postgresus, restore the selected S3 backup to an isolated database and compare with known application writes.
 
 **10.3 Load test with pgbench**
 
 ```bash
-# Initialize pgbench
-pgbench -U postgres -i -s 10 main
-
-# Run benchmark (1 minute, 10 clients)
-pgbench -U postgres -c 10 -j 2 -T 60 main
+# Use a read-only workload on the application database. Initializing pgbench can replace existing tables.
+docker exec -i postgres pgbench -n -f - -U postgres -c 4 -j 2 -T 10 main <<'SQL'
+SELECT 1;
+SQL
 ```
 
-**Expected results (CPX31 with NVMe):**
-
-- TPS: 2000-5000 (transactions per second)
-- Latency: <5ms average
+Compare transaction counts, latency and errors under the same load. For the built-in read/write workload, initialize pgbench only in a new disposable database.
 
 **10.4 Monitor resource usage**
 
@@ -742,11 +725,7 @@ Check metrics are populating:
 
 ## Phase 2: Dual VPS with Failover (Optional)
 
-Deploy when:
-
-- Validation proves product-market fit
-- Uptime becomes critical
-- Budget allows +€12/month
+Choose a standby only when its [benefit and cost](ARCHITECTURE.md#backup-strategy) fit the workload. The virtual IP follows manual promotion. An outage count alone cannot show whether a replica would help.
 
 ### Step 11: Provision Replica VPS
 
@@ -852,11 +831,10 @@ EOF
 
 In Coolify UI on replica:
 
-1. Stop postgres service if running
-2. Delete postgres_data volume
-3. Create new volume
+1. Keep the replica stopped and preserve any existing data.
+2. Select an empty target volume. Use its actual name below and check the replica mounts that same volume.
 
-Then execute via Coolify terminal or SSH:
+Run on the replica host via SSH:
 
 ```bash
 # Copy the primary into the image's PGDATA; -R also writes standby.signal and primary_conninfo
@@ -914,7 +892,7 @@ systemctl enable --now keepalived
 ip addr show eth0 | grep 10.0.0.100
 ```
 
-The check fails on a standby and on a stopped server, so a standby never holds the VIP: after a primary failure clients get no connection until you promote the replica, then the VIP moves to it within a few seconds. Both nodes start as `BACKUP` with `nopreempt`, so an old primary that comes back does not take the VIP back; rebuild it as a replica before starting its PostgreSQL again. Rationale is in the config's comments.
+Only a writable primary qualifies for the VIP. Confirm the old writer is stopped before promotion. Both nodes use `BACKUP` and `nopreempt`. Those settings do not prevent writes to an old primary. Rebuild it as a replica before allowing it to start.
 
 **13.2 Test that the VIP never moves to a standby**
 
@@ -944,7 +922,7 @@ systemctl start keepalived
 
 **14.1 Test manual promotion**
 
-Simulate Primary failure:
+Use a disposable pair. Prevent the original primary from resuming writes before promotion.
 
 On Primary VPS:
 
@@ -965,7 +943,7 @@ pg_ctl promote   # reads the container's $PGDATA
 psql -U postgres -c "SELECT pg_is_in_recovery();"
 # Expected: f (false - now primary)
 
-# The VIP moves here within a few seconds (on the host)
+# Verify VIP ownership on the host after promotion.
 ip addr show eth0 | grep 10.0.0.100
 
 # Test write capability
@@ -976,8 +954,8 @@ psql -U postgres -c "INSERT INTO health_check (message) VALUES ('Failover test s
 
 On old Primary (now to become Replica):
 
-1. In Coolify UI: Stop and delete postgres service
-2. Delete postgres_data volume
+1. Stop the old service and prevent automatic restart.
+2. Preserve any unique writes and prepare an empty replacement volume.
 3. Repeat Step 12.4-12.5 but with:
    - PGHOST pointing to new Primary (10.0.0.3)
 4. Keep its Keepalived config unchanged: a standby cannot hold the VIP, so priorities need no swap
@@ -999,7 +977,7 @@ echo "Date: $(date)"
 echo ""
 
 echo "1. PostgreSQL Status"
-docker exec postgres pg_isready
+docker exec postgres /usr/local/bin/healthcheck.sh
 echo ""
 
 echo "2. Connection Count"
@@ -1014,8 +992,7 @@ echo "4. PgBouncer Pools"
 docker exec pgbouncer psql -h localhost -p 6432 -U postgres -d pgbouncer -t -c "SHOW POOLS;"
 echo ""
 
-echo "5. Last Backup (check Postgresus UI)"
-echo "   URL: http://VPS_IP:3002"
+echo "5. Backups not checked. Verify the selected job and restore separately."
 echo ""
 
 echo "6. Replication Status (Phase 2 only)"
@@ -1045,7 +1022,7 @@ Create a scheduled task in Coolify to run this script.
 
 ### Backup Restoration Procedure
 
-**Restore via Postgresus (Recommended):**
+**Restore via Postgresus, if configured:**
 
 1. Access Postgresus UI: `http://VPS_IP:3002` or domain
 2. Navigate to: Backups tab
@@ -1368,44 +1345,9 @@ EOF
 
 ## Cost Monitoring
 
-**Phase 1 (Single VPS):**
+Check current compute, network and storage charges for the selected layout. Include retained copies, transfers, restore space and operator effort in comparisons. A second host adds cost even while idle.
 
-- CPX31 VPS: €11.90/month
-- Object Storage (50GB): €0.25/month
-- Traffic: €0 (20TB included)
-- **Total: ~€12.15/month**
-
-**Phase 2 (Dual VPS):**
-
-- 2x CPX31 VPS: €23.80/month
-- Object Storage: €0.25/month
-- Private Network: €0 (included)
-- **Total: ~€24.05/month**
-
-**vs Managed PostgreSQL:**
-
-- Supabase Pro: $25/month (~€23) + $0.125/GB (no pooling, no extensions)
-- AWS RDS db.t4g.large: $146/month (~€135)
-- **Savings: 87-91%**
-
----
-
-## Next Steps After Phase 1
-
-1. **Monitor for 30 days**
-   - Track uptime, performance, backup success
-   - Identify slow queries via Grafana
-   - Tune configuration if needed
-
-2. **Evaluate Phase 2 need**
-   - If uptime >99.5%: Stay on Phase 1
-   - If multiple outages: Move to Phase 2
-   - If can't tolerate downtime: Move to Phase 2
-
-3. **Consider Phase 3 hardening**
-   - Database >100GB → pgBackRest
-   - Need PITR → pgBackRest
-   - Need <30s RTO → pg_auto_failover
+Track uptime, backup results and slow queries. Change the layout only when measurements show which failure or capacity limit it addresses.
 
 ---
 
@@ -1482,8 +1424,8 @@ All configuration files are in:
 
 **Monitoring:**
 
-- Grafana: `https://grafana.yourdomain.com` or `http://VPS_IP:3000`
-- Prometheus: `http://VPS_IP:9090` (typically internal only)
+- Grafana: `https://grafana.yourdomain.com` or `http://127.0.0.1:3000` on the VPS
+- Prometheus: `http://127.0.0.1:9090` on the VPS
 - Postgresus: `https://postgresus.yourdomain.com` or `http://VPS_IP:3002`
 
 **Logs:**

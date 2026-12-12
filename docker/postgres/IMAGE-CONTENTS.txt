@@ -11,7 +11,7 @@ EXTENSIONS (CREATE EXTENSION available)
   btree_gist                   builtin        indexing
   hll                          v2.21          analytics
   http                         v1.7.2         integration
-  hypopg                       v1.4.5         performance
+  hypopg                       v1.4.6         performance
   index_advisor                v0.2.1         performance
   pg_cron                      v1.6.8         operations
   pg_hashids                   8c404dd8       utilities
@@ -24,16 +24,16 @@ EXTENSIONS (CREATE EXTENSION available)
   pg_trgm                      builtin        search
   pgaudit                      v18.1          security
   pgmq                         v1.13.2        queueing
-  pgroonga                     v4.1.0         search
+  pgroonga                     v4.1.1         search
   pgsodium                     v3.1.11        security
   plpgsql                      builtin        language
-  plpgsql_check                v2.11.1        quality
+  plpgsql_check                v2.12.1        quality
   rum                          v1.3.15        search
   set_user                     v4.3.0         security
   supabase_vault               v0.3.2         security
-  timescaledb                  v2.32.1        timeseries
-  timescaledb_toolkit          v1.29.0        timeseries
-  vector                       v0.8.7         ai
+  timescaledb                  v2.32.3        timeseries
+  timescaledb_toolkit          v1.30.0        timeseries
+  vector                       v1.0.0         ai
   vectorscale                  v0.9.1         ai
 
 Total: 28 extensions

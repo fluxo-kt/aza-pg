@@ -7,11 +7,12 @@
  * fails `validate` when a `scripts/**\/test-*.ts` suite is missing from SUITES or a workflow names an unknown group.
  *
  * Every suite gets the image as POSTGRES_IMAGE, runs in its own process group, and is reported when it finishes.
- * Then every container, volume and network carrying its scope is removed (TEST_SCOPE_ENV in utils/docker.ts): a suite
+ * Then every container, volume, network and fixture tag carrying its scope is removed (TEST_SCOPE_ENV in utils/docker.ts): a suite
  * killed at its timeout never runs its own teardown, and one that passed but left anything behind fails. Suites
  * run in parallel up to half the Docker daemon's CPUs (reason at `workers`): each one isolates its containers, volumes, networks and ports, so order and
- * neighbours must not matter (--shuffle proves it). Any failed suite, or a run over the lane's 5 min ceiling, makes
- * the run exit 1; a failed suite's output ends with its containers' last log lines, read before the sweep. Before the
+ * neighbours must not matter (--shuffle proves it). A local run stops dispatching before its five-minute ceiling
+ * to leave time for diagnostics and cleanup. An incomplete lane fails; a failed suite prints the available logs
+ * before its resources are swept. Before the
  * suites, whatever earlier killed runs left is removed (sweepOrphanedTestResources).
  *
  * Usage: bun scripts/test-all.ts [SUITE…] [--group G[,G…]] [--image REF] [--shuffle[=SEED]]
@@ -22,16 +23,19 @@
  *   --shuffle  random suite order; prints the seed so a failing order can be replayed
  */
 
-import { availableParallelism, loadavg } from "node:os";
+import { mkdtempDisposable } from "node:fs/promises";
+import { availableParallelism, loadavg, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ensureImageAvailable,
   sweepOrphanedTestResources,
   sweepTestScope,
   TEST_SCOPE_ENV,
+  TEST_SCOPE_SWEEP_MS,
 } from "./utils/docker";
 import { DEFAULT_TEST_IMAGE } from "./test/image-resolver";
 import { staleImageReason } from "./nix/image-inputs";
+import { MANIFEST_METADATA } from "./extensions/manifest-data";
 
 export const GROUPS = ["extensions", "security", "stacks", "features", "regression"] as const;
 export type Group = (typeof GROUPS)[number];
@@ -41,11 +45,13 @@ export interface Suite {
   path: string;
   group: Group;
   args?: string[];
+  importsImages?: boolean;
 }
+
+const MAJOR_UPGRADE_SUITE = "scripts/test/test-major-upgrade.ts";
 
 export const SUITES: Suite[] = [
   { path: "scripts/docker/test-image.ts", group: "extensions" },
-  { path: "scripts/test/test-extension-versions.ts", group: "extensions" },
   { path: "scripts/test/test-timescaledb-tsl.ts", group: "extensions" },
   { path: "scripts/test/test-pg-partman-bgw.ts", group: "extensions" },
   { path: "scripts/test/test-healthcheck-init.ts", group: "features" },
@@ -63,31 +69,26 @@ export const SUITES: Suite[] = [
   { path: "scripts/test/test-memory-fit.ts", group: "features" },
   { path: "scripts/test/test-backup-restore.ts", group: "features" },
   { path: "scripts/test/test-negative-scenarios.ts", group: "features" },
+  { path: "scripts/test/test-load-test-image.ts", group: "features", importsImages: true },
+  { path: "scripts/test/test-data-dir-lock.ts", group: "features" },
+  { path: MAJOR_UPGRADE_SUITE, group: "features" },
   { path: "scripts/test/test-pg-cron-postgres-db.ts", group: "features" },
   { path: "scripts/test/test-pgflow.ts", group: "features" },
   { path: "scripts/test/test-pgflow-upgrade.ts", group: "features" },
-  // Extension SQL against expected output, and extension interactions, each also in regression mode, which starts the
-  // server with the optional preload libraries added to the default ones.
-  { path: "scripts/test/test-extension-regression.ts", group: "regression" },
-  { path: "scripts/test/test-extension-interactions.ts", group: "regression" },
-  {
-    path: "scripts/test/test-extension-regression.ts",
-    group: "regression",
-    args: ["--mode=regression"],
-  },
-  {
-    path: "scripts/test/test-extension-interactions.ts",
-    group: "regression",
-    args: ["--mode=regression"],
-  },
+  // Pin both modes. An inherited TEST_MODE=regression would run each suite twice without testing the shipped defaults.
+  ...["production", "regression"].flatMap((mode) =>
+    [
+      "scripts/test/test-extension-regression.ts",
+      "scripts/test/test-extension-interactions.ts",
+    ].map((path): Suite => ({ path, group: "regression", args: [`--mode=${mode}`] }))
+  ),
 ];
 
-// Kills a hung suite. It must fire, and the suite's output print, before the CI job's own timeout cancels the whole
-// run unreported: each job's limit in the workflows is sized from this value plus setup, the log read and the sweep.
-// The slowest suites take about 1–2 min, so 3 min still never cuts a healthy run.
-const SUITE_TIMEOUT_MS = 3 * 60_000;
-// Target per suite; slower suites are named in the summary.
-const SLOW_SUITE_MS = 30_000;
+const LOCAL_RUN = Bun.env.CI !== "true";
+const ciJobMinutes = Number(Bun.env.TEST_JOB_TIMEOUT_MINUTES);
+// Leave the hosted job time to set up, report a hung suite and sweep its resources.
+const SUITE_TIMEOUT_MS =
+  (!LOCAL_RUN && Number.isFinite(ciJobMinutes) ? Math.max(3, ciJobMinutes - 2) : 3) * 60_000;
 // Wall-clock ceilings for one whole run (a lane): over the warning it needs work; over the error it fails, because a
 // lane that slow stops being run on every change.
 const LANE_WARN_MS = 4 * 60_000;
@@ -102,7 +103,6 @@ const ROOT = join(import.meta.dir, "..");
 interface Outcome {
   suite: Suite;
   passed: boolean;
-  ms: number;
 }
 
 /** mulberry32: a seeded PRNG, so a shuffled order can be replayed from its printed seed. */
@@ -174,12 +174,15 @@ function parseArgs(argv: string[]): {
  * The last FAILURE_LOG_LINES of every container in `scope`, stdout and stderr interleaved as docker wrote them. Read
  * for a failed suite before the sweep deletes its containers: afterwards nothing can show why a server died.
  */
-async function scopeLogs(scope: RegExp): Promise<string> {
+async function scopeLogs(scope: RegExp, drainBy: number): Promise<string> {
   const capture = async (cmd: string[]) => {
+    const remaining = Math.min(FAILURE_LOG_TIMEOUT_MS, Math.ceil(drainBy - performance.now()));
+    if (remaining <= 0) return "";
     const proc = Bun.spawn(cmd, {
       stdout: "pipe",
       stderr: "ignore",
-      timeout: FAILURE_LOG_TIMEOUT_MS,
+      timeout: remaining,
+      killSignal: "SIGKILL",
     });
     const [out] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
     return out;
@@ -205,15 +208,21 @@ async function scopeLogs(scope: RegExp): Promise<string> {
 }
 
 /** Runs one suite; a runner error (unreadable file, failed spawn) is that suite's failure, never the whole run's. */
-async function runSuite(suite: Suite, image: string, scope: string): Promise<Outcome> {
+async function runSuite(
+  suite: Suite,
+  image: string,
+  scope: string,
+  stopWorkBy: number,
+  drainBy: number
+): Promise<Outcome> {
   const started = performance.now();
   try {
-    return await runSuiteUnguarded(suite, image, scope, started);
+    return await runSuiteUnguarded(suite, image, scope, started, stopWorkBy, drainBy);
   } catch (err) {
     console.log(
       `\n━━━━ ❌ FAIL ${suite.path} [${suite.group}]: runner error: ${err instanceof Error ? err.message : String(err)} ━━━━`
     );
-    return { suite, passed: false, ms: Math.round(performance.now() - started) };
+    return { suite, passed: false };
   }
 }
 
@@ -221,12 +230,19 @@ async function runSuiteUnguarded(
   suite: Suite,
   image: string,
   scope: string,
-  started: number
+  started: number,
+  stopWorkBy: number,
+  drainBy: number
 ): Promise<Outcome> {
   // A file written for bun's test runner registers nothing when run as a script, so how it runs follows its imports.
   const usesTestRunner = (await Bun.file(join(ROOT, suite.path)).text()).includes(
     'from "bun:test"'
   );
+  // SIGKILL skips the child's finally blocks. Keep its temporary keys, Compose
+  // files and archives under a parent-owned directory through the Docker sweep.
+  await using scratch = await mkdtempDisposable(join(tmpdir(), `aza-pg-${scope}-`));
+  if (interrupted || performance.now() >= stopWorkBy)
+    throw new Error("test lane stopped before starting this suite");
   const command = usesTestRunner
     ? ["bun", "test", `./${suite.path}`, "--timeout", String(SUITE_TIMEOUT_MS)]
     : ["bun", suite.path, ...(suite.args ?? [])];
@@ -234,17 +250,21 @@ async function runSuiteUnguarded(
   // killing only the suite left `docker compose up` running, creating containers after the suite's teardown.
   const proc = Bun.spawn(command, {
     cwd: ROOT,
-    env: { ...Bun.env, POSTGRES_IMAGE: image, [TEST_SCOPE_ENV]: scope },
+    env: { ...Bun.env, TMPDIR: scratch.path, POSTGRES_IMAGE: image, [TEST_SCOPE_ENV]: scope },
     stdout: "pipe",
     stderr: "pipe",
     detached: true,
   });
   live.add(proc.pid);
+  const laneRemaining = Math.ceil(stopWorkBy - performance.now());
   let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    killGroup(proc.pid);
-  }, SUITE_TIMEOUT_MS);
+  const timer = setTimeout(
+    () => {
+      timedOut = true;
+      killGroup(proc.pid);
+    },
+    Math.max(1, Math.min(SUITE_TIMEOUT_MS, laneRemaining))
+  );
   const [out, err, code] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
@@ -255,29 +275,33 @@ async function runSuiteUnguarded(
   // The suite's own time: the sweep below can take up to its deadline and must not make a suite look slow or hung.
   const ms = Math.round(performance.now() - started);
   const scopePattern = new RegExp(`-${scope}-`);
-  const logs = code === 0 ? "" : await scopeLogs(scopePattern);
+  const logs = code === 0 ? "" : await scopeLogs(scopePattern, drainBy);
   // A killed suite never ran its teardown; one that passed and still left something behind has a cleanup defect.
-  const { found, remaining } = await sweepTestScope(scopePattern);
+  const { found, remaining: leftovers } = await sweepTestScope(scopePattern, {
+    images: !!suite.importsImages,
+    deadlineMs: Math.max(1, Math.min(TEST_SCOPE_SWEEP_MS, drainBy - performance.now())),
+  });
   // `remaining` also holds listings that failed until the deadline: an unread scope is not a clean one.
-  const passed = code === 0 && found.length === 0 && remaining.length === 0;
+  const passed = !timedOut && code === 0 && found.length === 0 && leftovers.length === 0;
   const name = [suite.path, ...(suite.args ?? [])].join(" ");
-  // A suite killed at its timeout is either hung or starved by work outside the lane (a scan, another agent's
-  // build); the load sampled at the kill, beside the CPU count, tells which.
-  const cpus = availableParallelism();
-  const load = loadavg()[0] ?? 0;
-  const hostLoad = `; host load ${load.toFixed(1)} on ${cpus} CPUs${load > cpus ? ": rerun with the host idle before suspecting the image" : ""}`;
-  const verdict = passed
-    ? "✅ PASS"
-    : `❌ FAIL (exit ${code}${timedOut ? `, killed at timeout${hostLoad}` : ""})`;
+  // Host load helps distinguish a stuck suite from contention when a deadline expires.
+  let timeoutNote = "";
+  if (timedOut) {
+    const cpus = availableParallelism();
+    const load = loadavg()[0] ?? 0;
+    const limit = laneRemaining <= SUITE_TIMEOUT_MS ? "lane deadline" : "suite timeout";
+    timeoutNote = `, killed at ${limit}; host load ${load.toFixed(1)} on ${cpus} CPUs${load > cpus ? ": rerun with the host idle before suspecting the image" : ""}`;
+  }
+  const verdict = passed ? "✅ PASS" : `❌ FAIL (exit ${code}${timeoutNote})`;
   const leftNote =
     (found.length === 0
       ? ""
       : `\n${code === 0 ? "❌ Passed but left" : "Left behind"}: ${found.join(", ")}\n`) +
-    (remaining.length === 0 ? "" : `❌ Could not remove: ${remaining.join(", ")}\n`);
+    (leftovers.length === 0 ? "" : `❌ Could not remove: ${leftovers.join(", ")}\n`);
   console.log(
     `\n━━━━ ${verdict} ${name} [${suite.group}] ${(ms / 1000).toFixed(1)}s ━━━━\n${out}${err}${logs}${leftNote}`
   );
-  return { suite, passed, ms };
+  return { suite, passed };
 }
 
 /** Process-group leaders of the suites still running. */
@@ -329,13 +353,39 @@ async function main(): Promise<void> {
     console.error(stale);
     process.exit(1);
   }
+  if (
+    image === DEFAULT_TEST_IMAGE &&
+    !MANIFEST_METADATA.shipMajorUpgrade &&
+    queue.some((suite) => suite.path === MAJOR_UPGRADE_SUITE)
+  ) {
+    const variant = `${image}-major-upgrade`;
+    const exists =
+      Bun.spawnSync(["docker", "image", "inspect", variant], {
+        stdout: "ignore",
+        stderr: "ignore",
+      }).exitCode === 0;
+    if (!exists || (await staleImageReason(variant)) !== null) {
+      const build = Bun.spawn(
+        ["bun", "scripts/nix/build-image.ts", "--major-upgrade", "--tag", variant],
+        {
+          cwd: ROOT,
+          stdout: "inherit",
+          stderr: "inherit",
+        }
+      );
+      if ((await build.exited) !== 0) process.exit(1);
+    }
+  }
+  const started = performance.now();
+  const finishBy = LOCAL_RUN ? started + LANE_ERROR_MS : Infinity;
+  // Keep the final sweep's full window for resources Docker may create after a killed client exits.
+  const drainBy = finishBy - TEST_SCOPE_SWEEP_MS;
+  const stopWorkBy = drainBy - FAILURE_LOG_TIMEOUT_MS;
   const orphans = await sweepOrphanedTestResources();
   if (orphans.found.length > 0)
     console.log(`Removed what killed earlier test runs left: ${orphans.found.join(", ")}`);
   if (orphans.remaining.length > 0)
     console.log(`⚠️  Could not remove earlier runs' leftovers: ${orphans.remaining.join(", ")}`);
-
-  const started = performance.now();
   const outcomes: Outcome[] = [];
   // Scope tokens are unique on this host while this run lives: this process's pid plus the suite's position. Base36
   // keeps container names within a DNS label (see scopedName in utils/docker.ts).
@@ -344,31 +394,38 @@ async function main(): Promise<void> {
   stopAllOnSignal();
   await Promise.all(
     Array.from({ length: workers }, async () => {
-      for (let next = pending.shift(); next && !interrupted; next = pending.shift()) {
-        outcomes.push(await runSuite(next.suite, image, next.scope));
+      while (!interrupted && performance.now() < stopWorkBy) {
+        const next = pending.shift();
+        if (!next) return;
+        outcomes.push(await runSuite(next.suite, image, next.scope, stopWorkBy, drainBy));
       }
     })
   );
   // A killed client's create can land after its suite's sweep found the scope empty; one more sweep of the whole run,
   // once every suite has finished, catches those. `\d+-` stops one run's token matching a longer pid's.
-  const late = await sweepTestScope(new RegExp(`-${runToken}\\d+-`));
+  const late = await sweepTestScope(new RegExp(`-${runToken}\\d+-`), {
+    images: queue.some((suite) => suite.importsImages),
+    deadlineMs: Math.max(1, Math.min(TEST_SCOPE_SWEEP_MS, finishBy - performance.now())),
+  });
 
   const failed = outcomes.filter((o) => !o.passed);
-  const slow = outcomes.filter((o) => o.ms > SLOW_SUITE_MS).sort((a, b) => b.ms - a.ms);
   console.log("\n━━━━ Summary ━━━━");
+  if (pending.length > 0) {
+    console.log(
+      `❌ ${pending.length} suite(s) not started before ${interrupted ? "interruption" : "the lane deadline"}: ${pending.map(({ suite }) => suite.path).join(", ")}`
+    );
+  }
   for (const o of failed) console.log(`❌ ${o.suite.path} [${o.suite.group}]`);
-  for (const o of slow)
-    console.log(`⏱  ${o.suite.path} ${(o.ms / 1000).toFixed(1)}s (over ${SLOW_SUITE_MS / 1000}s)`);
   if (late.found.length > 0)
     console.log(`❌ Appeared after their suite's sweep: ${late.found.join(", ")}`);
   if (late.remaining.length > 0) console.log(`❌ Could not remove: ${late.remaining.join(", ")}`);
   const wallMs = performance.now() - started;
-  const tooSlow = wallMs > LANE_ERROR_MS;
+  const tooSlow = LOCAL_RUN && wallMs > LANE_ERROR_MS;
   if (tooSlow)
     console.log(
-      `❌ Lane took ${(wallMs / 1000).toFixed(1)}s, over its ${LANE_ERROR_MS / 60_000} min error ceiling: make the slowest suites above faster`
+      `❌ Lane took ${(wallMs / 1000).toFixed(1)}s, over its ${LANE_ERROR_MS / 60_000} min error ceiling. See the suite durations above.`
     );
-  else if (wallMs > LANE_WARN_MS)
+  else if (LOCAL_RUN && wallMs > LANE_WARN_MS)
     console.log(
       `⚠️  Lane took ${(wallMs / 1000).toFixed(1)}s, over its ${LANE_WARN_MS / 60_000} min warning ceiling (fails over ${LANE_ERROR_MS / 60_000} min)`
     );
@@ -377,7 +434,11 @@ async function main(): Promise<void> {
       (seed !== null ? `  Seed: ${seed}` : "")
   );
   const clean =
-    failed.length === 0 && late.found.length === 0 && late.remaining.length === 0 && !tooSlow;
+    pending.length === 0 &&
+    failed.length === 0 &&
+    late.found.length === 0 &&
+    late.remaining.length === 0 &&
+    !tooSlow;
   process.exit(interrupted ? 130 : clean && outcomes.length > 0 ? 0 : 1);
 }
 

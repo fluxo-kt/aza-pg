@@ -6,7 +6,7 @@
 # Without it the entry is built from `build.type`, linking `nix.inputs`. Sources come from builtins.fetchGit at the
 # pinned commit, which needs no stored hash: the commit is the content address. Rust crates come from the source's
 # own Cargo.lock for the same reason.
-{ pkgs, lib, postgresql, manifest, inputs, hardeningEnable, stripUnneeded, targetCpu }:
+{ pkgs, lib, postgresql, manifest, inputs, hardeningEnable, stripUnneeded, targetCpu, curl, openssl }:
 let
   ps = postgresql.pkgs;
   # The PGXS builder exists only inside the extension scope, not as an attribute of it.
@@ -83,9 +83,13 @@ let
   } // lib.optionalAttrs ((e.build or { }) ? subdir) { buildAndTestSubdir = e.build.subdir; };
 
   # Replace nixpkgs' default libraries in every recipe that takes them. libpq is the server's own, without nixpkgs'
-  # Kerberos and OAuth client. curl speaks HTTP(S) only: pg_net and http need nothing more, and each protocol left
-  # out (GSSAPI, SCP/SFTP, plus the HTTP/3, brotli and PSL that full curl adds) is parsing code reachable from SQL.
-  libraries = { libpq = postgresql; curl = pkgs.curlMinimal.override { gssSupport = false; scpSupport = false; }; };
+  # Kerberos and OAuth client; curl is flake.nix's HTTP(S)-only build, shared with the image's curl binary.
+  libraries = {
+    libpq = postgresql;
+    inherit curl openssl;
+    # libssh2 propagates OpenSSL to pkg-config even when pgBackRest disables SFTP.
+    libssh2 = pkgs.libssh2.override { inherit openssl; };
+  };
 
   fromNixpkgs = e:
     let
@@ -113,6 +117,10 @@ let
       # A newer source than the recipe's can run its own scripts while building (pgBackRest 2.60's build/build.py,
       # "#!/usr/bin/env python3"); the build sandbox has no /usr/bin/env, so point their interpreters into the store.
       postPatch = (old.postPatch or "") + "\npatchShebangs --build .\n";
+    } // lib.optionalAttrs (e.nix ? pgMajors) {
+      meta = (old.meta or { }) // {
+        broken = !(builtins.elem (lib.toInt (lib.versions.major postgresql.version)) e.nix.pgMajors);
+      };
     } // (if old ? cargoDeps then pgrxArgs e src
     else lib.optionalAttrs ((e.build or { }) ? subdir) { sourceRoot = "source/${e.build.subdir}"; }
       # Set only when the entry has options: an added attribute, even empty, changes every recipe's derivation.
@@ -122,7 +130,7 @@ let
       src = sourceOf e;
       # PostgreSQL's server headers include OpenSSL's (libpq-be.h, as this server is built with it), so any extension
       # including them needs its headers. GSSAPI's would be needed too if flake.nix turned gssSupport back on.
-      common = { pname = e.name; version = versionOf e; buildInputs = [ pkgs.openssl ] ++ inputsOf e; };
+      common = { pname = e.name; version = versionOf e; buildInputs = [ openssl ] ++ inputsOf e; };
     in
     if e.build.type == "cargo-pgrx" then
       pkgs.buildPgrxExtension (common // pgrxArgs e src // { cargo-pgrx = pgrxFor src; inherit src postgresql; })

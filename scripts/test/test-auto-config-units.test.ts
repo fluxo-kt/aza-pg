@@ -9,14 +9,14 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { join } from "node:path";
-
-const ENTRYPOINT = join(import.meta.dir, "../../docker/postgres/docker-auto-config-entrypoint.sh");
-const source = await Bun.file(ENTRYPOINT).text();
+import source from "../../docker/postgres/docker-auto-config-entrypoint.sh" with { type: "text" };
 
 function cut(pattern: RegExp, what: string): string {
   const found = source.match(pattern)?.[0];
-  if (!found) throw new Error(`${what} not found in ${ENTRYPOINT}`);
+  if (!found)
+    throw new Error(
+      `${what} missing from the generated entrypoint. Regenerate it and check the test against the template.`
+    );
   return found;
 }
 
@@ -35,7 +35,7 @@ const workerBlockEnd = source.indexOf(
   source.indexOf("MAX_PARALLEL_MAINTENANCE_WORKERS=1")
 );
 if (workerBlockStart < 0 || workerBlockEnd < workerBlockStart) {
-  throw new Error(`worker-count block not found in ${ENTRYPOINT}`);
+  throw new Error("Worker-count block missing from the generated entrypoint");
 }
 const workerBlock = source.slice(workerBlockStart, workerBlockEnd + 4);
 
@@ -49,7 +49,7 @@ const shipped = [
   fn("calculate_work_mem"),
   fn("calculate_wal_buffers"),
   fn("calculate_io_workers"),
-  fn("conf_quote"),
+  fn("conf_line"),
 ].join("\n");
 
 /** Runs `snippet` after the shipped code with only `env` set; returns stdout, stderr and the exit code. */
@@ -215,12 +215,14 @@ describe("POSTGRES_MEMORY is validated before anything is tuned", () => {
   });
 });
 
-describe("conf_quote writes PostgreSQL config-file string literals", () => {
+describe("conf_line writes one quoted PostgreSQL directive per line", () => {
   test.each([
     ["plain", "'plain'"],
     ["it's", "'it''s'"],
     ["C:\\dir", "'C:\\\\dir'"],
   ])("%s → %s", (input, expected) => {
-    expect(bash('conf_quote "$V"', { V: input }).out).toBe(expected);
+    expect(value('conf_line include "$V"; conf_line "work_mem =" "$V"', { V: input })).toBe(
+      `include ${expected}\nwork_mem = ${expected}`
+    );
   });
 });

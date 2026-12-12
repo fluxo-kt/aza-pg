@@ -15,39 +15,20 @@
  *
  * Usage:
  *   bun run scripts/test/test-pgmq-functional.ts --image=aza-pg:local
- *   bun run scripts/test/test-pgmq-functional.ts --container=existing-container
+ *   bun run scripts/test/test-pgmq-functional.ts --container=existing-container (creates and drops an isolated database)
  */
 
 import { $ } from "bun";
 import { TIMEOUTS } from "../config/test-timeouts";
 import { TEST_SERVER, generateUniqueContainerName, waitForPostgres } from "../utils/docker";
-import { resolveImageTag, parseContainerName, validateImageTag } from "./image-resolver";
+import { resolveImageTag, parseContainerName } from "./image-resolver";
+import { psql, sqlOk } from "../utils/psql";
 
-// Parse CLI arguments
-const containerName = parseContainerName();
-const imageTag = containerName ? null : resolveImageTag();
-
-// Validate if using image mode
-if (imageTag) {
-  validateImageTag(imageTag);
-}
-
-// Container name (either user-provided or auto-generated)
-let CONTAINER: string;
-let isOwnContainer = false;
-
-if (containerName) {
-  CONTAINER = containerName;
-  console.log(`Using existing container: ${CONTAINER}\n`);
-} else if (imageTag) {
-  CONTAINER = generateUniqueContainerName("aza-pg-pgmq");
-  isOwnContainer = true;
-  console.log(`Starting new container: ${CONTAINER}`);
-  console.log(`Using image: ${imageTag}\n`);
-} else {
-  console.error("Error: Either --image or --container must be specified");
-  process.exit(1);
-}
+const existing = parseContainerName();
+const container = existing ?? generateUniqueContainerName("aza-pg-pgmq");
+// The suite purges and drops queues. Never let a matching name select a caller's queue.
+const database = existing ? "pgmq_test_" + crypto.randomUUID().replaceAll("-", "") : "postgres";
+const setup = (sql: string | string[]) => sqlOk(container, sql, { database });
 
 interface TestResult {
   name: string;
@@ -58,42 +39,10 @@ interface TestResult {
 
 const results: TestResult[] = [];
 
-async function runSQL(sql: string): Promise<{ stdout: string; stderr: string; success: boolean }> {
-  try {
-    const result = await $`docker exec ${CONTAINER} psql -U postgres -t -A -c ${sql}`
-      .quiet()
-      .nothrow();
-    return {
-      stdout: result.stdout.toString().trim(),
-      stderr: result.stderr.toString().trim(),
-      success: result.exitCode === 0,
-    };
-  } catch (error) {
-    return {
-      stdout: "",
-      stderr: String(error),
-      success: false,
-    };
-  }
-}
-
-/**
- * Run statements in ONE psql session, one `-c` each. A visibility check needs its two reads microseconds apart: as
- * separate `docker exec` calls they can be seconds apart on a loaded host, and a short timeout then lapses between them.
- */
-async function runSQLSession(
-  statements: string[]
-): Promise<{ stdout: string; stderr: string; success: boolean }> {
-  const flags = statements.flatMap((sql) => ["-c", sql]);
-  const result =
-    await $`docker exec ${CONTAINER} psql -U postgres -v ON_ERROR_STOP=1 -t -A ${flags}`
-      .quiet()
-      .nothrow();
-  return {
-    stdout: result.stdout.toString().trim(),
-    stderr: result.stderr.toString().trim(),
-    success: result.exitCode === 0,
-  };
+async function runSQL(sql: string | string[]) {
+  // Adjacent visibility reads must share one session so Docker startup cannot consume the visibility window.
+  const { ok, out, err } = await psql(container, sql, { database });
+  return { success: ok, stdout: out, stderr: err };
 }
 
 async function test(name: string, fn: () => Promise<void>): Promise<void> {
@@ -129,70 +78,45 @@ function assert(condition: unknown, message: string): asserts condition {
   }
 }
 
-// Container cleanup function
-async function cleanupContainer(): Promise<void> {
-  if (!isOwnContainer) return;
+// One owner per run. Signals and normal completion share teardown, including a failed startup.
+let cleanup: Promise<void> | undefined;
+function dispose() {
+  return (cleanup ??= removeFixture());
+}
 
-  console.log(`\n🧹 Cleaning up container: ${CONTAINER}`);
-  try {
-    await $`docker rm -f -v ${CONTAINER}`.nothrow();
-    console.log("✅ Container cleanup complete");
-  } catch (error) {
-    console.error(`⚠️  Failed to cleanup container: ${error}`);
+async function removeFixture() {
+  // A signal during creation must wait for ownership before deleting anything.
+  await created;
+  if (existing) await sqlOk(container, `DROP DATABASE ${database} WITH (FORCE)`);
+  else await $`docker rm -f -v ${container}`.quiet();
+}
+
+// Docker accepts local IDs as well as repository references. Let it parse the image once.
+const created = existing
+  ? sqlOk(container, `CREATE DATABASE ${database} TEMPLATE template0`)
+  : $`docker run -d --name ${container} ${TEST_SERVER} -e POSTGRES_PASSWORD=postgres ${resolveImageTag()}`.quiet();
+async function interrupt(code: number) {
+  await dispose();
+  process.exit(code);
+}
+process.once("SIGINT", () => void interrupt(130));
+process.once("SIGTERM", () => void interrupt(143));
+await created;
+try {
+  if (existing) {
+    await setup([
+      "CREATE SCHEMA partman",
+      "CREATE EXTENSION pg_partman SCHEMA partman",
+      "CREATE EXTENSION pgmq",
+    ]);
+  } else {
+    // The image must supply pgmq itself. Creating it here would conceal a broken initdb.
+    await waitForPostgres({ container, timeout: TIMEOUTS.startup });
   }
+} catch (error) {
+  await dispose();
+  throw error;
 }
-
-// Register cleanup handlers
-if (isOwnContainer) {
-  process.on("exit", () => {
-    // Synchronous cleanup on normal exit
-    try {
-      Bun.spawnSync(["docker", "rm", "-f", "-v", CONTAINER]);
-    } catch {
-      // Ignore errors during cleanup
-    }
-  });
-
-  process.on("SIGINT", async () => {
-    console.log("\n\n⚠️  Interrupted by user (SIGINT)");
-    await cleanupContainer();
-    process.exit(130);
-  });
-
-  process.on("SIGTERM", async () => {
-    console.log("\n\n⚠️  Terminated (SIGTERM)");
-    await cleanupContainer();
-    process.exit(143);
-  });
-}
-
-// Start container if using --image mode
-if (isOwnContainer && imageTag) {
-  console.log(`🚀 Starting container from image: ${imageTag}`);
-
-  try {
-    // Start PostgreSQL container
-    await $`docker run -d --name ${CONTAINER} ${TEST_SERVER} -e POSTGRES_PASSWORD=postgres ${imageTag}`;
-    console.log(`✅ Container started: ${CONTAINER}`);
-
-    await waitForPostgres({ container: CONTAINER, timeout: TIMEOUTS.startup });
-  } catch (error) {
-    console.error(`❌ Failed to start container: ${error}`);
-    await cleanupContainer();
-    process.exit(1);
-  }
-}
-
-// Test 0: Extension Setup (required before any pgmq operations)
-await test("Extension setup", async () => {
-  // Create pgmq extension if not exists
-  const create = await runSQL("CREATE EXTENSION IF NOT EXISTS pgmq");
-  assert(create.success, `Extension creation failed: ${create.stderr}`);
-
-  // Verify extension exists
-  const verify = await runSQL("SELECT extname FROM pg_extension WHERE extname = 'pgmq'");
-  assert(verify.success && verify.stdout === "pgmq", "pgmq extension not found after creation");
-});
 
 // Test 1: Queue Creation
 await test("Queue creation", async () => {
@@ -267,8 +191,10 @@ await test("Read messages with visibility timeout", async () => {
 // Test 6: Read with Poll
 await test("Read with polling", async () => {
   // First, send a message to a new queue
-  await runSQL("SELECT pgmq.create('test_queue_poll')");
-  await runSQL("SELECT pgmq.send('test_queue_poll', '{\"test\": \"poll_message\"}'::jsonb)");
+  await setup([
+    "SELECT pgmq.create('test_queue_poll')",
+    "SELECT pgmq.send('test_queue_poll', '{\"test\": \"poll_message\"}'::jsonb)",
+  ]);
 
   // Read with poll (VT=30s, qty=1, max_poll=5s, poll_interval=100ms)
   const readPoll = await runSQL(
@@ -284,7 +210,7 @@ await test("Read with polling", async () => {
 // Test 7: Pop Message (Atomic Read and Delete)
 await test("Pop message (atomic read and delete)", async () => {
   // Send a message to pop
-  await runSQL("SELECT pgmq.send('test_queue_standard', '{\"action\": \"pop_test\"}'::jsonb)");
+  await setup("SELECT pgmq.send('test_queue_standard', '{\"action\": \"pop_test\"}'::jsonb)");
 
   // Pop the message
   const pop = await runSQL(
@@ -372,7 +298,7 @@ await test("Archive to partitioned queue (v1.8.1)", async () => {
 // Test 11: Visibility Timeout Behavior
 await test("Visibility timeout behavior", async () => {
   // Create a new queue for VT testing
-  await runSQL("SELECT pgmq.create('test_queue_vt')");
+  await setup("SELECT pgmq.create('test_queue_vt')");
 
   // Send a message
   const send = await runSQL(
@@ -381,7 +307,7 @@ await test("Visibility timeout behavior", async () => {
   assert(send.success, `Send failed: ${send.stderr}`);
 
   // Read with a 2 second visibility timeout, then read again at once: the message must be invisible.
-  const reads = await runSQLSession([
+  const reads = await runSQL([
     "SELECT 'first:' || coalesce(string_agg(msg_id::text, ','), '') FROM pgmq.read('test_queue_vt', 2, 1)",
     "SELECT 'second:' || coalesce(string_agg(msg_id::text, ','), '') FROM pgmq.read('test_queue_vt', 2, 1)",
   ]);
@@ -398,7 +324,7 @@ await test("Visibility timeout behavior", async () => {
 // Test 12: Set Visibility Timeout
 await test("Set visibility timeout", async () => {
   // Create queue and send message
-  await runSQL("SELECT pgmq.create('test_queue_setvt')");
+  await setup("SELECT pgmq.create('test_queue_setvt')");
   const send = await runSQL(
     "SELECT pgmq.send('test_queue_setvt', '{\"test\": \"set_vt\"}'::jsonb)"
   );
@@ -406,7 +332,7 @@ await test("Set visibility timeout", async () => {
   assert(msgId > 0, `Invalid msg_id: ${send.stdout}`);
 
   // Read with 30 second VT
-  await runSQL("SELECT pgmq.read('test_queue_setvt', 30, 1)");
+  await setup("SELECT pgmq.read('test_queue_setvt', 30, 1)");
 
   // Set new VT to 0 seconds (make visible immediately)
   const setVt = await runSQL(`SELECT pgmq.set_vt('test_queue_setvt', ${msgId}, 0)`);
@@ -421,7 +347,7 @@ await test("Set visibility timeout", async () => {
 // Test 12A: last_read_at tracking (v1.10.0)
 await test("last_read_at column tracks message read times (v1.10.0)", async () => {
   // Create queue and send message
-  await runSQL("SELECT pgmq.create('test_queue_last_read')");
+  await setup("SELECT pgmq.create('test_queue_last_read')");
   const send = await runSQL(
     "SELECT pgmq.send('test_queue_last_read', '{\"test\": \"last_read_at\"}'::jsonb)"
   );
@@ -445,7 +371,7 @@ await test("last_read_at column tracks message read times (v1.10.0)", async () =
 // Test 12B: set_vt with TIMESTAMPTZ parameter (v1.10.0)
 await test("set_vt accepts TIMESTAMPTZ for absolute timeout (v1.10.0)", async () => {
   // Create queue and send message
-  await runSQL("SELECT pgmq.create('test_queue_setvt_ts')");
+  await setup("SELECT pgmq.create('test_queue_setvt_ts')");
   const send = await runSQL(
     "SELECT pgmq.send('test_queue_setvt_ts', '{\"test\": \"set_vt_timestamptz\"}'::jsonb)"
   );
@@ -454,7 +380,7 @@ await test("set_vt accepts TIMESTAMPTZ for absolute timeout (v1.10.0)", async ()
   assert(msgId > 0, `Invalid msg_id: ${send.stdout}`);
 
   // Read with 30 second VT
-  await runSQL("SELECT pgmq.read('test_queue_setvt_ts', 30, 1)");
+  await setup("SELECT pgmq.read('test_queue_setvt_ts', 30, 1)");
 
   // Set VT to NOW() (make visible immediately) using TIMESTAMPTZ
   const setVt = await runSQL(`SELECT pgmq.set_vt('test_queue_setvt_ts', ${msgId}, NOW())`);
@@ -491,7 +417,7 @@ await test("Queue metrics", async () => {
 // Test 14: Purge Queue
 await test("Purge queue", async () => {
   // Create queue and add messages
-  await runSQL("SELECT pgmq.create('test_queue_purge')");
+  await setup("SELECT pgmq.create('test_queue_purge')");
   for (let i = 0; i < 10; i++) {
     await runSQL(`SELECT pgmq.send('test_queue_purge', '{"item": ${i + 1}}'::jsonb)`);
   }
@@ -515,7 +441,7 @@ await test("Purge queue", async () => {
 
 // Test 15: FIFO Queue - read_grouped (v1.9.0)
 await test("FIFO read_grouped fills the batch from the oldest group first (v1.9.0)", async () => {
-  await runSQL("SELECT pgmq.create('test_queue_fifo')");
+  await setup("SELECT pgmq.create('test_queue_fifo')");
 
   // Create FIFO index for message headers
   const createIndex = await runSQL("SELECT pgmq.create_fifo_index('test_queue_fifo')");
@@ -584,8 +510,10 @@ await test("FIFO read_grouped_head returns one visible head per group (v1.11.1)"
 
 // Test 16: FIFO Queue - read_grouped_rr (v1.9.0)
 await test("FIFO read_grouped_rr alternates between groups (v1.9.0)", async () => {
-  await runSQL("SELECT pgmq.create('test_queue_fifo_rr')");
-  await runSQL("SELECT pgmq.create_fifo_index('test_queue_fifo_rr')");
+  await setup([
+    "SELECT pgmq.create('test_queue_fifo_rr')",
+    "SELECT pgmq.create_fifo_index('test_queue_fifo_rr')",
+  ]);
 
   // All of group_a is sent before group_b, so only round robin interleaves them; a plain FIFO read returns 1–6.
   for (const [order, group] of [
@@ -616,8 +544,10 @@ await test("FIFO read_grouped_rr alternates between groups (v1.9.0)", async () =
 
 // Test 17: FIFO index verification (v1.9.0)
 await test("FIFO create_fifo_index creates GIN index (v1.9.0)", async () => {
-  await runSQL("SELECT pgmq.create('test_queue_fifo_index')");
-  await runSQL("SELECT pgmq.create_fifo_index('test_queue_fifo_index')");
+  await setup([
+    "SELECT pgmq.create('test_queue_fifo_index')",
+    "SELECT pgmq.create_fifo_index('test_queue_fifo_index')",
+  ]);
 
   // Verify index exists on headers column
   const indexCheck = await runSQL(`
@@ -633,10 +563,10 @@ await test("FIFO create_fifo_index creates GIN index (v1.9.0)", async () => {
 
 // Test 18: Delayed message send
 await test("Delayed message send", async () => {
-  await runSQL("SELECT pgmq.create('test_queue_delay')");
+  await setup("SELECT pgmq.create('test_queue_delay')");
 
   // Send with a 2 second delay and read at once: the message must not be visible yet.
-  const immediate = await runSQLSession([
+  const immediate = await runSQL([
     "SELECT 'sent:' || pgmq.send('test_queue_delay', '{\"delayed\": true}'::jsonb, 2)",
     "SELECT 'read:' || coalesce(string_agg(msg_id::text, ','), '') FROM pgmq.read('test_queue_delay', 30, 1)",
   ]);
@@ -651,7 +581,7 @@ await test("Delayed message send", async () => {
 
 // Test 19: Batch delete multiple messages
 await test("Batch delete multiple messages", async () => {
-  await runSQL("SELECT pgmq.create('test_queue_batch_delete')");
+  await setup("SELECT pgmq.create('test_queue_batch_delete')");
 
   // Send 5 messages, collect IDs
   const ids: number[] = [];
@@ -680,7 +610,7 @@ await test("Batch delete multiple messages", async () => {
 
 // Test 20: Batch archive multiple messages
 await test("Batch archive multiple messages", async () => {
-  await runSQL("SELECT pgmq.create('test_queue_batch_archive')");
+  await setup("SELECT pgmq.create('test_queue_batch_archive')");
 
   // Send 5 messages, collect IDs
   const ids: number[] = [];
@@ -713,7 +643,7 @@ await test("Batch archive multiple messages", async () => {
 
 // Test 21: Create unlogged queue for high throughput
 await test("Create unlogged queue for high throughput", async () => {
-  await runSQL("SELECT pgmq.create_unlogged('test_queue_unlogged')");
+  await setup("SELECT pgmq.create_unlogged('test_queue_unlogged')");
 
   // Verify table is unlogged (relpersistence = 'u')
   const check = await runSQL(`
@@ -739,8 +669,7 @@ await test("Create unlogged queue for high throughput", async () => {
 // Test 22: list_queues returns all queues
 await test("list_queues returns all queues", async () => {
   // Create some test queues with unique names
-  await runSQL("SELECT pgmq.create('test_list_1')");
-  await runSQL("SELECT pgmq.create('test_list_2')");
+  await setup(["SELECT pgmq.create('test_list_1')", "SELECT pgmq.create('test_list_2')"]);
 
   const list = await runSQL(
     "SELECT queue_name FROM pgmq.list_queues() WHERE queue_name LIKE 'test_list_%' ORDER BY queue_name"
@@ -755,9 +684,11 @@ await test("list_queues returns all queues", async () => {
 // Test 23: list_queues metadata verification (is_partitioned, is_unlogged)
 await test("list_queues returns correct metadata columns", async () => {
   // Create three queue types to verify metadata columns
-  await runSQL("SELECT pgmq.create('test_meta_standard')");
-  await runSQL("SELECT pgmq.create_partitioned('test_meta_part', '1 day'::text, '7 days'::text)");
-  await runSQL("SELECT pgmq.create_unlogged('test_meta_unlogged')");
+  await setup([
+    "SELECT pgmq.create('test_meta_standard')",
+    "SELECT pgmq.create_partitioned('test_meta_part', '1 day'::text, '7 days'::text)",
+    "SELECT pgmq.create_unlogged('test_meta_unlogged')",
+  ]);
 
   // Query list_queues with metadata columns
   const list = await runSQL(`
@@ -806,8 +737,10 @@ await test("Error: read from non-existent queue", async () => {
   const read = await runSQL("SELECT pgmq.read('nonexistent_queue_xyz_123', 30, 1)");
   // Should error - queue doesn't exist
   assert(
-    !read.success || read.stderr.includes("does not exist") || read.stderr.includes("ERROR"),
-    `Expected error for non-existent queue, got success: ${read.stdout}`
+    !read.success &&
+      read.stderr.includes("does not exist") &&
+      read.stderr.includes("nonexistent_queue_xyz_123"),
+    `Expected a missing queue error, got: ${read.stderr || read.stdout}`
   );
 
   console.log("   📊 Error handling verified: non-existent queue raises error");
@@ -815,7 +748,7 @@ await test("Error: read from non-existent queue", async () => {
 
 // Test 25: Error - delete non-existent message returns false
 await test("Error: delete non-existent message returns false", async () => {
-  await runSQL("SELECT pgmq.create('test_queue_error_delete')");
+  await setup("SELECT pgmq.create('test_queue_error_delete')");
 
   // Delete msg_id that doesn't exist - should return false, not error
   const del = await runSQL("SELECT pgmq.delete('test_queue_error_delete', 999999999)");
@@ -827,14 +760,18 @@ await test("Error: delete non-existent message returns false", async () => {
 
 // Test 26: Error - send to dropped queue fails
 await test("Error: send to dropped queue fails", async () => {
-  await runSQL("SELECT pgmq.create('test_queue_drop_send')");
-  await runSQL("SELECT pgmq.drop_queue('test_queue_drop_send')");
+  await setup([
+    "SELECT pgmq.create('test_queue_drop_send')",
+    "SELECT pgmq.drop_queue('test_queue_drop_send')",
+  ]);
 
   const send = await runSQL("SELECT pgmq.send('test_queue_drop_send', '{}'::jsonb)");
   // Should error - queue was dropped
   assert(
-    !send.success || send.stderr.includes("does not exist") || send.stderr.includes("ERROR"),
-    `Expected error sending to dropped queue, got: ${send.stdout}`
+    !send.success &&
+      send.stderr.includes("does not exist") &&
+      send.stderr.includes("test_queue_drop_send"),
+    `Expected a missing queue error, got: ${send.stderr || send.stdout}`
   );
 
   console.log("   📊 Error handling verified: send to dropped queue fails");
@@ -843,8 +780,10 @@ await test("Error: send to dropped queue fails", async () => {
 // Test 27a: Topic routing - bind patterns and fan-out (v1.11.0)
 await test("Topic routing - bind_topic and send_topic fan-out (v1.11.0)", async () => {
   // Create two queues that will receive topic messages
-  await runSQL("SELECT pgmq.create('topic_queue_all_logs')");
-  await runSQL("SELECT pgmq.create('topic_queue_errors')");
+  await setup([
+    "SELECT pgmq.create('topic_queue_all_logs')",
+    "SELECT pgmq.create('topic_queue_errors')",
+  ]);
 
   // Bind AMQP-style wildcard patterns:
   // '#' matches zero or more dot-separated segments
@@ -882,9 +821,9 @@ await test("Topic routing - bind_topic and send_topic fan-out (v1.11.0)", async 
 
 // Test 27b: Topic routing - pattern selectivity (v1.11.0)
 await test("Topic routing - pattern selectivity (* vs #) (v1.11.0)", async () => {
-  await runSQL("SELECT pgmq.create('topic_queue_deep')");
+  await setup("SELECT pgmq.create('topic_queue_deep')");
   // 'logs.#' matches anything under logs (already bound above to topic_queue_all_logs)
-  await runSQL("SELECT pgmq.bind_topic('logs.#', 'topic_queue_deep')");
+  await setup("SELECT pgmq.bind_topic('logs.#', 'topic_queue_deep')");
 
   // 'logs.info' — matches 'logs.*' (one segment) but NOT 'logs.*.error'
   const sendInfo = await runSQL(`SELECT pgmq.send_topic('logs.info', '{"level": "info"}'::jsonb)`);
@@ -933,50 +872,15 @@ await test("Topic routing - list_topic_bindings and unbind_topic (v1.11.0)", asy
 
 // Test 27: Drop Queue (cleanup)
 await test("Drop queue", async () => {
-  // Drop all test queues
-  const queues = [
-    "test_queue_standard",
-    "test_queue_partitioned",
-    "test_queue_poll",
-    "test_queue_vt",
-    "test_queue_setvt",
-    "test_queue_last_read",
-    "test_queue_setvt_ts",
-    "test_queue_purge",
-    "test_queue_fifo",
-    "test_queue_fifo_head",
-    "test_queue_fifo_rr",
-    "test_queue_fifo_index",
-    "test_queue_delay",
-    "test_queue_batch_delete",
-    "test_queue_batch_archive",
-    "test_queue_unlogged",
-    "test_list_1",
-    "test_list_2",
-    "test_meta_standard",
-    "test_meta_part",
-    "test_meta_unlogged",
-    "test_queue_error_delete",
-    "topic_queue_all_logs",
-    "topic_queue_errors",
-    "topic_queue_deep",
-  ];
-
-  for (const queue of queues) {
-    const drop = await runSQL(`SELECT pgmq.drop_queue('${queue}')`);
-    assert(drop.success, `Drop queue ${queue} failed: ${drop.stderr}`);
-  }
-
-  // Verify no test queues remain
-  const remaining = await runSQL(
-    `SELECT count(*) FROM pgmq.metrics_all()
-     WHERE queue_name LIKE 'test_queue_%'
-        OR queue_name LIKE 'test_list_%'
-        OR queue_name LIKE 'test_meta_%'
-        OR queue_name LIKE 'topic_queue_%'`
+  // Both targets are disposable. Exercise every queue type without a second inventory or one exec per queue.
+  const remaining = await setup([
+    "SELECT bool_and(pgmq.drop_queue(queue_name)) FROM pgmq.list_queues()",
+    "SELECT count(*) FROM pgmq.metrics_all()",
+  ]);
+  assert(
+    remaining === "t\n0",
+    `Expected successful drops and no remaining queues, got: ${remaining}`
   );
-  assert(remaining.success, `Check remaining queues failed: ${remaining.stderr}`);
-  assert(remaining.stdout === "0", `Expected 0 remaining test queues, got ${remaining.stdout}`);
 });
 
 // Print Summary
@@ -1004,7 +908,6 @@ if (failed > 0) {
 
 console.log("\n" + "=".repeat(80));
 
-// Cleanup container if we own it
-await cleanupContainer();
+await dispose();
 
 process.exit(failed > 0 ? 1 : 0);

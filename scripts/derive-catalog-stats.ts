@@ -205,6 +205,7 @@ Examples:
       await setGitHubOutput("catalog_enabled_extensions", stats.enabledExtensions);
       await setGitHubOutput("catalog_enabled_tools", stats.enabledTools);
       await setGitHubOutput("catalog_enabled_builtins", stats.enabledBuiltins);
+      await setGitHubOutput("catalog_modules", stats.enabledExtensions + stats.enabledBuiltins);
       console.log("✅ Catalog stats written to GitHub outputs");
       break;
 

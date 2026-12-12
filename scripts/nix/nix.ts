@@ -136,8 +136,8 @@ let storeReady = native;
 
 /**
  * Docker fills an empty named volume from the image on first mount, and two containers mounting it at once both copy:
- * the losers fail ("mkdir …/store: file exists", or exit 127 on a half-copied store; validate:all starts two checker
- * processes together, so a host's first run hits it). So each process first runs one blocking container under a name shared by
+ * the losers fail ("mkdir …/store: file exists", or exit 127 on a half-copied store). Independent commands can start
+ * together even when validation queues its linters. Each process first runs one blocking container under a name shared by
  * all processes: Docker gives a name to one container only, which makes it a lock. A process refused the name
  * ("Conflict") tries again until its own run succeeds, which happens only after the holder is gone (`--rm`) and so
  * the volume is filled: Docker copies only into an empty volume. The retry cannot block on the holder instead: during

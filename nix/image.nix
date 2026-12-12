@@ -12,11 +12,15 @@
 #   diffutils             cmp: is pgsodium_getkey the image's own (entrypoint)
 #   getent                upstream entrypoint (is the running uid in /etc/passwd?)
 #   mountpoint (ours)     upstream entrypoint; nix/bin/mountpoint, instead of util-linux
-#   gzip xz zstd          upstream entrypoint: /docker-entrypoint-initdb.d/*.sql.gz|.xz|.zst
+#   flock (util-linux)    entrypoint: one server per data directory across containers. The binary alone: it
+#                         references only glibc, so util-linux's other outputs stay out
+#   gzip xz zstd          upstream entrypoint: /docker-entrypoint-initdb.d/*.sql.gz|.xz|.zst; zstd also unpacks the
+#                         previous release's layers for a major upgrade
+#   curl gnutar           major upgrade (only when majorUpgrade): fetch and unpack the previous release's layers
 #   su-exec (as gosu)     `--user root`: upstream and ours drop to postgres with `gosu postgres`
 #   cacert                pg_net and http make HTTPS requests
 #   locales               lc_monetary/lc_numeric/lc_time per session (MANIFEST_METADATA.locales)
-{ pkgs, lib, postgresql, manifest, upstreamEntrypoint, source }:
+{ pkgs, lib, postgresql, manifest, upstreamEntrypoint, source, curl, majorUpgrade ? manifest.metadata.shipMajorUpgrade }:
 let
   meta = manifest.metadata;
   pgMajor = lib.versions.major meta.pgVersion;
@@ -63,6 +67,7 @@ let
     install -Dm0755 ${src "docker/postgres/pgflow/pgflow-upgrade.sh"} $out/usr/local/bin/pgflow-upgrade
     install -Dm0755 ${src "docker/postgres/pg_repack-wrapper.sh"} $out/usr/local/bin/pg_repack
     install -Dm0755 ${./bin/mountpoint} $out/usr/local/bin/mountpoint
+    install -Dm0755 ${pkgs.util-linuxMinimal.bin}/bin/flock $out/usr/local/bin/flock
     ln -s ${pkgs.su-exec}/bin/su-exec $out/usr/local/bin/gosu
     # PID 1. A process orphaned inside the container (a docker exec child whose shell exited first, a healthcheck
     # killed on timeout) is re-parented to PID 1; when the postmaster is PID 1 and such an orphan dies by a signal, it
@@ -125,17 +130,26 @@ let
     pkgs.gzip
     pkgs.xz
     pkgs.zstd
-  ];
+  ] ++ lib.optionals majorUpgrade [ curl.bin pkgs.gnutar ];
+  # Major upgrade: pg_upgrade needs the previous major's server, which only runs from its own absolute /nix/store
+  # paths, and postgres cannot write the root-owned store. So every store path of the previous release missing from
+  # this image is a symlink into the data volume, which the entrypoint fills from that release's layers at first
+  # start (docker/postgres/previous-image.json, generate-previous-image.ts). Paths both images share are already here.
+  previous = builtins.fromJSON (builtins.readFile (src "docker/postgres/previous-image.json"));
+  previousLayerList = previous.platforms.${if pkgs.stdenv.hostPlatform.isAarch64 then "arm64" else "amd64"};
+  previousPaths = pkgs.writeText "previous-store-paths" (lib.concatLines (lib.concatMap (l: l.paths) previousLayerList));
+  # major-upgrade.sh's input: the pinned previous image (tag@digest), the old server's store path, then one
+  # "<digest> <path>" per layer.
+  previousLayers = pkgs.writeText "previous-layers" (lib.concatLines ([
+    previous.image
+    (lib.findFirst (p: lib.hasInfix "-postgresql-and-plugins-" p)
+      (throw "previous-image.json lists no postgresql-and-plugins path") (lib.concatMap (l: l.paths) previousLayerList))
+  ] ++ lib.concatMap (l: map (p: "${l.digest} ${p}") l.paths) previousLayerList));
   # pgConfig reports the combined installation's paths (sharedir, pkglibdir), which the entrypoint,
   # the pg_repack wrapper and the image checks read; the server package itself ships no pg_config.
   contents = [ postgresql pgConfig files pkgs.cacert ] ++ tools;
-in
-pkgs.dockerTools.streamLayeredImage {
-  name = "aza-pg";
-  tag = "pg${pgMajor}";
-  inherit contents;
   # /bin/sh, /bin/bash and /usr/bin/env: script shebangs (ours, operators') and `docker exec … sh -c`.
-  extraCommands = ''
+  baseCommands = ''
     # /var/run is a link to /run as on Debian: Nix's server defaults its socket to /run/postgresql, the entrypoint
     # and operators use /var/run/postgresql.
     mkdir -p bin usr/bin tmp run/postgresql var/lib/postgresql backup ${lib.escapeShellArgs relative}
@@ -146,6 +160,26 @@ pkgs.dockerTools.streamLayeredImage {
     ln -sf ${pkgs.bashNonInteractive}/bin/bash bin/bash
     ln -sf ${pkgs.bashNonInteractive}/bin/bash bin/sh
     chmod 1777 tmp
+  '';
+in
+pkgs.dockerTools.streamLayeredImage rec {
+  name = "aza-pg";
+  # docker load creates this name, so the variant carrying an unshipped upgrade gets its own: under the shipped name,
+  # loading it re-pointed aza-pg:pg<major> (the image every suite tests as the release) at the variant.
+  tag = "pg${pgMajor}${lib.optionalString (majorUpgrade && !manifest.metadata.shipMajorUpgrade) "-major-upgrade"}";
+  inherit contents;
+  extraCommands = baseCommands + lib.optionalString majorUpgrade ''
+    install -Dm0755 ${src "docker/postgres/major-upgrade.sh"} usr/local/bin/aza-pg-major-upgrade
+    install -Dm0644 ${previousLayers} usr/local/share/aza-pg/previous-layers
+    mkdir -p nix/store
+    # A previous-release path the image itself holds keeps its real directory. "Holds" means the closure of contents
+    # and of every path config and baseCommands reference: LOCALE_ARCHIVE's locales and /etc/localtime's tzdata reach
+    # the image only that way, and a link over them would point into a store the upgrade deletes when done.
+    while read -r p; do
+      grep -qxF "/nix/store/$p" ${pkgs.closureInfo { rootPaths = contents ++ [
+        (pkgs.writeText "image-references" (baseCommands + builtins.toJSON config)) ]; }}/store-paths ||
+        ln -s "/var/lib/postgresql/.aza-old-store/$p" "nix/store/$p"
+    done < ${previousPaths}
   '';
   fakeRootCommands = ''
     chown -R 999:999 run/postgresql var/lib/postgresql backup
@@ -159,12 +193,20 @@ pkgs.dockerTools.streamLayeredImage {
     User = "postgres";
     Entrypoint = [ "/usr/local/bin/tini" "--" "/usr/local/bin/docker-auto-config-entrypoint.sh" ];
     Cmd = [ "postgres" ];
+    # PostgreSQL's fast shutdown: SIGTERM (Docker's default) is its smart shutdown, which waits for every client to
+    # disconnect, so a pooler's open connections run `docker stop` into its timeout and the SIGKILL that follows
+    # costs crash recovery at the next start. tini forwards it to the postmaster.
+    StopSignal = "SIGINT";
     ExposedPorts."5432/tcp" = { };
     Env = [
       "PATH=/usr/local/bin:${lib.makeBinPath ([ postgresql pgConfig ] ++ tools)}"
       "PG_MAJOR=${pgMajor}"
       "PG_VERSION=${meta.pgVersion}"
       "PGDATA=/var/lib/postgresql/${pgMajor}/docker"
+      # pgBackRest takes this over a config file's pg1-path (measured), so `docker exec … pgbackrest` follows PGDATA
+      # to the next major after an automatic upgrade instead of backing up the old cluster's path. The entrypoint
+      # sets the server's own (archive_command) to the data directory it runs.
+      "PGBACKREST_PG1_PATH=/var/lib/postgresql/${pgMajor}/docker"
       "LANG=en_US.UTF-8"
       # Nix's glibc reads locales from here, not from /usr/lib/locale.
       "LOCALE_ARCHIVE=${locales}/lib/locale/locale-archive"

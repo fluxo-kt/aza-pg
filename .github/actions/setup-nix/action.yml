@@ -9,8 +9,8 @@ author: "fluxo-kt"
 #
 # Every job running a script that reaches scripts/nix/nix.ts needs this action: without Nix, nix.ts would use its Mac
 # fallback, a nixos/nix container starting from an empty store each run, and refuses to under CI=true. A job that
-# only runs the checkers (scripts/nix/tools.ts) sets restore-store: "false": its tools are in cache.nixos.org, so
-# restoring the image's multi-GB store costs more than fetching them.
+# only runs the checkers (scripts/nix/tools.ts) sets restore-store: "false" to skip the multi-GB image build cache.
+# A checker built from an override has its own cache keyed by its derivation (publish.yml's Trivy job).
 inputs:
   restore-store:
     description: "Restore the Nix store cache (needed only by jobs that build the image)"
@@ -24,14 +24,18 @@ runs:
       with:
         extra_nix_config: |
           experimental-features = nix-command flakes
-          keep-outputs = true
+          keep-outputs = ${{ inputs.restore-store == 'true' }}
+          keep-derivations = ${{ inputs.restore-store == 'true' }}
 
     - name: Restore the Nix store
       if: inputs.restore-store == 'true'
       uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
       with:
         # Cache only stores pruned with the PostgreSQL root installed by build-image.ts.
-        primary-key: nix-store-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'docker/postgres/**', 'scripts/extensions/manifest-data.ts') }}
+        primary-key: >-
+          nix-store-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(
+          'flake.lock', 'flake.nix', 'nix/**', 'docker/postgres/**',
+          'scripts/extensions/manifest-data.ts', '!**/*.md') }}
         restore-prefixes-first-match: nix-store-v3-${{ runner.os }}-${{ runner.arch }}-
         # Bounds the saved store: build-only paths of older runs go first, so the cache stays within the repo quota.
         gc-max-store-size-linux: 6G

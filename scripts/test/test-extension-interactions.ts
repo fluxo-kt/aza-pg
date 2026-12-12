@@ -12,22 +12,14 @@
  *
  * Usage: bun scripts/test/test-extension-interactions.ts [image] [--mode=production|regression]
  */
-import { preloadLibraryName } from "../config-generator/manifest-loader";
 import { $ } from "bun";
 import { TIMEOUTS } from "../config/test-timeouts";
-import { MANIFEST_ENTRIES } from "../extensions/manifest-data";
 import { TEST_SERVER, generateUniqueContainerName, waitForPostgres } from "../utils/docker";
 import { resolveImageTag } from "./image-resolver";
-import { detectTestMode, getSharedPreloadLibraries } from "./lib/test-mode";
-import type { TestMode } from "./lib/test-mode";
+import { detectTestMode, preloadOverride } from "./lib/test-mode";
 import { sqlOk } from "../utils/psql";
 
-const modeArg = Bun.argv.find((a) => a.startsWith("--mode="))?.slice("--mode=".length);
-if (modeArg !== undefined && modeArg !== "production" && modeArg !== "regression") {
-  console.error(`FAIL: invalid --mode=${modeArg}`);
-  process.exit(1);
-}
-const mode: TestMode = modeArg ?? detectTestMode();
+const mode = detectTestMode();
 const container = generateUniqueContainerName("aza-pg-interactions");
 const marker = `hook_chain_${Date.now()}`;
 
@@ -35,19 +27,8 @@ const psql = (...commands: string[]) => sqlOk(container, commands);
 
 let failure: string | null = null;
 try {
-  const preload =
-    mode === "production"
-      ? getSharedPreloadLibraries("production")
-      : MANIFEST_ENTRIES.filter((e) => e.runtime?.sharedPreload === true && e.enabled !== false)
-          .map((e) => preloadLibraryName(e))
-          .join(",");
-  console.log(
-    `Mode ${mode}: shared_preload_libraries=${mode === "production" ? "(image default)" : preload}`
-  );
-  // Production mode runs the image's own default preload: passing the manifest's list would hide an image whose
-  // default differs from it. Regression mode adds the optional preloads, which are what it tests.
-  const preloadEnv =
-    mode === "production" ? [] : ["-e", `POSTGRES_SHARED_PRELOAD_LIBRARIES=${preload}`];
+  const preloadEnv = preloadOverride(mode, "interactions");
+  console.log(`Mode ${mode}: ${preloadEnv[1] ?? "(image default)"}`);
   await $`docker run -d --name ${container} ${TEST_SERVER} -e POSTGRES_PASSWORD=postgres ${preloadEnv} ${resolveImageTag()}`.quiet();
   await waitForPostgres({ container, timeout: TIMEOUTS.startup });
 

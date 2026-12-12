@@ -18,7 +18,7 @@ PostgreSQL 18 with auto-configuration, comprehensive extensions, and deployment 
 - Docker Compose only (no Kubernetes)
 - Auto-config sizes from `POSTGRES_MEMORY` or the cgroup v2 limit; without either it falls back to the host's RAM and warns
 - Connection limits: 60 (≤2GB), 84 (2-4GB), 102 (4-8GB), 120 (≥8GB) with `mixed` workload default
-- PgBouncer transaction mode: No prepared statements, advisory locks, or LISTEN/NOTIFY
+- PgBouncer transaction mode: no session state between transactions (session `SET`, advisory locks, LISTEN/NOTIFY, SQL `PREPARE`). Drivers' protocol-level prepared statements work: PgBouncer tracks them
 
 ## Extensions
 
@@ -130,7 +130,7 @@ For example, with 2 CPUs the default `mixed` workload gets `max_connections` 36 
 | More clients than connections fit       | PgBouncer (the `primary` stack)          | Thousands of clients over few connections                                     | One more service                                                                                                                                     |
 | Swap on the host                        | none (the tuning ignores swap)           | A margin before any backend is killed                                         | Queries slow sharply while swapping                                                                                                                  |
 
-Preloaded: auto_explain (module), pg_cron, pg_net, pg_stat_monitor, pg_stat_statements, pgaudit, pgsodium, safeupdate, supabase_vault, timescaledb (add optional via `POSTGRES_SHARED_PRELOAD_LIBRARIES`).
+To enable an optional preload, copy the [generated defaults](docker/postgres/IMAGE-CONTENTS.txt) in order, omit spaces, and append the library in `POSTGRES_SHARED_PRELOAD_LIBRARIES`. The override replaces the entire list.
 
 **PgBouncer:** Set `PGBOUNCER_AUTH_PASS` in .env. Escape `:` and `\` only.
 
@@ -236,11 +236,13 @@ See [docs/COOLIFY.md](docs/COOLIFY.md) for complete setup guide, SSL configurati
 
 PostgreSQL 18+ uses a new data directory structure (`/var/lib/postgresql/18/docker`) to support `pg_upgrade` for major version migrations. Mount the parent directory to let PostgreSQL manage its subdirectory structure.
 
+Use storage that supports `flock` on directories. If another container on this host holds the lock, startup waits for it to stop. If locking fails, startup stops before initialization. For a custom cluster path, set `PGDATA` or pass `-D` and keep any `data_directory` setting pointed at the same directory. Use `--config-file` to store configuration elsewhere.
+
 ## FAQ
 
 **Kubernetes support?** No. Use cloud-native operators.
 
-**Why PgBouncer transaction mode?** Maximizes connection multiplexing. Use :5432 for prepared statements/advisory locks.
+**Why PgBouncer transaction mode?** Maximizes connection multiplexing. Use :5432 for session state (advisory locks, LISTEN/NOTIFY, SQL `PREPARE`).
 
 **Override auto-config?** Pass `-c name=value` to the container command or use `ALTER SYSTEM`; both win over auto-tuning. A value in a `postgresql.conf` file is replaced by the tuned one; from the second start on, the startup log names each such value. `POSTGRES_MEMORY=<MB>` changes the RAM the rules start from.
 

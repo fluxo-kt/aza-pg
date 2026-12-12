@@ -9,7 +9,7 @@ import { $ } from "bun";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cleanPsqlOutput, normalizeRegressionOutput } from "./output-normalizer";
+import { sqlScript } from "../../utils/psql";
 
 /**
  * Result of running a single regression test
@@ -18,7 +18,7 @@ export interface TestResult {
   /** Test name */
   testName: string;
 
-  /** Whether test passed (output matches expected) */
+  /** With no expected file this records successful capture only. */
   passed: boolean;
 
   /** Actual output from psql execution */
@@ -36,7 +36,7 @@ export interface TestResult {
   /** Error message if execution failed (SQL error, connection error, etc.) */
   error: string | null;
 
-  /** Exit code from psql command */
+  /** Host psql status, or -1 when no process status is available on failure. */
   exitCode: number;
 }
 
@@ -70,124 +70,61 @@ export interface ConnectionConfig {
  *
  * @param testName Test name (e.g., "boolean", "int2")
  * @param sqlFile Path to SQL test file
- * @param expectedFile Path to expected output file
+ * @param expectedFile Omit only when capturing a new reference.
  * @param connection Connection configuration
  * @returns Test result
  */
 export async function runRegressionTest(
   testName: string,
   sqlFile: string,
-  expectedFile: string,
+  expectedFile: string | undefined,
   connection: ConnectionConfig
 ): Promise<TestResult> {
   const startTime = performance.now();
 
-  // Read expected output
-  let expectedOutput: string;
-  try {
-    expectedOutput = await Bun.file(expectedFile).text();
-  } catch (error) {
-    const errorMsg = error instanceof Error ? error.message : String(error);
-    return {
-      testName,
-      passed: false,
-      actualOutput: "",
-      expectedOutput: "",
-      diff: null,
-      duration: performance.now() - startTime,
-      error: `Failed to read expected output file: ${errorMsg}`,
-      exitCode: -1,
-    };
-  }
+  // Generation has no reference to read. A missing reference during comparison is an error.
+  let expectedOutput = "";
 
-  // Execute SQL file via psql
   let actualOutput = "";
   let exitCode = 0;
   let executionError: string | null = null;
-
   try {
+    if (expectedFile !== undefined) expectedOutput = await Bun.file(expectedFile).text();
+    // Have psql encode rows. Editing echoed SQL or rewriting numbers in text must never decide a match.
+    // These trusted scripts use transactional DDL only. Disconnect also rolls it back on the first SQL error.
+    const script = [
+      "\\pset format csv",
+      "\\t off",
+      "BEGIN;",
+      await Bun.file(sqlFile).text(),
+      "ROLLBACK;",
+    ].join("\n");
+    const env = {
+      PGOPTIONS:
+        "-c datestyle=Postgres,MDY -c timezone=PST8PDT -c intervalstyle=postgres_verbose -c lc_monetary=C",
+    };
     if (connection.containerName) {
-      // Run psql inside container via docker exec
-      // Copy SQL file to container first
-      const containerPath = `/tmp/${testName}.sql`;
-      const cpResult = await $`docker cp ${sqlFile} ${connection.containerName}:${containerPath}`
-        .nothrow()
-        .quiet();
-
-      if (cpResult.exitCode !== 0) {
-        const stderr = cpResult.stderr.toString();
-        executionError = `Failed to copy SQL file to container: ${stderr}`;
-        exitCode = cpResult.exitCode;
-      } else {
-        // Fix file permissions (docker cp creates files as root, need to make readable)
-        await $`docker exec --user root ${connection.containerName} chmod 644 ${containerPath}`
-          .nothrow()
-          .quiet();
-
-        // Run psql with options:
-        // -X: Don't read .psqlrc (ensures clean environment)
-        // -a: Echo all input (shows SQL commands in output, matching official tests)
-        // -q: Quiet mode (suppress extra messages)
-        // -f: Read commands from file
-        // 2>&1: Merge stderr into stdout (ERROR messages need to be in output)
-        // PGOPTIONS: Set session defaults to match pg_regress expectations
-        // Note: Postgres,MDY has no space - PostgreSQL parses this correctly
-        // lc_monetary=C prevents currency symbols in to_char() L format
-        // safeupdate.enabled=0 disables pg_safeupdate for regression tests (they use bare DELETE)
-        const dbName = connection.database || "postgres";
-        const user = connection.user || "postgres";
-        const result =
-          await $`docker exec ${connection.containerName} sh -c 'PGOPTIONS="-c datestyle=Postgres,MDY -c timezone=PST8PDT -c intervalstyle=postgres_verbose -c lc_monetary=C -c safeupdate.enabled=0" psql -X -a -q -U ${user} -d ${dbName} -f ${containerPath} 2>&1'`
-            .nothrow()
-            .quiet();
-
-        exitCode = result.exitCode;
-        actualOutput = result.stdout.toString();
-
-        // Cleanup temporary file (as root via docker exec with --user)
-        await $`docker exec --user root ${connection.containerName} rm -f ${containerPath}`
-          .nothrow()
-          .quiet();
-
-        // Capture stderr if command failed (exit code 2+ indicates true error, not SQL errors)
-        // Exit code 1 is normal for regression tests that test error conditions
-        if (exitCode >= 2) {
-          const stderr = result.stderr.toString();
-          executionError = stderr || `psql exited with code ${exitCode}`;
-        }
-      }
+      actualOutput = await sqlScript(connection.containerName, script, {
+        user: connection.user ?? "postgres",
+        database: connection.database ?? "postgres",
+        env,
+      });
     } else {
-      // Run psql from host
-      const connString = connection.connectionString || buildConnectionString(connection);
-
-      // Run psql with options:
-      // -X: Don't read .psqlrc (ensures clean environment)
-      // -a: Echo all input (shows SQL commands in output, matching official tests)
-      // -q: Quiet mode (suppress extra messages)
-      // -f: Read commands from file
-      // 2>&1: Merge stderr into stdout (ERROR messages need to be in output)
-      // PGOPTIONS: Set session defaults to match pg_regress expectations
-      // Note: Postgres,MDY has no space - PostgreSQL parses this correctly
-      // lc_monetary=C prevents currency symbols in to_char() L format
-      const result =
-        await $`sh -c 'PGOPTIONS="-c datestyle=Postgres,MDY -c timezone=PST8PDT -c intervalstyle=postgres_verbose -c lc_monetary=C -c safeupdate.enabled=0" psql -X -a -q ${connString} -f ${sqlFile} 2>&1'`
-          .nothrow()
-          .quiet();
-
+      const conn = connection.connectionString ?? buildConnectionString(connection);
+      const input = Buffer.from(script);
+      const result = await $`psql -X -q -v ON_ERROR_STOP=1 -d ${conn} -f - < ${input}`
+        .env({ ...Bun.env, ...env })
+        .quiet()
+        .nothrow();
       exitCode = result.exitCode;
+      if (exitCode !== 0) throw new Error(result.stderr.toString() || `psql exited ${exitCode}`);
       actualOutput = result.stdout.toString();
-
-      // Capture stderr if command failed (exit code 2+ indicates true error, not SQL errors)
-      // Exit code 1 is normal for regression tests that test error conditions
-      if (exitCode >= 2) {
-        const stderr = result.stderr.toString();
-        executionError = stderr || `psql exited with code ${exitCode}`;
-      }
     }
+    if (!actualOutput.trim())
+      throw new Error("No CSV output. Select a deterministic result to compare.");
   } catch (error) {
-    const errorMsg = error instanceof Error ? error.message : String(error);
-    executionError = `Failed to execute psql: ${errorMsg}`;
-    exitCode = -1;
+    executionError = error instanceof Error ? error.message : String(error);
+    exitCode ||= -1;
   }
 
   const duration = performance.now() - startTime;
@@ -206,24 +143,14 @@ export async function runRegressionTest(
     };
   }
 
-  // Normalize outputs for comparison
-  const normalizedExpected = normalizeRegressionOutput(expectedOutput);
-  const normalizedActual = cleanPsqlOutput(actualOutput);
-
-  // Compare outputs
-  const passed = normalizedExpected === normalizedActual;
-
-  // Generate diff if outputs don't match
-  let diff: string | null = null;
-  if (!passed) {
-    diff = await generateDiff(normalizedExpected, normalizedActual, testName);
-  }
+  const passed = expectedFile === undefined || expectedOutput === actualOutput;
+  const diff = passed ? null : await generateDiff(expectedOutput, actualOutput, testName);
 
   return {
     testName,
     passed,
-    actualOutput: normalizedActual,
-    expectedOutput: normalizedExpected,
+    actualOutput,
+    expectedOutput,
     diff,
     duration,
     error: null,
@@ -252,7 +179,7 @@ function buildConnectionString(config: ConnectionConfig): string {
 }
 
 /**
- * Generate unified diff between expected and actual output.
+ * Generate a context diff between expected and actual output.
  *
  * Uses diff -c (context diff) format for readability.
  *

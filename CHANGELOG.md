@@ -6,9 +6,56 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 **Focus**: This changelog tracks operator-visible changes to the release Docker image. Changes to shipped Compose files go under **Compose deployments** within the same release.
-Development tooling, test infrastructure, and CI/CD changes are noted briefly if relevant.
 
 ## [Unreleased]
+
+## [v18.7-202612122123] - 2026-12-12
+
+### Breaking
+
+- **Use a volume that supports `flock` on directories.** Startup stops if locking fails or `data_directory` differs from the locked directory. Set `PGDATA` or pass `-D` for the actual cluster and use `--config-file` for a separate configuration. A second container on the same host logs `another container runs a server on …` and waits for the first to stop before reading the cluster or starting PostgreSQL. This prevents two servers from writing the same files across container PID namespaces. Locking across different hosts sharing a network disk is untested. The image adds util-linux’s `flock` binary (76,960 bytes on arm64).
+
+- **vector 0.8.7 → 1.0.0** enables iterative HNSW scans by default and changes the default IVFFlat probes to `sqrt(lists)`. Before upgrading, move distance filters outside a materialized nearest-neighbor query or set `hnsw.iterative_scan = off` if those filters need the previous behavior. Set `ivfflat.probes = 1` to restore the previous IVFFlat default. The release adds asynchronous index reads, index vacuum progress, sparse-vector dimensions and scan settings in `EXPLAIN (SETTINGS)`. It fixes parallel index builds on broken HOT chains, approximate index ordering for NaN distances, scans without a limit, and HNSW scan errors during vacuuming. See [the upstream upgrade notes](https://github.com/pgvector/pgvector/tree/v1.0.0#10).
+
+### Security
+
+- **hypopg 1.4.5 → 1.4.6** prevents hypothetical indexes from exposing protected data, fixes use after close in index size estimation, and clears hypothetical indexes on `DISCARD ALL`.
+- **timescaledb 2.32.1 → 2.32.3** checks ownership before hypertable creation and checks ownership or privileges before chunk operations, hypertable `TRUNCATE`, and continuous aggregate DDL. It blocks background jobs owned by a superuser in databases owned by a non-superuser. It also fixes snapshot races, job cancellation and update races, scheduler interference with database rename, tablespace changes and template copies, inserts with row triggers, missing constraints on continuous aggregates, nested subqueries, vectorized queries, gapfill duplicates under nondeterministic collations, histogram bucket validation and telemetry descriptor and memory handling.
+- **OpenSSL 3.5.9 → 3.5.10** fixes TLS 1.3 key-share bounds checks, X.509 certificate and revocation-list handling, and defects in QUIC, DANE, CMS, and the AES-SIV and AES-GCM-SIV ciphers.
+- **zlib 1.3.2 → 1.4** fixes additional bounds-checking and uninitialized-memory bugs in compression and decompression. PostgreSQL, pgBackRest and Groonga link the new library. Gzip reads now return any data decoded before a read error, then report that error.
+
+### Changed
+
+- **Groonga 16.1.4 → 16.1.5** prevents large indexes from overwriting an in-use buffer segment beyond 65,536 segments. It also corrects segment statistics in `check` and MessagePack output for index columns.
+- **pgroonga 4.1.0 → 4.1.1** adds the superuser setting `pgroonga.enable_plugins` to restrict the index `plugins` option. It improves generic-plan costing for plain comparisons and supports `pg_rewind` with its WAL resource manager. It fixes crashes, hangs, shutdown delays, interrupted rebuilds, WAL growth and recovery for crash-safe or replicated indexes, and invalid index-name reads in keyword extraction.
+- **plpgsql_check 2.11.1 → 2.12.1** keeps the executor's cached plans intact, checks dynamic SQL before execution, and extends injection checks to `COALESCE`, `CASE`, `NULLIF`, `GREATEST`, and `LEAST`. Passive checks roll back pragma-created objects and accept transaction control in inline code blocks. The profiler exposes branch coverage through `plpgsql_profiler_function_branches_tb` and reports raised errors as `int8[]`. Diagnostics point to malformed format strings, pragmas and options more accurately.
+- **timescaledb_toolkit 1.29.0 → 1.30.0** adopts pgrx 0.19.5 and adds `toolkit_experimental.get_toolkit_git_commit()`.
+- **xxHash 0.8.3 → 0.8.4** fixes unaligned reads under GCC strict aliasing and changes arm64 XXH3 to prefer NEON. Groonga links the new library.
+- **libsodium 1.0.22 stable-branch snapshot** moves from `dc7ca09` to `1e1fcb9`. This includes x86-64 assembly updates for control-flow enforcement. pgsodium links the new library.
+- **pgBackRest's `pg1-path` follows the image's data directory.** The image sets `PGBACKREST_PG1_PATH` to its PGDATA and the entrypoint to the data directory the server runs; the environment overrides a `pg1-path` in `pgbackrest.conf`, which is now ignored. Backups and `archive_command` then follow the next PostgreSQL major instead of the old cluster's path. With a custom `PGDATA`, also set `PGBACKREST_PG1_PATH` to it for `docker exec … pgbackrest` commands.
+- **The first start on a new image also analyses missing statistics and runs `pgbackrest stanza-upgrade` for each configured stanza**, before clients connect (both do nothing when nothing changed). Cost: where pgBackRest is configured, that start needs its repository reachable; otherwise the container stops, naming the error, and the next start retries.
+
+### Fixed
+
+- **`postgres -D` now selects the same directory for initialization, encryption keys and the running server.** Both `-D path` and `-Dpath` work. Inspecting a setting with `postgres -C` no longer initializes an empty volume.
+- **A direct server start refuses an interrupted replica backup** marked by `.aza-replica-pending` on the volume. A waiting server reads the finished clone after taking the lock.
+- **Startup and health probes read their producer's full output.** A pattern match can no longer close the pipe early and turn a successful check into a failure under `pipefail`.
+- **Startup stops if the volume contains an interrupted major upgrade.** Keep both clusters and recover before clearing the pending marker named in the startup error. This image does not perform major upgrades.
+- **An empty PGDATA beside another major's cluster no longer starts a new, empty database.** Starting an image of one major on a volume holding another major's cluster (`/var/lib/postgresql/<major>/docker`) ran initdb and served an empty database while the data sat unused beside it. The container now stops, naming the cluster it found; replicas stop the same way.
+
+- **`docker stop` uses PostgreSQL's fast shutdown again (`StopSignal` SIGINT).** The image declared no stop signal, so Docker sent SIGTERM, PostgreSQL's smart shutdown, which waits for every client to disconnect: with a pooler or any open session the stop ran into Docker's timeout, the server was killed, and the next start replayed WAL. Open transactions are now rolled back and the server stops cleanly.
+
+### Compose deployments
+
+- **PgBouncer 1.26.1** in the primary stack and Phase 1 example moves from CloudNativePG’s Debian build to [iCoreTech’s Alpine build](https://github.com/icoretech/pgbouncer-docker) with OpenSSL 3.5.10. DNS resolution changes from c-ares to evdns2. The primary pooler runs as UID 70 instead of 998. Check permissions on custom mounts. Phase 1 keeps UID 70. A primary `PGBOUNCER_IMAGE` override keeps its own build.
+- **Update the replica stack together with the image** to check CPU support and hold the server’s data-directory lock throughout cloning. Replica startup requires a volume that supports `flock`. An interrupted clone can retry on an empty target. If a partial copy remains, preserve the volume and clone onto a fresh one.
+- **Phase 1 operators can run `scripts/verify.sh` without losing existing `verify_test` or pgbench tables.** The daily health check returns a failure status when the pool or either exporter is disconnected.
+- **Phase 1 monitoring** uses the provisioned Prometheus datasource and waits for its plugin on first Grafana startup, which requires outbound access. The dashboard reads current PgBouncer counters, weights query time by query count, counts database size once, and reports active sessions, exclusive locks and index scans even when some tables have no indexes.
+- **Prometheus 3.16.0 → 3.17.0** in the Phase 1 example fixes an open redirect at `/graph` and updates Go and `x/net` for security fixes. It prevents sample loss during WAL replay for recreated and concurrently added series, corrects out-of-order handling after restart, and fixes duplicate sample statistics and overlapping compactions. It also updates scrape metadata handling, the query editor and PromQL support for dotted and Unicode names and bitwise operations.
+- **Phase 1 setup prepares credentials before starting dependent services.** Compose waits for the image healthcheck to accept the final PostgreSQL server, then setup creates the monitoring login and writes PgBouncer's credentials. An unhealthy pooler now fails setup. Setup requires curl on the host and waits for fresh Prometheus scrapes of all four targets, including Grafana.
+- **The Phase 1 PostgreSQL exporter accepts base64 monitoring passwords containing `/`.** Compose passes the password outside the connection URI.
+- **Grafana 13.3.2 → 13.4.0-distroless-slim** in `deployments/phase1-single-vps` fixes CVE-2026-88965 and adds an optional series limit for the Prometheus datasource. The slim image omits bundled add-on plugins and shell utilities. If you use an add-on plugin, declare it with `GF_PLUGINS_PREINSTALL`.
+- **`examples/backup/compose.yml` and the phase1 `pgbackrest.conf.example` no longer set `pg1-path`** (`/var/lib/postgresql/18/docker`): the image supplies it. A `PGBACKREST_PG1_PATH` left in your Compose environment overrides the image's and keeps pointing at the 18 path after a major upgrade: remove it.
 
 ## [v18.7-202611261839] - 2026-11-26
 

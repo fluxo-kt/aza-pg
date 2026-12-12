@@ -33,11 +33,15 @@ GitHub Actions workflows handle automated builds:
 
 #### CI (ci.yml)
 
-Runs on every push to main/dev/release and every PR: `bun run validate:all`, an amd64 image build, then one job per routine suite group (`bun scripts/test-all.ts --group <group>`).
+Runs `bun run validate:all`, builds an amd64 image, then runs one job per routine suite group (`bun scripts/test-all.ts --group <group>`). PRs from `dev` run workflow lint only because the push to `dev` runs the full lane.
+
+#### Waiting for hosted checks
+
+Resolve the pushed commit's full SHA and use `gh run list --commit <full-sha>` to find the expected runs. An empty list leaves registration pending. Bound discovery and check workflow triggers if registration does not resolve. Once the IDs are known, let one background waiter query `gh run view <id> --json status,conclusion` at a spaced interval. Read each verdict only when `status` is `completed`. A watcher exit or API error leaves the run unverified. Report actionable failures and completion without making separate status calls while the waiter is active.
 
 #### Production Releases (publish.yml)
 
-Runs when the `CI` workflow succeeds on the `release` branch (`workflow_run`):
+Runs after a successful `CI` push run on `release` (`workflow_run`). CI supplies static validation for that SHA. Publication tests and scans the new candidate by digest:
 
 - A Nix build per platform on native runners, and an SBOM of each image's exact closure (sbomnix)
 - GitHub build-provenance attestation
@@ -127,19 +131,26 @@ Each platform builds on its own native runner in parallel; no QEMU emulation.
 1. **prep** - Validation and metadata (version, tags, labels, annotations)
 2. **build** - Matrix builds on native runners (amd64 + arm64 in parallel), pushed by digest
 3. **merge** - Multi-arch manifest from platform digests under the `testing-<sha>` tag
-4. **test** - One job per routine suite group (`bun scripts/test-all.ts --group <g>`) on amd64, plus `extensions` on arm64 so the arm64 image is started before release; **test-complete** gates on all of them
-5. **scan** - Security scanning (Dockle + Trivy)
-6. **release** - Cosign signing, promotion to production tags, SBOM and provenance attestation
-7. **create-release** - GitHub Release with generated notes
-8. **verify-public-release** - Verifies the published GitHub Release, manifests, signatures, SBOM and attestation
-9. **cleanup** - Deletes the run's testing images
+4. **test** and **scan** - Both start after merge and use its digest. Tests run every suite group on amd64 and `extensions` on arm64. Trivy gates both platform images on native runners. Dockle checks the amd64 image.
+5. **release** - Waits for every test and scan before signing, promotion, and attestation
+6. **create-release** - GitHub Release with generated notes
+7. **verify-public-release** - Verifies the published GitHub Release, manifests, signatures, SBOM and attestation
+8. **cleanup** - Sweeps the dedicated testing package after the run. The same serialized workflow sweeps leftovers at preflight, before creating its candidate. A cancelled run can leave artifacts until the next publish reaches preflight.
 
 **Key implementation:**
 
 - **Push by digest:** each platform image is pushed under a run-scoped tag and recorded by its registry digest
-- **Store cache:** `.github/actions/setup-nix` restores and saves the Nix store per OS and architecture
+- **Store cache:** `.github/actions/setup-nix` restores and saves the [Nix store per OS and architecture](#image-build-cache)
 - **Native ARM64:** `ubuntu-24.04-arm` runner (NO QEMU during build)
 - **Parallel execution:** Both platforms build simultaneously
+
+### Image build cache
+
+CI looks up the test-image archive by its exact image-input key. A hit bypasses Nix on the build runner. On a miss, `setup-nix` can still restore an older store for that platform. Nix reuses matching derivations and builds the missing ones.
+
+Before interpreting a CI timing difference, compare the runner platform, step durations, restored keys and Nix build plans. A finished-image miss explains why the builder ran. The derivation plan shows what it had to build. Attribute rebuild cost to an input only after comparing plans that isolate that input.
+
+The cache-usage step runs before the new image and store are saved. Use the repository cache API after the job finishes when deciding whether there is room for another cache generation.
 
 ### Technical Details
 

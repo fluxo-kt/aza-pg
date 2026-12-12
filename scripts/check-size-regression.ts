@@ -13,7 +13,7 @@
  *   bun scripts/check-size-regression.ts --baseline-only    # Show baselines without checking
  *
  * Environment:
- *   POSTGRES_IMAGE=<image>   # Override image name (default: aza-pg:pg18)
+ *   POSTGRES_IMAGE=<image>   # Local tag, digest or ID (default: aza-pg:pg18)
  *   REQUIRE_DOCKER=true      # Fail if Docker/image unavailable (for CI/publish)
  */
 
@@ -21,7 +21,8 @@ import { getErrorMessage } from "./utils/errors";
 import { loadManifest, type ResolvedEntry } from "./config-generator/manifest-loader";
 import { join } from "node:path";
 import { error, info, section, success, warning } from "./utils/logger";
-import { isDockerDaemonRunning } from "./utils/docker";
+import { hasLocalImage, isDockerDaemonRunning } from "./utils/docker";
+import { SKIPPED } from "./validate-summary";
 
 // Derive project root from current file location (scripts/check-size-regression.ts)
 const PROJECT_ROOT = join(import.meta.dir, "..");
@@ -54,11 +55,7 @@ export interface SharedObjectFile {
  */
 let SIZE_BASELINES: Record<string, SizeBaseline> = {};
 
-/**
- * Maximum allowed size increase threshold (as percentage)
- * Exported so tests can use the same threshold constant.
- */
-export const MAX_SIZE_INCREASE_PERCENT = 20;
+const MAX_SIZE_INCREASE_PERCENT = 20;
 
 /**
  * Load size baselines from config file.
@@ -110,22 +107,6 @@ function showBaselines(): void {
   }
 
   info(`Maximum allowed size increase: ${MAX_SIZE_INCREASE_PERCENT}% above baseline max`);
-}
-
-/**
- * Check if Docker image exists
- */
-async function imageExists(imageName: string): Promise<boolean> {
-  try {
-    const proc = Bun.spawn(["docker", "images", "-q", imageName], {
-      stdout: "pipe",
-      stderr: "ignore",
-    });
-    const [output] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-    return output.trim().length > 0;
-  } catch {
-    return false;
-  }
 }
 
 function escapeRegExp(value: string): string {
@@ -205,13 +186,11 @@ async function readSharedObjects(imageName: string): Promise<SharedObjectFile[]>
  * @param extensionName  Extension name (for message formatting only)
  * @param size           Measured .so size in MB, or null if not found
  * @param baseline       Expected size range from size-baselines.json
- * @param maxIncreasePercent  Tolerance above baseline.max before failing (default: MAX_SIZE_INCREASE_PERCENT)
  */
 export function classifySize(
   extensionName: string,
   size: number | null,
-  baseline: SizeBaseline,
-  maxIncreasePercent = MAX_SIZE_INCREASE_PERCENT
+  baseline: SizeBaseline
 ): SizeCheckResult {
   if (size === null) {
     return {
@@ -222,13 +201,13 @@ export function classifySize(
     };
   }
 
-  const maxAllowed = baseline.max * (1 + maxIncreasePercent / 100);
+  const maxAllowed = baseline.max * (1 + MAX_SIZE_INCREASE_PERCENT / 100);
 
   if (size > maxAllowed) {
     return {
       passed: false,
       category: "exceeded",
-      message: `${extensionName}: ${size.toFixed(2)}MB exceeds baseline max ${baseline.max.toFixed(2)}MB + ${maxIncreasePercent}% (${maxAllowed.toFixed(2)}MB)`,
+      message: `${extensionName}: ${size.toFixed(2)}MB exceeds baseline max ${baseline.max.toFixed(2)}MB + ${MAX_SIZE_INCREASE_PERCENT}% (${maxAllowed.toFixed(2)}MB)`,
     };
   } else if (size < baseline.min) {
     return {
@@ -249,7 +228,7 @@ export function classifySize(
       passed: true,
       warn: true,
       category: "tolerance",
-      message: `${extensionName}: ${size.toFixed(2)}MB (above baseline max ${baseline.max.toFixed(2)}MB but within ${maxIncreasePercent}% tolerance — update baseline if this is the new normal)`,
+      message: `${extensionName}: ${size.toFixed(2)}MB (above baseline max ${baseline.max.toFixed(2)}MB but within ${MAX_SIZE_INCREASE_PERCENT}% tolerance — update baseline if this is the new normal)`,
     };
   }
 }
@@ -280,6 +259,7 @@ async function main() {
     warning("Docker not available - size regression check skipped");
     info("This check requires a built Docker image to inspect .so files");
     info("Run with --baseline-only to see tracked extensions");
+    if (args.includes("--report-skip")) process.exitCode = SKIPPED;
     return;
   }
 
@@ -291,7 +271,7 @@ async function main() {
   const imageName = Bun.env.POSTGRES_IMAGE || "aza-pg:pg18";
   info(`Checking image: ${imageName}`);
 
-  if (!(await imageExists(imageName))) {
+  if (!(await hasLocalImage(imageName))) {
     if (requireDocker) {
       error(
         `Docker image '${imageName}' not found - REQUIRE_DOCKER is set, failing instead of skipping`
@@ -303,6 +283,7 @@ async function main() {
     warning(`Docker image '${imageName}' not found - size regression check skipped`);
     info("Build the image first: bun run build");
     info("Or set POSTGRES_IMAGE env var to point to an existing image");
+    if (args.includes("--report-skip")) process.exitCode = SKIPPED;
     return;
   }
 

@@ -8,6 +8,7 @@
     # extension locks (nix/extensions.nix picks nixpkgs' attribute first); a pure build fetches only pinned sources,
     # so each missing release is an input that flake.lock pins. Drop one once nixpkgs packages it.
     pgrx-0_19_2 = { url = "github:pgcentralfoundation/pgrx/v0.19.2"; flake = false; };
+    pgrx-0_19_5 = { url = "github:pgcentralfoundation/pgrx/v0.19.5"; flake = false; };
     # The official image's docker-entrypoint.sh (initdb, POSTGRES_* variables, /docker-entrypoint-initdb.d), which
     # our entrypoint sources.
     docker-library-postgres = { url = "github:docker-library/postgres"; flake = false; };
@@ -90,8 +91,18 @@
           targetCpu = o: if (o.env or { }) ? NIX_CFLAGS_COMPILE
             then { env = o.env // { NIX_CFLAGS_COMPILE = "${o.env.NIX_CFLAGS_COMPILE} ${baseline}"; }; }
             else { NIX_CFLAGS_COMPILE = "${toString (o.NIX_CFLAGS_COMPILE or "")} ${baseline}"; };
+          # Share the LTS patch across the image's TLS consumers. A nixpkgs-wide override also rebuilds their toolchains.
+          openssl = let version = "3.5.10"; in
+            assert nixpkgs.lib.versionOlder pkgs.openssl.version version;
+            pkgs.openssl.overrideAttrs {
+              inherit version;
+              src = pkgs.fetchurl {
+                url = "https://github.com/openssl/openssl/releases/download/openssl-${version}/openssl-${version}.tar.gz";
+                hash = "sha256-gJxzAi372l3HxsaQjLg41Zy7rOYcAvTmtcvws8RWygM=";
+              };
+            };
           postgresql = (pkgs."postgresql_${nixpkgs.lib.versions.major manifest.metadata.pgVersion}".override {
-            inherit llvmPackages;
+            inherit llvmPackages openssl;
             jitSupport = true;
             systemdSupport = false;
             pamSupport = false;
@@ -121,7 +132,11 @@
           # that moves the minor must update the manifest in the same change, or the image would claim a version it lacks.
           extensions = assert postgresql.version == manifest.metadata.pgVersion
             || throw "nixpkgs ships PostgreSQL ${postgresql.version}, manifest-data.ts says ${manifest.metadata.pgVersion}: set pgVersion to nixpkgs' version";
-            import ./nix/extensions.nix { inherit pkgs postgresql manifest inputs hardeningEnable stripUnneeded targetCpu; inherit (pkgs) lib; };
+            import ./nix/extensions.nix { inherit pkgs postgresql manifest inputs hardeningEnable stripUnneeded targetCpu curl openssl; inherit (pkgs) lib; };
+          # The image's one curl: pg_net and http link it, the major upgrade runs its binary. HTTP(S) only: each protocol
+          # left out (GSSAPI, SCP/SFTP, plus the HTTP/3, brotli and PSL that full curl adds) is parsing code reachable
+          # from SQL. One value for both, or the image ships two libcurls.
+          curl = pkgs.curlMinimal.override { inherit openssl; gssSupport = false; scpSupport = false; };
           # jit is a separate output (llvmjit.so plus bitcode) that withPackages leaves out; without it jit=on does nothing.
           # withPackages also links postgresql.man for desktop installs; a container has no man reader. The env is
           # symlinks, so dropping the link drops the store reference (buildEnv keeps `paths` out of overrideAttrs' reach).
@@ -133,7 +148,7 @@
           # Entries with nix.buildUnshipped stay out of the image but are built by the same recipe (/update builds
           # this output), so shipping one later finds it current instead of broken by months of nixpkgs changes.
           unshippedExtensions = import ./nix/extensions.nix {
-            inherit pkgs postgresql inputs hardeningEnable stripUnneeded targetCpu;
+            inherit pkgs postgresql inputs hardeningEnable stripUnneeded targetCpu curl openssl;
             inherit (pkgs) lib;
             manifest = manifest // {
               entries = map (e: e // { enabled = true; })
@@ -150,8 +165,8 @@
             (pkgs.lib.mapAttrsToList (name: path: { inherit name path; }) unshippedExtensions);
           postgresql = server;
           # A script that streams the image tarball: scripts/nix/build-image.ts pipes it into `docker load`.
-          image = import ./nix/image.nix {
-            inherit pkgs manifest;
+          image = pkgs.lib.makeOverridable (import ./nix/image.nix) {
+            inherit pkgs manifest curl;
             source = inputs.self;
             inherit (pkgs) lib;
             postgresql = server;
@@ -161,6 +176,9 @@
           # config references every layer's store paths, the ones only Env names (the locales) included. `image`
           # itself is the stream script, whose closure adds the Python streamer that never ships.
           contents = image.conf;
+          # The image with the major-upgrade machinery whatever shipMajorUpgrade says: the upgrade suite runs it on
+          # every change, so the feature is proven before the release that turns it on.
+          image-major-upgrade = image.override { majorUpgrade = true; };
           # The scanner: vulnix 1.12.5 fails its NVD update when NVD serves only the .json.zip feed; upstream PR 183
           # falls back to it and keeps an older feed from replacing newer cached data. Keep the exact upstream
           # patch in Git so a cold build can run the CVE gate when GitHub's patch download is unavailable.
@@ -172,35 +190,10 @@
           # images: those images bundle a distro (Alpine git, an old Go) whose fixable CVEs only upstream can rebuild
           # away, while these follow flake.lock, so every nixpkgs bump refreshes them. check-updates.ts compares each
           # version with its upstream release.
-          # Rebuild the checkers with the Go release that fixes CVE-2026-97054.
-          # Go's release compiler keeps its source bootstrap off the cold workflow lint path.
-          # Drop the override once nixpkgs ships Go 1.27.4 or later.
-          inherit (let
-            go = assert nixpkgs.lib.versionOlder pkgs.go_1_27.version "1.27.4";
-              pkgs.stdenvNoCC.mkDerivation (final: {
-                pname = "go-checker-compiler";
-                version = "1.27.4";
-                src = pkgs.fetchurl {
-                  url = "https://go.dev/dl/go${final.version}.linux-${pkgs.stdenv.hostPlatform.go.GOARCH}.tar.gz";
-                  sha256 = {
-                    aarch64-linux = "3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92";
-                    x86_64-linux = "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840";
-                  }.${system};
-                };
-                dontBuild = true;
-                dontFixup = true;
-                installPhase = ''mkdir -p "$out"; cp -a . "$out/"'';
-                passthru.CGO_ENABLED = 1;
-              });
-            buildGoModule = pkgs.buildGo127Module.override { inherit go; };
-          in {
-            actionlint = pkgs.actionlint.override { inherit buildGoModule; };
-            trivy = pkgs.trivy.override { buildGo127Module = buildGoModule; };
-          }) actionlint trivy;
-          inherit (pkgs) yamllint;
+          inherit (pkgs) actionlint trivy yamllint;
         };
     in
     {
-      packages = nixpkgs.lib.genAttrs systems (s: let r = perSystem s; in { inherit (r) postgresql postgresql-server image contents vulnix unshipped actionlint trivy yamllint; } // r.extensions);
+      packages = nixpkgs.lib.genAttrs systems (s: let r = perSystem s; in { inherit (r) postgresql postgresql-server image image-major-upgrade contents vulnix unshipped actionlint trivy yamllint; } // r.extensions);
     };
 }

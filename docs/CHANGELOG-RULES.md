@@ -11,7 +11,7 @@ Verify release-note claims against the artifact that owns them: manifest and ima
 1. Track image and Compose changes in `[Unreleased]`, using the placement rule above
 2. Focus on: extension updates, nixpkgs (server, glibc, library) changes, breaking changes, security fixes
 3. The release commit dates itself: `/release` runs `bun scripts/release/date-changelog.ts`, which moves `[Unreleased]` under `## [v<pg>-<UTC timestamp>] - <date>`. publish.yml takes the tag name and the GitHub notes from that newest heading, so every branch shows the release dated the moment it ships and the anchor merge brings it to dev
-4. Non-image changes: 1-2 brief bullets max in `### Development` — omit if trivial
+4. Keep only changes users receive from the released image or another delivered product, including shipped Compose deployments. Exclude internal work even when it enabled the release.
 
 **Entry rules** (`[Unreleased]` is read by someone upgrading from the last release):
 
@@ -24,7 +24,7 @@ Verify release-note claims against the artifact that owns them: manifest and ima
 - A change that needs operator action is Breaking; state the action, and the setting that restores old behaviour when upstream offers one
 - Every image change is stated with its cost as well as its gain: removed features, lost hardening (e.g. arm64 BTI), changed library versions, size. An operator must never discover a loss the changelog did not name
 
-**The ONLY test that matters**: Would the change appear in `docker inspect`, `\dx`, extension behaviour, `psql --version`, or change a shipped Compose service's authentication, settings, metrics or operation? Yes → belongs. No → NEVER belongs.
+For each bullet, name what changes for an operator compared with the last release and verify it on the delivered artifact. A different digest alone proves no user impact. Omit the bullet if it only explains how the product was built, tested or released.
 
 **What NEVER belongs in the changelog**:
 
@@ -34,11 +34,4 @@ Verify release-note claims against the artifact that owns them: manifest and ima
 - CI infra fixes (timeouts, retry logic, credentials) — operators can't see these
 - Changes with no operator impact in either the image or the shipped Compose files
 
-**Development section rules** (when it's worth including at all):
-
-- Max 1-2 bullets total, no technical detail, user-impact framing only
-- OK: "Test coverage hardened; CI updated to Node.js 24 runners"
-- NOT OK: "testPgStatStatements now executes a tracked query after reset..."
-- NOT OK: "Fixed ensureCleanDir to use node:fs instead of Bun shell rm..."
-
-**Categories**: Breaking | Security | Fixed | Changed | Added | Deprecated | Removed | Development | Compose deployments
+**Categories**: Breaking | Security | Fixed | Changed | Added | Deprecated | Removed | Compose deployments

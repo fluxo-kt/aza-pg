@@ -33,6 +33,7 @@ const BUN_IMAGE = MANIFEST_METADATA.bunImage;
  * the body, so each test can see exactly what pg_net sent.
  */
 const ECHO_SERVER = String.raw`
+if (Bun.version !== Bun.argv[1]) throw Error("Expected Bun " + Bun.argv[1] + ", running " + Bun.version);
 const server = Bun.serve({
   port: 8080,
   async fetch(req) {
@@ -74,13 +75,19 @@ async function check(name: string, fn: () => Promise<void>): Promise<void> {
 try {
   await $`docker network create ${network}`.quiet();
   await Promise.all([
-    $`docker run -d --name ${echo} --network ${network} --entrypoint bun ${BUN_IMAGE} -e ${ECHO_SERVER}`.quiet(),
+    // The test only listens on an unprivileged port. Disallow privilege changes in the echo container.
+    $`docker run -d --name ${echo} --network ${network} --user 65532:65532 --cap-drop ALL --security-opt no-new-privileges --entrypoint bun ${BUN_IMAGE} -e ${ECHO_SERVER} ${BUN_IMAGE.split(":")[1]!.split("-")[0]!}`.quiet(),
     $`docker run -d --name ${db} ${TEST_SERVER} --network ${network} -e POSTGRES_PASSWORD=postgres ${image}`.quiet(),
   ]);
   const echoDeadline = Date.now() + TIMEOUTS.health * 1000;
-  while (
-    !(await $`docker logs ${echo}`.quiet().nothrow()).stdout.toString().includes("listening")
-  ) {
+  while (true) {
+    const logs = await $`docker logs ${echo}`.quiet();
+    if (logs.text().includes("listening")) break;
+    if (
+      (await $`docker inspect --format "{{.State.Running}}" ${echo}`.quiet()).text().trim() !==
+      "true"
+    )
+      throw new Error(`echo server exited: ${logs.stderr}`);
     if (Date.now() > echoDeadline) throw new Error("echo server did not start");
     await Bun.sleep(100);
   }

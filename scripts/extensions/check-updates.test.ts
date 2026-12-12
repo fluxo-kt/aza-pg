@@ -1,14 +1,78 @@
 import { describe, expect, test } from "bun:test";
 
 import {
-  canUseCandidateTag,
   compareTagVersions,
   hasSameTagShape,
   isPreReleaseTag,
-  isSameReleaseLine,
+  latestCompatibleTag,
   parseLsRemoteHeadOutput,
   refsPointToSameCommit,
+  withImageDigest,
 } from "./check-updates";
+
+test("rank the entire compatible tag set regardless of order, page, or project", () => {
+  const tags = [
+    "19.0",
+    "18.0",
+    ...Array.from({ length: 100 }, (_, i) => `other@${i}`),
+    "18.2beta1",
+    "18.1",
+  ];
+  for (const order of [tags, tags.toReversed()]) {
+    expect(latestCompatibleTag("18.0", order, { pgMajor: 18 })).toBe("18.1");
+    expect(latestCompatibleTag("18.0", order)).toBe("19.0");
+    expect(latestCompatibleTag("17.0", order, { pgMajor: 17 })).toBeNull();
+  }
+  expect(
+    latestCompatibleTag("pgflow@0.14.1", ["@pgflow/client@0.99.0", "pgflow@0.15.0-rc1"])
+  ).toBeNull();
+  expect(latestCompatibleTag("wal2json_2_7", ["wal2json_2_8", "wal2json_2_10"])).toBe(
+    "wal2json_2_10"
+  );
+  expect(latestCompatibleTag("release/2.5", ["release/2.6.1", "release/2.7.0-dev"])).toBe(
+    "release/2.6.1"
+  );
+  expect(
+    latestCompatibleTag("1.2.3", ["999999", "1.2.4", "1.3.0-alpine"], { registry: true })
+  ).toBe("1.2.4");
+  expect(latestCompatibleTag("v1.26.1-p1", ["v1.26.1-p2", "v1.26.1-p10"], { registry: true })).toBe(
+    "v1.26.1-p10"
+  );
+});
+
+describe("registry rebuilds", () => {
+  const digest = "sha256:" + "a".repeat(64);
+  const ref = "org/image:master@" + digest;
+  const row = {
+    name: "org/image",
+    source: "repo",
+    sourceType: "git" as const,
+    releaseUrl: null,
+    current: "master (after v1)",
+    latest: "v1",
+    enabled: true,
+    updateAvailable: false,
+    notes: "same release",
+  };
+  test("a branch rebuild is due even with no new release", () => {
+    const changed = withImageDigest(row, ref, "sha256:" + "b".repeat(64));
+    expect(changed.updateAvailable).toBeTrue();
+    expect(changed.current).toBe(ref);
+    expect(changed.latest).toContain(":master@sha256:b");
+    expect(withImageDigest(row, ref, digest)).toEqual(row);
+  });
+  test("unknown digest is unresolved and a newer release takes priority", () => {
+    for (const value of ["", "sha256:abc", "lookup failed"]) {
+      const failed = withImageDigest(row, ref, value);
+      expect(failed.latest).toBeNull();
+      expect(failed.notes).toStartWith("Could not");
+    }
+    const due = { ...row, latest: "v2", updateAvailable: true };
+    expect(withImageDigest(due, ref, "")).toEqual(due);
+    const unknown = { ...row, latest: null };
+    expect(withImageDigest(unknown, ref, digest)).toEqual(unknown);
+  });
+});
 
 describe("compareTagVersions", () => {
   test("detects newer and older comparable tags", () => {
@@ -33,15 +97,14 @@ describe("compareTagVersions", () => {
   });
 });
 
-describe("isSameReleaseLine", () => {
+describe("release lines", () => {
   test("a PG-major-tagged entry stays on the shipped major, so 19.0 cannot hide 18.1", () => {
-    expect(isSameReleaseLine("18.0", "18.1", 18)).toBeTrue();
-    expect(isSameReleaseLine("18.0", "19.0", 18)).toBeFalse();
+    expect(latestCompatibleTag("18.0", ["18.1", "19.0"], { pgMajor: 18 })).toBe("18.1");
   });
 
   test("other entries keep their own majors (pgvector 0.x -> 1.x is a real update)", () => {
-    expect(isSameReleaseLine("0.8.1", "1.0.0")).toBeTrue();
-    expect(isSameReleaseLine("pgflow@0.14.1", "@pgflow/edge-worker@0.14.2")).toBeFalse();
+    expect(latestCompatibleTag("0.8.1", ["1.0.0"])).toBe("1.0.0");
+    expect(latestCompatibleTag("pgflow@0.14.1", ["@pgflow/edge-worker@0.14.2"])).toBeNull();
   });
 });
 
@@ -53,9 +116,9 @@ describe("pre-release filtering", () => {
   });
 
   test("rejects pre-release upgrades for stable current tags", () => {
-    expect(canUseCandidateTag("1.4.2", "2.0.0beta")).toBeFalse();
-    expect(canUseCandidateTag("1.4.2", "1.5.0")).toBeTrue();
-    expect(canUseCandidateTag("2.0.0-rc1", "2.0.0beta")).toBeTrue();
+    expect(latestCompatibleTag("1.4.2", ["2.0.0beta"])).toBeNull();
+    expect(latestCompatibleTag("1.4.2", ["1.5.0"])).toBe("1.5.0");
+    expect(latestCompatibleTag("2.0.0-rc1", ["2.0.0beta"])).toBe("2.0.0beta");
   });
 });
 
@@ -80,6 +143,8 @@ describe("git-ref helpers", () => {
   });
 
   test("ignores non-head refs and invalid hashes", () => {
+    expect(parseLsRemoteHeadOutput("a".repeat(41) + "\tHEAD")).toBeNull();
+    expect(parseLsRemoteHeadOutput("a".repeat(40) + "\tHEAD extra")).toBeNull();
     const output = [
       "notasha\tHEAD",
       "1234567890abcdef1234567890abcdef12345678\trefs/heads/main",

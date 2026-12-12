@@ -46,7 +46,7 @@ if ! pg_isready --timeout=3 >/dev/null 2>&1; then
 fi
 
 # Tier 2: Query Execution Test
-if ! psql -tAc 'SELECT 1' 2>/dev/null | grep -q '^1$'; then
+if ! psql -tAc 'SELECT 1' 2>/dev/null | grep '^1$' >/dev/null; then
     echo "FAIL: Database query execution failed" >&2
     exit 1
 fi
@@ -83,7 +83,7 @@ if [ ${#MISSING_EXTENSIONS[@]} -gt 0 ]; then
     STATUS_INFO=""
     if psql -tAc \
         "SELECT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_name = 'pg_aza_status')" \
-        2>/dev/null | grep -q "^t$"; then
+        2>/dev/null | grep "^t$" >/dev/null; then
         # Status table exists - get diagnostic info
         STATUS_INFO=$(psql -tAc \
             "SELECT 'Init status: ' || status || ', Failed: ' || COALESCE(array_to_string(failed_extensions, ', '), 'none') FROM pg_aza_status ORDER BY init_timestamp DESC LIMIT 1" \
@@ -101,7 +101,7 @@ fi
 # This provides rich error context but isn't the primary validation
 if psql -tAc \
     "SELECT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_name = 'pg_aza_status')" \
-    2>/dev/null | grep -q "^t$"; then
+    2>/dev/null | grep "^t$" >/dev/null; then
 
     INIT_STATUS=$(psql -tAc \
         "SELECT status FROM pg_aza_status ORDER BY init_timestamp DESC LIMIT 1" \

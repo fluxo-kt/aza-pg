@@ -1,94 +1,49 @@
 #!/usr/bin/env bun
 
-// Bun-first: Helper to append to GitHub step summary using Bun APIs
-async function appendToGitHubSummary(content: string): Promise<void> {
-  const summaryPath = Bun.env.GITHUB_STEP_SUMMARY;
-  if (!summaryPath) return;
-
-  const file = Bun.file(summaryPath);
-  const existing = (await file.exists()) ? await file.text() : "";
-  await Bun.write(summaryPath, existing + content);
-}
-
-/**
- * Unified cleanup script for GHCR testing images
- *
- * Consolidates cleanup functionality with proper handling of multi-arch orphans.
- *
- * Multi-arch builds create orphaned manifests (arch-specific images, SBOMs,
- * attestations) that have no tags. These accumulate when parent manifest lists
- * are deleted. This script properly cleans them up via age-based selection.
- *
- * Selection modes (mutually exclusive):
- *   --tags TAG1,TAG2      Delete specific tags by name
- *   --older-than N        Delete ALL versions older than N days (tagged + untagged)
- *   --keep-last N         Keep N newest tags + clean orphaned untagged
- *
- * Common options:
- *   --repository REPO     Target repository (default: fluxo-kt/aza-pg-testing)
- *   --pattern PATTERN     Tag pattern for --list mode only (default: *)
- *   --dry-run             Preview deletions without executing
- *   --continue-on-error   Don't stop on individual failures
- *   --list                Show all tags with creation dates (+ untagged count)
- *   --help                Show help
- *
- * Examples:
- *   # Delete specific tags (post-promotion cleanup)
- *   bun scripts/release/cleanup-testing-images.ts --tags testing-abc123
- *
- *   # Delete ALL versions older than 2 days (includes orphaned untagged)
- *   bun scripts/release/cleanup-testing-images.ts --older-than 2
- *
- *   # Delete ALL versions (full cleanup/recovery mode)
- *   bun scripts/release/cleanup-testing-images.ts --older-than 0
- *
- *   # Keep 10 newest tagged versions + clean orphaned untagged
- *   bun scripts/release/cleanup-testing-images.ts --keep-last 10
- *
- *   # List all tags (shows untagged count too)
- *   bun scripts/release/cleanup-testing-images.ts --list
- *
- * Exit codes:
- *   0 - Success (or dry run/list mode)
- *   1 - Any deletion failed (unless --continue-on-error)
- */
-
+import { type } from "arktype";
 import { $ } from "bun";
+import { appendFile } from "node:fs/promises";
+import { parseArgs } from "node:util";
+import workflowConfig from "../../.github/workflow-config.json";
 import { error, success, info, warning } from "../utils/logger";
 import { getErrorMessage } from "../utils/errors";
+import { inspectRetainedVersions } from "./registry-retention";
+
+const testingPackage = `${workflowConfig.organization}/${workflowConfig.testingImageName}`;
+const productionPackage = `${workflowConfig.organization}/${workflowConfig.productionImageName}`;
 
 // ============================================================================
 // Types
 // ============================================================================
 
-interface CleanupOptions {
-  repository: string;
-  // Selection mode (mutually exclusive)
-  tags?: string[];
-  olderThan?: number;
-  keepLast?: number;
-  // Filtering
-  pattern: string;
-  // Behavior
+interface DeletionOptions {
   dryRun: boolean;
   continueOnError: boolean;
-  listOnly: boolean;
 }
 
-interface PackageVersion {
-  id: number;
-  name: string;
-  created_at: string;
-  metadata: {
-    container: {
-      tags: string[];
-    };
-  };
-}
+// Listing carries no deletion policy, so a caller cannot accidentally combine the two modes.
+type CleanupMode =
+  | { kind: "list"; pattern: string }
+  | (DeletionOptions &
+      (
+        | { kind: "tags"; tags: string[] }
+        | { kind: "older-than"; days: number }
+        | { kind: "keep-last"; count: number }
+      ));
+
+type CleanupRequest = CleanupMode & { repository: string };
+
+const packageVersion = type({
+  id: "number",
+  name: "string",
+  created_at: "string",
+  metadata: { container: { tags: "string[]" } },
+});
+const packageVersionPages = packageVersion.array().array();
+type PackageVersion = typeof packageVersion.infer;
 
 interface TagInfo {
   tag: string;
-  versionId: number;
   createdAt: Date;
   ageDays: number;
 }
@@ -105,23 +60,21 @@ Usage:
   bun scripts/release/cleanup-testing-images.ts [OPTIONS]
 
 Selection modes (mutually exclusive):
-  --tags TAG1,TAG2      Delete specific tags by name
-  --older-than N        Delete ALL versions older than N days (0 = delete ALL)
+  --list                Show tags with creation dates (+ untagged count)
+  --tags TAG1,TAG2      Delete the versions carrying these tags (name every alias)
+  --older-than N        Delete versions older than N days (use literal 0 to delete all)
                         Includes untagged orphans (arch manifests, SBOMs, attestations)
-  --keep-last N         Keep N newest tags + their untagged dependencies
+  --keep-last N         Keep N newest tagged versions plus their manifest dependencies
 
 Common options:
-  --repository REPO     Target repository (default: fluxo-kt/aza-pg-testing)
+  --repository REPO     Target testing package (default: ${testingPackage})
   --pattern PATTERN     Tag pattern for --list mode only (default: *)
   --dry-run             Preview deletions without executing
-  --continue-on-error   Don't stop on individual failures
-  --list                Show all tags with creation dates (+ untagged count)
+  --continue-on-error   Continue after individual failures; rate limiting still stops the sweep
   --help                Show this help
 
-Multi-arch cleanup note:
-  Multi-arch builds create untagged "orphan" versions (arch-specific manifests,
-  SBOMs, attestations) that remain when parent tags are deleted. The --older-than
-  and --keep-last modes now properly clean these up based on age.
+Partial cleanup uses Docker Buildx and registry pull access to protect manifest
+dependencies and attestations. Run it while no other process writes to the package.
 
 Examples:
   # Delete specific tags (post-promotion cleanup)
@@ -141,132 +94,98 @@ Examples:
 
 Exit codes:
   0 - Success (or dry run/list mode)
-  1 - Any deletion failed (unless --continue-on-error)
+  1 - Invalid request, unreadable inventory, rate limiting, or deletion failure without --continue-on-error
 `.trim();
   console.log(help);
 }
 
-function parseArgs(): CleanupOptions {
-  const args = Bun.argv.slice(2);
-
-  const options: CleanupOptions = {
-    repository: "fluxo-kt/aza-pg-testing",
-    pattern: "*",
-    dryRun: false,
-    continueOnError: false,
-    listOnly: false,
-  };
-
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-
-    switch (arg) {
-      case "--help":
-      case "-h":
-        printHelp();
-        process.exit(0);
-        break;
-
-      case "--repository": {
-        const value = args[++i];
-        if (!value) {
-          error("--repository requires an argument");
-          process.exit(1);
-        }
-        options.repository = value;
-        break;
-      }
-
-      case "--tags": {
-        const value = args[++i];
-        if (!value) {
-          error("--tags requires comma-separated tag names");
-          process.exit(1);
-        }
-        options.tags = value
-          .split(",")
-          .map((t) => t.trim())
-          .filter(Boolean);
-        break;
-      }
-
-      case "--older-than": {
-        const value = args[++i];
-        if (!value) {
-          error("--older-than requires a number (days)");
-          process.exit(1);
-        }
-        const days = parseFloat(value);
-        if (isNaN(days) || days < 0) {
-          error(`Invalid --older-than value: ${value} (must be >= 0)`);
-          process.exit(1);
-        }
-        options.olderThan = days;
-        break;
-      }
-
-      case "--keep-last": {
-        const value = args[++i];
-        if (!value) {
-          error("--keep-last requires a number");
-          process.exit(1);
-        }
-        const count = parseInt(value, 10);
-        if (isNaN(count) || count < 0) {
-          error(`Invalid --keep-last value: ${value} (must be >= 0)`);
-          process.exit(1);
-        }
-        options.keepLast = count;
-        break;
-      }
-
-      case "--pattern": {
-        const value = args[++i];
-        if (!value) {
-          error("--pattern requires a glob pattern");
-          process.exit(1);
-        }
-        options.pattern = value;
-        break;
-      }
-
-      case "--dry-run":
-        options.dryRun = true;
-        break;
-
-      case "--continue-on-error":
-        options.continueOnError = true;
-        break;
-
-      case "--list":
-        options.listOnly = true;
-        break;
-
-      default:
-        error(`Unknown option: ${arg}`);
-        printHelp();
-        process.exit(1);
-    }
+function parseLimit(value: string, option: "--older-than" | "--keep-last"): number {
+  const isDays = option === "--older-than";
+  const syntax = isDays ? /^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i : /^\d+$/;
+  const limit = Number(value);
+  // An accidental zero selects the whole package. Require that intent to be explicit.
+  if (
+    !syntax.test(value) ||
+    !Number.isFinite(limit) ||
+    (!isDays && !Number.isSafeInteger(limit)) ||
+    (limit === 0 && value !== "0")
+  ) {
+    throw new Error(
+      `${option} expects ${isDays ? "a positive number of days" : "a positive integer"}. Use 0 to select all versions.`
+    );
   }
+  return limit;
+}
 
-  // Validate mutual exclusivity
-  const modeCount = [options.tags, options.olderThan, options.keepLast].filter(
-    (x) => x !== undefined
-  ).length;
-
-  if (modeCount > 1) {
-    error("--tags, --older-than, and --keep-last are mutually exclusive");
-    process.exit(1);
-  }
-
-  // Require a mode unless listing
-  if (!options.listOnly && modeCount === 0) {
-    error("Specify a selection mode: --tags, --older-than, or --keep-last");
+function parseCleanupArgs(): CleanupRequest {
+  const { values, tokens } = parseArgs({
+    args: Bun.argv.slice(2),
+    tokens: true,
+    options: {
+      help: { type: "boolean", short: "h" },
+      list: { type: "boolean" },
+      tags: { type: "string" },
+      "older-than": { type: "string" },
+      "keep-last": { type: "string" },
+      repository: { type: "string" },
+      pattern: { type: "string" },
+      "dry-run": { type: "boolean" },
+      "continue-on-error": { type: "boolean" },
+    },
+  });
+  if (values.help) {
     printHelp();
-    process.exit(1);
+    process.exit(0);
   }
 
-  return options;
+  const supplied = new Set<string>();
+  for (const token of tokens) {
+    if (token.kind !== "option") continue;
+    if (supplied.has(token.name)) throw new Error(`Specify --${token.name} only once.`);
+    supplied.add(token.name);
+  }
+
+  const deletion = {
+    dryRun: values["dry-run"] ?? false,
+    continueOnError: values["continue-on-error"] ?? false,
+  };
+  const modes: CleanupMode[] = [];
+  if (values.list) modes.push({ kind: "list", pattern: values.pattern ?? "*" });
+  if (values.tags !== undefined) {
+    const tags = values.tags.split(",").map((tag) => tag.trim());
+    if (tags.some((tag) => !/^[\w][\w.-]{0,127}$/.test(tag))) {
+      throw new Error("--tags expects a comma-separated list of valid, non-empty image tags.");
+    }
+    modes.push({ kind: "tags", tags, ...deletion });
+  }
+  if (values["older-than"] !== undefined) {
+    modes.push({
+      kind: "older-than",
+      days: parseLimit(values["older-than"], "--older-than"),
+      ...deletion,
+    });
+  }
+  if (values["keep-last"] !== undefined) {
+    modes.push({
+      kind: "keep-last",
+      count: parseLimit(values["keep-last"], "--keep-last"),
+      ...deletion,
+    });
+  }
+  const [mode] = modes;
+  if (!mode || modes.length !== 1) {
+    throw new Error("Choose exactly one mode: --list, --tags, --older-than, or --keep-last.");
+  }
+  if (values.pattern !== undefined && mode.kind !== "list") {
+    throw new Error("--pattern is only available with --list. Use --tags for exact deletion.");
+  }
+
+  const repository = values.repository ?? testingPackage;
+  if (mode.kind !== "list" && repository.toLowerCase() === productionPackage.toLowerCase()) {
+    throw new Error(`Cleanup cannot target the production package. Use ${testingPackage}.`);
+  }
+
+  return { repository, ...mode };
 }
 
 // ============================================================================
@@ -274,129 +193,74 @@ function parseArgs(): CleanupOptions {
 // ============================================================================
 
 function parseRepository(repo: string): { org: string; packageName: string } {
-  const parts = repo.split("/");
-  if (parts.length !== 2 || !parts[0] || !parts[1]) {
-    error(`Invalid repository format: ${repo} (expected "owner/repo")`);
-    process.exit(1);
+  const [org, packageName, ...rest] = repo.split("/");
+  const component = /^[a-z\d][a-z\d_.-]*$/i;
+  // These names become URL path components. Reject escapes and delimiters that can change the target.
+  if (!org || !packageName || rest.length || !component.test(org) || !component.test(packageName)) {
+    throw new Error(`Invalid package name: ${repo} (expected owner/package).`);
   }
-  return { org: parts[0], packageName: parts[1] };
+  return { org, packageName };
 }
 
-async function checkGhCli(): Promise<void> {
-  const result = await $`gh --version`.nothrow().quiet();
-  if (result.exitCode !== 0) {
-    error("GitHub CLI (gh) is not available");
-    process.exit(1);
-  }
+type PackageResponse = { body: string } | { error: string; rateLimited: boolean };
 
-  const authResult = await $`gh auth status`.nothrow().quiet();
-  if (authResult.exitCode !== 0) {
-    error("GitHub CLI is not authenticated. Set GITHUB_TOKEN or run 'gh auth login'");
-    process.exit(1);
+async function requestPackage(args: string[]): Promise<PackageResponse> {
+  // The actual request tests credentials and scope. A separate auth status can succeed with insufficient scope.
+  for (let attempt = 0; ; attempt++) {
+    const result = await $`gh api --hostname github.com ${args}`.nothrow().quiet();
+    if (result.exitCode === 0) return { body: result.stdout.toString() };
+
+    const message = result.stderr.toString().trim() || `gh exited with status ${result.exitCode}`;
+    const status = Number(/\(HTTP (\d{3})\)$/.exec(message)?.[1]);
+    const rateLimited = status === 429 || (status === 403 && /rate limit/i.test(message));
+    const transient =
+      (status >= 500 && status < 600) ||
+      (Number.isNaN(status) &&
+        /connection reset|i\/o timeout|temporary failure|unexpected EOF/i.test(message));
+    if (!transient || attempt >= 2) return { error: message, rateLimited };
+
+    // Two short retries fit within the workflow budget. Throttling needs a later invocation.
+    warning(`${message}. Retrying GitHub package request.`);
+    await Bun.sleep(1000 * 2 ** attempt);
   }
 }
 
-/**
- * Execute function with exponential backoff retry
- */
-async function executeWithRetry<T>(
-  fn: () => Promise<T>,
-  options: { maxRetries?: number; initialDelayMs?: number; operation?: string } = {}
-): Promise<T> {
-  const { maxRetries = 3, initialDelayMs = 1000, operation = "operation" } = options;
-
-  let lastError: Error | undefined;
-
-  for (let attempt = 1; attempt <= maxRetries; attempt++) {
-    try {
-      return await fn();
-    } catch (err) {
-      lastError = err instanceof Error ? err : new Error(String(err));
-      const errMsg = getErrorMessage(err);
-
-      // Check for rate limit (HTTP 429) - use longer backoff
-      const isRateLimit = errMsg.includes("429") || errMsg.includes("rate limit");
-      const delay = isRateLimit ? 60000 : initialDelayMs * Math.pow(2, attempt - 1);
-
-      if (attempt < maxRetries) {
-        warning(
-          `${operation} failed (attempt ${attempt}/${maxRetries}): ${errMsg}. Retrying in ${delay}ms...`
-        );
-        await Bun.sleep(delay);
-      }
-    }
-  }
-
-  throw lastError ?? new Error(`${operation} failed after ${maxRetries} attempts`);
-}
-
-/**
- * Fetch ALL package versions with pagination
- * Uses --paginate flag to get all pages automatically
- */
 async function fetchAllPackageVersions(
   org: string,
   packageName: string
 ): Promise<PackageVersion[]> {
-  const apiPath = `/orgs/${org}/packages/container/${packageName}/versions`;
+  const response = await requestPackage([
+    "--paginate",
+    "--slurp",
+    `/orgs/${org}/packages/container/${packageName}/versions?per_page=100`,
+  ]);
+  if ("error" in response) throw new Error(`Cannot list ${org}/${packageName}: ${response.error}`);
 
-  return executeWithRetry(
-    async () => {
-      // CRITICAL: Use --paginate to fetch ALL pages (fixes the 30-item limit bug)
-      const result = await $`gh api --paginate -H "Accept: application/vnd.github+json" ${apiPath}`
-        .nothrow()
-        .quiet();
+  // Partial or ambiguous inventories can change the keep set and hide aliases.
+  const pages = packageVersionPages(JSON.parse(response.body));
+  if (pages instanceof type.errors) throw new Error(`Invalid package inventory: ${pages.summary}`);
 
-      if (result.exitCode !== 0) {
-        const stderr = result.stderr.toString().trim();
-
-        if (stderr.includes("429") || stderr.includes("rate limit")) {
-          throw new Error("GitHub API rate limit exceeded");
-        }
-        if (stderr.includes("404") || stderr.includes("Not Found")) {
-          throw new Error(`Package not found: ${org}/${packageName}`);
-        }
-        throw new Error(`GitHub API request failed: ${stderr}`);
-      }
-
-      // --paginate returns newline-separated JSON arrays, need to handle that
-      const stdout = result.stdout.toString().trim();
-      if (!stdout) {
-        return [];
-      }
-
-      // Try parsing as single array first (small result)
-      try {
-        return JSON.parse(stdout) as PackageVersion[];
-      } catch {
-        // If that fails, it might be multiple JSON arrays from pagination
-        // Concatenate them
-        const versions: PackageVersion[] = [];
-        let skippedLines = 0;
-        const lines = stdout.split("\n").filter((l) => l.trim());
-        for (const line of lines) {
-          try {
-            const parsed = JSON.parse(line);
-            if (Array.isArray(parsed)) {
-              versions.push(...parsed);
-            } else {
-              versions.push(parsed);
-            }
-          } catch {
-            skippedLines++;
-          }
-        }
-        // Warn if significant parsing failures occurred
-        if (skippedLines > 0 && versions.length === 0) {
-          warning(`Failed to parse any of ${lines.length} pagination response lines`);
-        } else if (skippedLines > 0) {
-          warning(`Skipped ${skippedLines} malformed lines during pagination parsing`);
-        }
-        return versions;
-      }
-    },
-    { operation: "Fetch package versions" }
-  );
+  const versions = pages.flat();
+  const ids = new Set<number>();
+  const tags = new Set<string>();
+  for (const version of versions) {
+    if (
+      !Number.isSafeInteger(version.id) ||
+      version.id <= 0 ||
+      !Number.isFinite(Date.parse(version.created_at))
+    ) {
+      throw new Error(`Invalid ID or creation date in package inventory: ${version.id}`);
+    }
+    if (ids.has(version.id))
+      throw new Error(`Duplicate package version ${version.id}. Retry against a stable package.`);
+    ids.add(version.id);
+    for (const tag of version.metadata.container.tags) {
+      if (tags.has(tag))
+        throw new Error(`Duplicate package tag ${tag}. Retry against a stable package.`);
+      tags.add(tag);
+    }
+  }
+  return versions;
 }
 
 /**
@@ -406,16 +270,11 @@ async function fetchAllPackageVersions(
 async function fetchPackageVersionsWithTagRetry(
   org: string,
   packageName: string,
-  requiredTags?: string[],
+  requiredTags: string[],
   maxRetries: number = 3
 ): Promise<PackageVersion[]> {
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     const versions = await fetchAllPackageVersions(org, packageName);
-
-    // If no specific tags required, return immediately
-    if (!requiredTags || requiredTags.length === 0) {
-      return versions;
-    }
 
     // Check if all required tags are present
     const foundTags = new Set<string>();
@@ -454,79 +313,25 @@ async function fetchPackageVersionsWithTagRetry(
   return [];
 }
 
-/**
- * Delete a package version by ID
- */
-async function deletePackageVersion(
-  org: string,
-  packageName: string,
-  versionId: number,
-  tag: string,
-  dryRun: boolean
-): Promise<boolean> {
-  if (dryRun) {
-    info(`[DRY RUN] Would delete: ${tag} (version ID: ${versionId})`);
-    return true;
-  }
-
-  return executeWithRetry(
-    async () => {
-      const apiPath = `/orgs/${org}/packages/container/${packageName}/versions/${versionId}`;
-      const result = await $`gh api --method DELETE ${apiPath}`.nothrow().quiet();
-
-      if (result.exitCode !== 0) {
-        const stderr = result.stderr.toString().trim();
-
-        if (stderr.includes("429") || stderr.includes("rate limit")) {
-          throw new Error("GitHub API rate limit exceeded");
-        }
-        // 404 = already deleted, treat as success
-        if (stderr.includes("404") || stderr.includes("Not Found")) {
-          warning(`Tag already deleted: ${tag}`);
-          return true;
-        }
-        // Check for "last version" error (misleading "5000 downloads" message)
-        if (stderr.includes("5000 downloads") || stderr.includes("cannot be deleted")) {
-          throw new Error("LAST_VERSION_PROTECTED");
-        }
-        throw new Error(`Failed to delete: ${stderr}`);
-      }
-
-      success(`Deleted: ${tag} (version ID: ${versionId})`);
-
-      if (Bun.env.GITHUB_ACTIONS === "true") {
-        console.log(`::notice::Deleted testing tag ${tag} from ${org}/${packageName}`);
-      }
-
-      return true;
-    },
-    { operation: `Delete ${tag}` }
-  );
-}
-
 // ============================================================================
 // Tag Selection Logic
 // ============================================================================
 
-function matchesPattern(tag: string, pattern: string): boolean {
-  const regexPattern = pattern.replace(/\*/g, ".*").replace(/\?/g, ".");
-  return new RegExp(`^${regexPattern}$`).test(tag);
-}
-
 function extractTagsWithMetadata(versions: PackageVersion[], pattern: string): TagInfo[] {
-  const now = new Date();
+  const glob = new Bun.Glob(pattern);
+  const now = Date.now();
   const tags: TagInfo[] = [];
 
   for (const version of versions) {
     if (!version.metadata?.container?.tags) continue;
 
     const createdAt = new Date(version.created_at);
-    const ageMs = now.getTime() - createdAt.getTime();
+    const ageMs = now - createdAt.getTime();
     const ageDays = ageMs / (1000 * 60 * 60 * 24); // Decimal days for precision
 
     for (const tag of version.metadata.container.tags) {
-      if (matchesPattern(tag, pattern)) {
-        tags.push({ tag, versionId: version.id, createdAt, ageDays });
+      if (glob.match(tag)) {
+        tags.push({ tag, createdAt, ageDays });
       }
     }
   }
@@ -534,42 +339,27 @@ function extractTagsWithMetadata(versions: PackageVersion[], pattern: string): T
   return tags;
 }
 
-/**
- * Find tags for deletion by exact name match (--tags mode only)
- * Searches all versions regardless of --pattern filter (pattern is for --list only)
- */
-function selectTagsForDeletion(versions: PackageVersion[], options: CleanupOptions): TagInfo[] {
-  if (!options.tags) {
-    return [];
-  }
+function selectVersionsByTag(versions: PackageVersion[], tags: string[]): PackageVersion[] {
+  const requested = new Set(tags);
+  const missing = new Set(requested);
+  const selected: PackageVersion[] = [];
 
-  const requestedSet = new Set(options.tags);
-  const found: TagInfo[] = [];
-
-  // Find version IDs for requested tags (exact name match)
   for (const version of versions) {
-    if (!version.metadata?.container?.tags) continue;
-    for (const tag of version.metadata.container.tags) {
-      if (requestedSet.has(tag)) {
-        found.push({
-          tag,
-          versionId: version.id,
-          createdAt: new Date(version.created_at),
-          ageDays: 0,
-        });
-      }
+    const aliases = version.metadata?.container?.tags ?? [];
+    if (!aliases.some((tag) => requested.has(tag))) continue;
+
+    // GHCR deletes the whole version by ID. Authorize every alias before the first deletion.
+    if (aliases.some((tag) => !requested.has(tag))) {
+      throw new Error(
+        `Version ${version.id} is shared by ${aliases.join(", ")}. To delete it, explicitly select all those tags.`
+      );
     }
+    for (const tag of aliases) missing.delete(tag);
+    selected.push(version);
   }
 
-  // Warn about missing tags
-  const foundSet = new Set(found.map((t) => t.tag));
-  for (const requested of options.tags) {
-    if (!foundSet.has(requested)) {
-      warning(`Tag not found: ${requested}`);
-    }
-  }
-
-  return found;
+  for (const tag of missing) warning(`Tag not found: ${tag}`);
+  return selected;
 }
 
 // ============================================================================
@@ -636,7 +426,8 @@ async function deleteVersions(
   org: string,
   packageName: string,
   versionsToDelete: PackageVersion[],
-  options: CleanupOptions
+  inventorySize: number,
+  options: DeletionOptions
 ): Promise<void> {
   // Sort by creation date (oldest first) so if GHCR's "last version protection"
   // kicks in, the NEWEST version is retained (more useful than keeping oldest)
@@ -646,72 +437,59 @@ async function deleteVersions(
 
   let successCount = 0;
   let retainedCount = 0;
-  let failureCount = 0;
+  let stopped = false;
   const failures: Array<{ name: string; error: string }> = [];
 
   for (const version of sortedVersions) {
-    // Use first tag as identifier, or digest/name for untagged versions
-    const identifier = version.metadata?.container?.tags?.[0] || version.name;
+    const identifier = version.metadata?.container?.tags?.join(", ") || version.name;
 
-    try {
-      await deletePackageVersion(org, packageName, version.id, identifier, options.dryRun);
+    if (options.dryRun) {
+      info(`[DRY RUN] Would delete: ${identifier} (version ID: ${version.id})`);
+      continue;
+    }
+    const response = await requestPackage([
+      "--method",
+      "DELETE",
+      `/orgs/${org}/packages/container/${packageName}/versions/${version.id}`,
+    ]);
+    if ("body" in response) {
+      success(`Deleted: ${identifier} (version ID: ${version.id})`);
       successCount++;
-    } catch (err) {
-      const errMessage = getErrorMessage(err);
+      continue;
+    }
+    const errMessage = response.error;
 
-      // GHCR returns "LAST_VERSION_PROTECTED" error in two cases:
-      // 1. Actual last-version protection (can't delete the only remaining version)
-      // 2. Package has >5000 downloads (different GHCR limitation, same error string)
-      // Detect case 1: this is the last version we're trying to delete AND all prior succeeded
-      if (errMessage.includes("LAST_VERSION_PROTECTED")) {
-        const processedCount = successCount + retainedCount + failureCount;
-        const thisIsLastInList = versionsToDelete.length - processedCount === 1;
-        const allPriorSucceeded = failureCount === 0;
-
-        if (thisIsLastInList && allPriorSucceeded) {
-          // All other deletions succeeded, only this last one failed → GHCR protection
-          info(`Retained: ${identifier} (last version cannot be deleted - GHCR limitation)`);
-          retainedCount++;
-          continue;
-        }
-
-        // Either not the last version OR prior failures exist → likely >5000 downloads issue
-        warning(
-          `Version ${identifier} failed with "LAST_VERSION_PROTECTED" but is not the last version - likely >5000 downloads limit`
-        );
-      }
-
-      // Real errors (or second+ "last version" error)
-      error(`Failed to delete ${identifier}: ${errMessage}`);
-
-      if (Bun.env.GITHUB_ACTIONS === "true") {
-        console.log(`::error::Failed to delete version ${identifier}: ${errMessage}`);
-      }
-
-      failureCount++;
-      failures.push({ name: identifier, error: errMessage });
-
-      if (!options.continueOnError) {
-        process.exit(1);
-      }
+    // The last selected version need not be the last in the package.
+    if (inventorySize - successCount === 1 && /last version|5,?000 downloads/i.test(errMessage)) {
+      info(`Retained: ${identifier} (${errMessage})`);
+      retainedCount++;
+      continue;
+    }
+    error(`Failed to delete ${identifier}: ${errMessage}`);
+    if (Bun.env.GITHUB_ACTIONS === "true") {
+      console.log(`::error::Failed to delete version ${identifier}: ${errMessage}`);
+    }
+    failures.push({ name: identifier, error: errMessage });
+    if (!options.continueOnError || response.rateLimited) {
+      stopped = true;
+      break;
     }
   }
 
-  // Summary
+  const failureCount = failures.length;
   console.log("");
 
   if (options.dryRun) {
     success(
       `[DRY RUN] Would delete ${versionsToDelete.length} version${versionsToDelete.length !== 1 ? "s" : ""}`
     );
-  } else if (failureCount === 0 && retainedCount > 0) {
-    success(
-      `Deleted ${successCount} version${successCount !== 1 ? "s" : ""} (${retainedCount} retained - GHCR limitation)`
-    );
-  } else if (failureCount === 0) {
-    success(`Deleted ${successCount} version${successCount !== 1 ? "s" : ""}`);
   } else {
-    success(`Deleted ${successCount} version${successCount !== 1 ? "s" : ""}`);
+    info(`Deleted ${successCount} version${successCount !== 1 ? "s" : ""}`);
+  }
+  const unattempted = options.dryRun
+    ? 0
+    : versionsToDelete.length - successCount - retainedCount - failureCount;
+  if (failureCount > 0) {
     error(`Failed to delete ${failureCount} version${failureCount !== 1 ? "s" : ""}:`);
     for (const f of failures) {
       error(`  - ${f.name}: ${f.error}`);
@@ -719,17 +497,19 @@ async function deleteVersions(
   }
 
   // Write to GitHub Actions step summary
-  if (Bun.env.GITHUB_ACTIONS === "true" && Bun.env.GITHUB_STEP_SUMMARY) {
+  const summaryPath = Bun.env.GITHUB_STEP_SUMMARY;
+  if (Bun.env.GITHUB_ACTIONS === "true" && summaryPath) {
     const summary: string[] = [];
     summary.push("### 🧹 Cleanup Results\n");
     summary.push(`| Metric | Count |`);
     summary.push(`|--------|-------|`);
-    summary.push(`| Versions to delete | ${versionsToDelete.length} |`);
+    summary.push(`| Versions selected | ${versionsToDelete.length} |`);
     summary.push(`| Versions deleted | ${successCount} |`);
     if (retainedCount > 0) {
       summary.push(`| Retained (GHCR limit) | ${retainedCount} |`);
     }
     summary.push(`| Failed | ${failureCount} |`);
+    if (unattempted > 0) summary.push(`| Unattempted | ${unattempted} |`);
     if (options.dryRun) {
       summary.push(`\n**Mode**: Dry run (no actual deletions)`);
     }
@@ -742,15 +522,14 @@ async function deleteVersions(
     summary.push("");
 
     try {
-      await appendToGitHubSummary(summary.join("\n") + "\n");
+      await appendFile(summaryPath, summary.join("\n") + "\n");
     } catch {
       // Ignore summary write errors
     }
   }
 
-  if (failureCount > 0 && !options.continueOnError) {
-    process.exit(1);
-  }
+  if (unattempted > 0) warning(`${unattempted} selected versions were not attempted.`);
+  if (stopped) process.exitCode = 1;
 }
 
 /**
@@ -774,8 +553,7 @@ function filterVersionsByAge(versions: PackageVersion[], olderThanDays: number):
  * 3. Fewer tags than keepLast: Keep all tagged, delete untagged older than oldest tag
  * 4. Normal case: Delete excess tags + untagged older than oldest KEPT tag
  *
- * Uses oldest KEPT tag as cutoff to avoid corrupting kept tags' dependencies.
- * Trade-off: may leave some orphans from post-cutoff deleted tags (use --older-than for those).
+ * This cutoff selects candidates. Manifest references decide which candidates can be removed.
  */
 function filterVersionsForKeepLast(versions: PackageVersion[], keepLast: number): PackageVersion[] {
   // Case 1: keepLast=0 means delete everything
@@ -818,19 +596,20 @@ function filterVersionsForKeepLast(versions: PackageVersion[], keepLast: number)
 // Main Cleanup Logic
 // ============================================================================
 
-async function cleanup(options: CleanupOptions): Promise<void> {
+async function cleanup(options: CleanupRequest): Promise<void> {
   const { org, packageName } = parseRepository(options.repository);
 
-  await checkGhCli();
-
-  if (options.dryRun && !options.listOnly) {
+  if (options.kind !== "list" && options.dryRun) {
     info("Running in DRY RUN mode - no deletions will be performed");
   }
 
   info(`Fetching package versions for ${org}/${packageName}...`);
 
   // Use retry logic when specific tags are requested (handles API eventual consistency)
-  const versions = await fetchPackageVersionsWithTagRetry(org, packageName, options.tags);
+  const versions =
+    options.kind === "tags"
+      ? await fetchPackageVersionsWithTagRetry(org, packageName, options.tags)
+      : await fetchAllPackageVersions(org, packageName);
 
   if (versions.length === 0) {
     warning(`No versions found for package ${org}/${packageName}`);
@@ -845,173 +624,46 @@ async function cleanup(options: CleanupOptions): Promise<void> {
 
   info(`Found ${versions.length} package version${versions.length !== 1 ? "s" : ""}${countDetail}`);
 
-  // Handle --older-than N (includes untagged versions for proper cleanup)
-  // CRITICAL FIX: Previously only processed tagged versions, leaving orphans
-  if (options.olderThan !== undefined) {
-    if (options.olderThan === 0) {
-      // Delete ALL versions
-      info(
-        `Deleting ALL ${versions.length} version${versions.length !== 1 ? "s" : ""} (--older-than 0)`
-      );
-      await deleteVersions(org, packageName, versions, options);
-    } else {
-      // Delete versions older than N days (tagged + untagged)
-      const versionsToDelete = filterVersionsByAge(versions, options.olderThan);
-      if (versionsToDelete.length === 0) {
-        success(
-          `No versions older than ${options.olderThan} day${options.olderThan !== 1 ? "s" : ""}`
-        );
-        return;
-      }
-      const taggedDelCount = versionsToDelete.filter(
-        (v) => v.metadata?.container?.tags?.length
-      ).length;
-      const untaggedDelCount = versionsToDelete.length - taggedDelCount;
-      const delDetail =
-        untaggedDelCount > 0
-          ? ` (${taggedDelCount} tagged, ${untaggedDelCount} untagged/orphaned)`
-          : "";
-      info(
-        `Deleting ${versionsToDelete.length} version${versionsToDelete.length !== 1 ? "s" : ""} older than ${options.olderThan} day${options.olderThan !== 1 ? "s" : ""}${delDetail}`
-      );
-      await deleteVersions(org, packageName, versionsToDelete, options);
-    }
+  if (options.kind === "list") {
+    printTagList(extractTagsWithMetadata(versions, options.pattern), untaggedCount);
     return;
   }
 
-  // Handle --keep-last N (includes untagged versions for proper cleanup)
-  // CRITICAL FIX: Previously only processed tagged versions, leaving orphans
-  if (options.keepLast !== undefined) {
-    const versionsToDelete = filterVersionsForKeepLast(versions, options.keepLast);
-    if (versionsToDelete.length === 0) {
-      const tagCount = versions.filter((v) => v.metadata?.container?.tags?.length).length;
-      success(
-        `All ${tagCount} tagged version${tagCount !== 1 ? "s" : ""} within keep-last ${options.keepLast} limit`
-      );
-      return;
-    }
-    const taggedDelCount = versionsToDelete.filter(
-      (v) => v.metadata?.container?.tags?.length
-    ).length;
-    const untaggedDelCount = versionsToDelete.length - taggedDelCount;
-    const delDetail =
-      untaggedDelCount > 0
-        ? ` (${taggedDelCount} tagged, ${untaggedDelCount} untagged/orphaned)`
-        : "";
-    info(
-      `Deleting ${versionsToDelete.length} version${versionsToDelete.length !== 1 ? "s" : ""} (keeping ${options.keepLast} newest tagged)${delDetail}`
+  let selected = versions;
+  if (options.kind === "tags") {
+    selected = selectVersionsByTag(versions, options.tags);
+  } else if (options.kind === "older-than" && options.days > 0) {
+    selected = filterVersionsByAge(versions, options.days);
+  } else if (options.kind === "keep-last") {
+    selected = filterVersionsForKeepLast(versions, options.count);
+  }
+  if (selected.length > 0 && selected.length < versions.length) {
+    const aliases = new Map(
+      versions.map((version) => [version.name, version.metadata.container.tags])
     );
-    await deleteVersions(org, packageName, versionsToDelete, options);
-    return;
-  }
-
-  // Extract tags matching pattern (for --tags and --list modes)
-  const allTags = extractTagsWithMetadata(versions, options.pattern);
-
-  if (allTags.length === 0) {
-    info(`No tags matching pattern "${options.pattern}" found`);
-    return;
-  }
-
-  info(
-    `Found ${allTags.length} tag${allTags.length !== 1 ? "s" : ""} matching "${options.pattern}"`
-  );
-
-  // List mode - show all tags and exit
-  if (options.listOnly) {
-    printTagList(allTags, untaggedCount);
-    return;
-  }
-
-  // Handle --tags mode (specific tag deletion)
-  if (options.tags) {
-    const toDelete = selectTagsForDeletion(versions, options);
-    if (toDelete.length === 0) {
-      success("No tags to delete");
-      return;
-    }
-    info(`Deleting ${toDelete.length} specified tag${toDelete.length !== 1 ? "s" : ""}`);
-
-    // Delete specified tags
-    let successCount = 0;
-    let failureCount = 0;
-    const failures: Array<{ tag: string; error: string }> = [];
-
-    for (const tagInfo of toDelete) {
-      try {
-        await deletePackageVersion(
-          org,
-          packageName,
-          tagInfo.versionId,
-          tagInfo.tag,
-          options.dryRun
-        );
-        successCount++;
-      } catch (err) {
-        const errMessage = getErrorMessage(err);
-        error(`Failed to delete ${tagInfo.tag}: ${errMessage}`);
-
-        if (Bun.env.GITHUB_ACTIONS === "true") {
-          console.log(`::error::Failed to delete tag ${tagInfo.tag}: ${errMessage}`);
-        }
-
-        failureCount++;
-        failures.push({ tag: tagInfo.tag, error: errMessage });
-
-        if (!options.continueOnError) {
-          process.exit(1);
-        }
-      }
-    }
-
-    // Summary
-    console.log("");
-
-    if (options.dryRun) {
-      success(`[DRY RUN] Would delete ${toDelete.length} tag${toDelete.length !== 1 ? "s" : ""}`);
-    } else if (failureCount === 0) {
-      success(`Deleted ${successCount} tag${successCount !== 1 ? "s" : ""}`);
-    } else {
-      success(
-        `Deleted ${successCount} of ${toDelete.length} tag${toDelete.length !== 1 ? "s" : ""}`
+    if (aliases.size !== versions.length) {
+      throw new Error(
+        "Duplicate manifest digests in the package inventory. Retry against a stable package."
       );
-      error(`Failed to delete ${failureCount} tag${failureCount !== 1 ? "s" : ""}:`);
-      for (const f of failures) {
-        error(`  - ${f.tag}: ${f.error}`);
-      }
     }
-
-    // Write to GitHub Actions step summary
-    if (Bun.env.GITHUB_ACTIONS === "true" && Bun.env.GITHUB_STEP_SUMMARY) {
-      const summary: string[] = [];
-      summary.push("### 🧹 Cleanup Results\n");
-      summary.push(`| Metric | Count |`);
-      summary.push(`|--------|-------|`);
-      summary.push(`| Tags to delete | ${toDelete.length} |`);
-      summary.push(`| Tags deleted | ${successCount} |`);
-      summary.push(`| Failed | ${failureCount} |`);
-      if (options.dryRun) {
-        summary.push(`\n**Mode**: Dry run (no actual deletions)`);
-      }
-      if (failureCount > 0) {
-        summary.push(`\n**Failed tags**:`);
-        for (const f of failures) {
-          summary.push(`- \`${f.tag}\`: ${f.error}`);
-        }
-      }
-      summary.push("");
-
-      try {
-        await appendToGitHubSummary(summary.join("\n") + "\n");
-      } catch {
-        // Ignore summary write errors
-      }
-    }
-
-    if (failureCount > 0 && !options.continueOnError) {
-      process.exit(1);
-    }
+    const candidates = new Set(selected.map((version) => version.name));
+    const retained = await inspectRetainedVersions(
+      `${workflowConfig.registry}/${org}/${packageName}`,
+      aliases,
+      candidates
+    );
+    const prunable = selected.filter((version) => !retained.has(version.name));
+    const protectedCount = selected.length - prunable.length;
+    if (protectedCount > 0)
+      info(`Protected ${protectedCount} versions referenced by retained manifests`);
+    selected = prunable;
   }
+  if (selected.length === 0) {
+    success("No versions matched the cleanup request");
+    return;
+  }
+  info(`Selected ${selected.length} of ${versions.length} package versions`);
+  await deleteVersions(org, packageName, selected, versions.length, options);
 }
 
 // ============================================================================
@@ -1019,14 +671,12 @@ async function cleanup(options: CleanupOptions): Promise<void> {
 // ============================================================================
 
 async function main(): Promise<void> {
-  const options = parseArgs();
-
   try {
-    await cleanup(options);
+    await cleanup(parseCleanupArgs());
   } catch (err) {
-    error(`Unexpected error: ${getErrorMessage(err)}`);
+    error(`Testing image cleanup failed: ${getErrorMessage(err)}`);
     if (Bun.env.GITHUB_ACTIONS === "true") {
-      console.log(`::error::Unexpected error: ${getErrorMessage(err)}`);
+      console.log(`::error::Testing image cleanup failed: ${getErrorMessage(err)}`);
     }
     process.exit(1);
   }

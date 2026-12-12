@@ -14,7 +14,8 @@ services:
       POSTGRES_MEMORY: ${POSTGRES_MEMORY:-5120} # MB; the entrypoint refuses unit suffixes
       POSTGRES_WORKLOAD_TYPE: ${POSTGRES_WORKLOAD_TYPE:-web}
       POSTGRES_STORAGE_TYPE: ${POSTGRES_STORAGE_TYPE:-ssd}
-      POSTGRES_ACTIVE_CONNECTIONS_PERCENT: ${POSTGRES_ACTIVE_CONNECTIONS_PERCENT:-100} # share of connections busy at once; README "Auto-Config"
+      # Share of connections busy at once. See README "Auto-Config".
+      POSTGRES_ACTIVE_CONNECTIONS_PERCENT: ${POSTGRES_ACTIVE_CONNECTIONS_PERCENT:-100}
       # Enable shared_preload_libraries (already configured in aza-pg)
       # Overrides replace the image's list; keep timescaledb before pgaudit.
     volumes:
@@ -36,7 +37,7 @@ services:
           cpus: "2.0"
           memory: 4G
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: ["CMD", "/usr/local/bin/healthcheck.sh"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -44,12 +45,13 @@ services:
 
   # PgBouncer - Connection Pooling
   pgbouncer:
-    # The stack's image (stacks/primary/compose.yml says why CloudNativePG's). It reads /etc/pgbouncer/pgbouncer.ini,
+    # The primary stack's image reads /etc/pgbouncer/pgbouncer.ini,
     # rendered by Compose from the `pgbouncer.ini` config at the end of this file.
-    image: ghcr.io/cloudnative-pg/pgbouncer:1.26.1-202611251233-trixie@sha256:9f648625e11f67f5171f1edd31648c7d02a1a4a5e1b8adf7d4a9db30dce8c22b
+    image: >-
+      ghcr.io/icoretech/pgbouncer-docker:1.26.1@sha256:8484791fe672410c8a42d89e35c264ec1e577bfe38a91e13a740ce162378585c
     container_name: pgbouncer
     restart: unless-stopped
-    # uid 70 owns pgbouncer/userlist.txt (setup.sh, mode 600); the image's own user (998) could not read it.
+    # Keep the uid aligned with setup.sh even across image changes. Only the owner can read userlist.txt.
     user: "70:70"
     environment:
       # For the healthcheck's psql only: PgBouncer authenticates every client with scram-sha-256
@@ -93,16 +95,17 @@ services:
 
   # Prometheus PostgreSQL Exporter
   postgres-exporter:
-    image: prometheuscommunity/postgres-exporter:v0.21.1@sha256:3b8e05a84282cd1199ad2fb6c66f362738bf4c68c1547d8f4226a34a7dd6d8d7
+    image: >-
+      prometheuscommunity/postgres-exporter:v0.21.1@sha256:3b8e05a84282cd1199ad2fb6c66f362738bf4c68c1547d8f4226a34a7dd6d8d7
     container_name: postgres-exporter
     restart: unless-stopped
     # Flags, not PG_EXPORTER_* env vars: 0.21 deprecates those (startup warning) and 0.22 removes them.
     command:
       ["--auto-discover-databases", "--extend.query-path=/etc/postgres_exporter/queries.yaml"]
     environment:
-      DATA_SOURCE_NAME: >-
-        postgresql://${MONITORING_USER:-monitoring}:${MONITORING_PASSWORD:?MONITORING_PASSWORD not
-        set}@postgres:5432/${POSTGRES_DB:-main}?sslmode=disable
+      DATA_SOURCE_NAME: "postgresql://${MONITORING_USER:-monitoring}@postgres:5432/${POSTGRES_DB:-main}?sslmode=disable"
+      # The documented base64 passwords can contain URI delimiters.
+      PGPASSWORD: ${MONITORING_PASSWORD:?MONITORING_PASSWORD not set}
     volumes:
       - ./prometheus/postgres_exporter_queries.yaml:/etc/postgres_exporter/queries.yaml:ro
     networks:
@@ -120,7 +123,8 @@ services:
 
   # PgBouncer Exporter
   pgbouncer-exporter:
-    image: prometheuscommunity/pgbouncer-exporter:master@sha256:6372098da3917faad5c8ecdf6564af01c26f5f16dcad1d97d8f12bff520711fa
+    image: >-
+      prometheuscommunity/pgbouncer-exporter:master@sha256:0fa735e4d6d134cc85d891a777ac6bf8068a8b81cd5d6671921cc053190ee084
     container_name: pgbouncer-exporter
     restart: unless-stopped
     environment:
@@ -142,7 +146,7 @@ services:
 
   # Prometheus - Metrics Collection
   prometheus:
-    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     container_name: prometheus
     restart: unless-stopped
     command:
@@ -170,19 +174,22 @@ services:
 
   # Grafana - Visualization
   grafana:
-    image: grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
+    image: >-
+      grafana/grafana:13.4.0-distroless-slim@sha256:0f5bd28fe40d19592a66e501317e5b542e8d73a93edb69f78e84127ffd991fcc
     container_name: grafana
     restart: unless-stopped
     environment:
       GF_SECURITY_ADMIN_USER: admin
+      # The slim image fetches the datasource plugin. Load it before provisioning the dashboard.
+      GF_PLUGINS_PREINSTALL_SYNC: prometheus
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD not set}
       GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://localhost:3000}
-      GF_INSTALL_PLUGINS: ""
       GF_AUTH_ANONYMOUS_ENABLED: "false"
       GF_USERS_ALLOW_SIGN_UP: "false"
     volumes:
       - grafana_data:/var/lib/grafana
-      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
     networks:
       - aza-pg-network
     ports:

@@ -61,7 +61,10 @@ chmod 600 "$DEPLOY_DIR/.env" 2>/dev/null || log_warn ".env not found"
 if ! { chown 70:70 "$DEPLOY_DIR/pgbouncer/userlist.txt" && chmod 600 "$DEPLOY_DIR/pgbouncer/userlist.txt"; } 2>/dev/null; then
     log_warn "userlist.txt: chown 70:70 / chmod 600 failed (file missing, or not root)"
 fi
-chmod 600 "$DEPLOY_DIR/pgbackrest/pgbackrest.conf" 2>/dev/null || log_warn "pgbackrest.conf not found"
+# This optional file contains credentials when the S3 example is used.
+if [ -f "$DEPLOY_DIR/pgbackrest/pgbackrest.conf" ]; then
+    chmod 600 "$DEPLOY_DIR/pgbackrest/pgbackrest.conf" || log_warn "Could not restrict pgbackrest.conf permissions"
+fi
 
 if [ -d "$DEPLOY_DIR/ssl" ]; then
     chmod 600 "$DEPLOY_DIR/ssl/server.key" 2>/dev/null
@@ -84,14 +87,14 @@ log_warn "Verify docker-compose.yml has no 'privileged: true' settings"
 log_info "4. Checking network exposure..."
 
 # 4.1: Verify PostgreSQL not exposed publicly
-if netstat -tuln 2>/dev/null | grep -q ":5432.*0.0.0.0"; then
+if netstat -tuln 2>/dev/null | grep ":5432.*0.0.0.0" >/dev/null; then
     log_error "PostgreSQL exposed on 0.0.0.0! Update docker-compose.yml to bind to 127.0.0.1"
 else
     log_info "PostgreSQL not publicly exposed (good)"
 fi
 
 # 4.2: Check PgBouncer exposure
-if netstat -tuln 2>/dev/null | grep -q ":6432.*0.0.0.0"; then
+if netstat -tuln 2>/dev/null | grep ":6432.*0.0.0.0" >/dev/null; then
     log_warn "PgBouncer exposed on 0.0.0.0. Consider restricting to localhost or Docker network."
 fi
 
@@ -150,7 +153,7 @@ echo "  [ ] Enable TLS (docs/DEPLOYMENT.md, SSL/TLS for PostgreSQL)"
 echo "  [ ] Enable UFW firewall: ufw --force enable"
 echo "  [ ] Install Fail2Ban: apt install fail2ban"
 echo "  [ ] Create least-privilege application roles (docs/DEPLOYMENT.md, Application-Specific Database Users)"
-echo "  [ ] Configure backup encryption in Postgresus/pgBackRest"
+echo "  [ ] Verify backup encryption and access to the keys required for restore"
 echo "  [ ] Set up monitoring alerts for failed auth attempts"
 echo "  [ ] Review and test disaster recovery procedures"
 echo ""

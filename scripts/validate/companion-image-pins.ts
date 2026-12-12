@@ -11,6 +11,7 @@
  * Usage: bun scripts/validate/companion-image-pins.ts   (exit 1 lists each drifted file:line with the fix)
  */
 import { Glob } from "bun";
+import { workingTreeTrackedFiles } from "../utils/git-files";
 // aza-pg's own image is not a companion (see OWN_IMAGE).
 import { OWN_IMAGE, pinnedImages, stackDefaultImages } from "../utils/stack-images";
 const SCANNED = [
@@ -59,11 +60,11 @@ if (pins.size === 0) {
   );
 }
 
-const tracked = new Set((await Bun.$`git ls-files`.quiet().text()).split("\n"));
+const workingFiles = new Set(await workingTreeTrackedFiles());
 const scanned = new Set<string>();
 for (const pattern of SCANNED) {
   for await (const file of new Glob(pattern).scan({ cwd: ".", dot: true })) {
-    if (tracked.has(file)) scanned.add(file);
+    if (workingFiles.has(file)) scanned.add(file);
   }
 }
 
@@ -92,7 +93,9 @@ for (const file of [...scanned].sort()) {
 // Tool images (scripts/, .github/) have one runner each, which owns the pin: a second pin or install of the same tool
 // drifts unseen. The release gate once ran trivy-action, which installs its own default Trivy (v0.70.0) from release
 // binaries, while security:scan ran the pinned 0.76.2 — so the gate and the local check could disagree.
-const toolFiles = [...tracked].filter((f) => f.startsWith("scripts/") || f.startsWith(".github/"));
+const toolFiles = [...workingFiles].filter(
+  (f) => f.startsWith("scripts/") || f.startsWith(".github/")
+);
 const toolPins = new Map<string, Set<string>>();
 for (const { repo, files } of await pinnedImages(toolFiles))
   for (const f of files) toolPins.set(repo, (toolPins.get(repo) ?? new Set()).add(f));

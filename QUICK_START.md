@@ -1,6 +1,6 @@
 # aza-pg Quick Start Guide
 
-Complete deployment artifacts and documentation for production PostgreSQL on Coolify + Hetzner.
+Choose a [backup and recovery method](docs/ARCHITECTURE.md#backup-strategy) for your workload. The Coolify and Hetzner examples show separate single-server and replicated deployments.
 
 ## What's Included
 
@@ -38,19 +38,16 @@ Complete deployment artifacts and documentation for production PostgreSQL on Coo
 
 ### 🎯 Architecture
 
-**Phase 1: €12/month**
+**Phase 1 example — one server**
 
 ```
 CPX31 VPS (4 vCPU, 8GB RAM)
 ├── PostgreSQL 18 (auto-tuned for POSTGRES_MEMORY=5120 and the web workload: 170 connections)
 ├── PgBouncer (2000 clients → 25 DB connections)
-├── Postgresus (daily full backups, GUI)
-├── pgBackRest (3x incremental backups/day)
-├── Prometheus + Grafana (metrics + dashboards)
-└── Hetzner S3 (encrypted pgBackRest repository)
+└── Prometheus + Grafana (metrics + dashboards)
 ```
 
-**Phase 2: €24/month**
+**Phase 2 example — optional standby, manual promotion**
 
 ```
 Primary VPS               Replica VPS
@@ -126,23 +123,10 @@ See verification procedures in:
 
 ### 5. Configure Backups
 
-**Recommended: Postgresus via Coolify (Daily Full Backups)**
+The single-server Compose file schedules no backups. Choose a method and verify the result before relying on it.
 
-See backup configuration in:
-→ [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) - Step 7: Configure Backups with Postgresus
-
-**Optional: Hybrid Setup (6-hour RPO)**
-
-For advanced backup with incremental backups, see:
-→ [docs/BACKUP-PGBACKREST.md](docs/BACKUP-PGBACKREST.md)
-
-Architecture:
-
-- **Postgresus:** Daily full backups (GUI, easy restore)
-- **pgBackRest:** 3x incremental backups/day (08:00, 14:00, 20:00)
-- **Result:** Max 6-hour data loss (RPO)
-
-pgBackRest ships in the image and runs inside the postgres container (`archive_command` runs there); do not install it on the host. Setup, scheduling and restore: [docs/BACKUP-PGBACKREST.md](docs/BACKUP-PGBACKREST.md).
+- Use [logical database dumps](docs/OPERATIONS.md#database-backup) or [Postgresus](docs/DEPLOYMENT.md#step-7-configure-backups-with-postgresus) for a managed schedule.
+- For physical backups and point-in-time recovery, [pgBackRest](docs/BACKUP-PGBACKREST.md) runs inside the postgres container. Use the [VPS configuration example](deployments/phase1-single-vps/pgbackrest/pgbackrest.conf.example) with this deployment. The Compose overlay in the guide is for `stacks/`.
 
 ### 6. Configure Monitoring
 
@@ -190,14 +174,14 @@ It creates no database users; create `app_user` by hand ([docs/DEPLOYMENT.md](do
 **Internal (Docker network):**
 
 ```
-postgresql://postgres:PASSWORD@pgbouncer:6432/main?pgbouncer=true
+postgresql://postgres:PASSWORD@pgbouncer:6432/main
 ```
 
 **Cross-stack (Coolify):**
 
 ```
 1. Enable "Connect to Predefined Network" → aza-pg-network
-2. Use: postgresql://postgres:PASSWORD@pgbouncer:6432/main?pgbouncer=true
+2. Use: postgresql://postgres:PASSWORD@pgbouncer:6432/main
 ```
 
 ### For Application Users
@@ -207,13 +191,13 @@ These users exist only after you create them, and PgBouncer accepts them only on
 **Read-write:**
 
 ```
-postgresql://app_user:PASSWORD@pgbouncer:6432/main?pgbouncer=true
+postgresql://app_user:PASSWORD@pgbouncer:6432/main
 ```
 
 **Read-only (reporting):**
 
 ```
-postgresql://readonly:PASSWORD@pgbouncer:6432/main?pgbouncer=true
+postgresql://readonly:PASSWORD@pgbouncer:6432/main
 ```
 
 ---
@@ -231,16 +215,7 @@ Review output for warnings/failures.
 
 ### Backup Verification
 
-**Check Postgresus:**
-
-- Access UI: `http://VPS_IP:3002`
-- Verify last backup <24h old
-
-**Check pgBackRest:**
-
-```bash
-pgbackrest --stanza=main info
-```
+Check the selected job and [restore into isolation](docs/RUNBOOKS.md#backup-verification). The deployment health check does not exercise recovery.
 
 ### Query Performance
 
@@ -301,50 +276,15 @@ docker exec postgres psql -U postgres -c \
 
 ## Costs
 
-| Phase   | VPS | Storage | Total/Month | Savings vs Managed |
-| ------- | --- | ------- | ----------- | ------------------ |
-| Phase 1 | €12 | €0.25   | **€12.25**  | 87-94%             |
-| Phase 2 | €24 | €0.25   | **€24.25**  | 80-90%             |
-
-**Compared to:**
-
-- Supabase Pro: $25/month
-- AWS RDS db.t4g.large: $146/month
-
----
+Compare current prices for compute, storage, network traffic and retained backups. Include the cost of operating a second host and the time to restore service with each option.
 
 ## Upgrade Path
 
 ### When to Move to Phase 2
 
-**Triggers:**
+Use the [dual-server example](deployments/phase2-dual-vps/README.md) only if read capacity or outage requirements justify a standby. The phase names label examples.
 
-- Validation proves product-market fit
-- Uptime becomes critical (need HA)
-- Can't tolerate 1-3 min manual failover
-- Budget allows +€12/month
-
-**Benefits:**
-
-- Automatic VIP failover (3-5 sec)
-- Manual DB promotion (1-3 min total RTO)
-- Read scaling (connect to replica)
-- Zero data loss only with synchronous replication, which these files do not configure (replication is asynchronous)
-
-### When to Move to Phase 3 (Production Hardening)
-
-**Triggers:**
-
-- Database >100GB (pgBackRest more efficient)
-- Need PITR (point-in-time recovery to specific second)
-- RTO <30 seconds (requires pg_auto_failover)
-- Compliance/audit requirements
-
-**Changes:**
-
-- Replace Postgresus with pgBackRest for full backups
-- Add pg_auto_failover for automatic promotion
-- Add comprehensive monitoring (log aggregation, alerting)
+Replication is asynchronous. Recent writes may be missing. Clients need a writable primary, so the virtual IP alone cannot restore writes. Measure promotion and application recovery separately from backup restore.
 
 ---
 
@@ -352,8 +292,7 @@ docker exec postgres psql -U postgres -c \
 
 ### Preloaded Extensions (Shared Libraries)
 
-- auto_explain, pg_cron, pg_net, pg_stat_monitor, pg_stat_statements
-- pgaudit, pgsodium, safeupdate, supabase_vault, timescaledb
+See the ordered defaults under **Preloaded Modules** in the [generated image inventory](docker/postgres/IMAGE-CONTENTS.txt).
 
 ### Available Extensions
 
@@ -385,7 +324,7 @@ docker exec postgres psql -U postgres -c \
 
 - Grafana: `http://localhost:3000` through an SSH tunnel (it listens on 127.0.0.1 only)
 - Prometheus: `http://localhost:9090` through an SSH tunnel (it listens on 127.0.0.1 only)
-- Postgresus: `http://VPS_IP:3002`
+- Postgresus, if deployed separately, through its configured endpoint.
 
 ### Logs
 
@@ -405,13 +344,12 @@ docker logs pgbouncer --tail 100 -f
 1. ✅ Review this guide
 2. ✅ Deploy Phase 1 (follow Quick Start above)
 3. ✅ Run `deployments/phase1-single-vps/scripts/verify.sh` to validate
-4. ✅ Configure backups (Postgresus + pgBackRest hybrid)
+4. Configure and verify the selected backup method.
 5. ✅ Set up daily health checks (cron)
 6. ✅ Import Grafana dashboard (ID 14114)
 7. ✅ Harden security (`deployments/phase1-single-vps/scripts/harden-security.sh`)
 8. ✅ Document passwords in password manager
 9. ✅ Connect first microservice via PgBouncer
-10. ✅ Monitor for 30 days before Phase 2 decision
 
 ---
 
@@ -419,24 +357,11 @@ docker logs pgbouncer --tail 100 -f
 
 ### Why This Architecture?
 
-**Postgresus + pgBackRest Hybrid:**
-
-- Postgresus: GUI simplicity, perfect for daily full backups
-- pgBackRest: Incremental efficiency, 3x/day reduces RPO to 6h
-- Together: Best of both worlds (80% ease + 100% capability)
-
 **PgBouncer is Essential:**
 
 - 10 microservices × 3 replicas × 10 connections = 300+ connections
 - Without pooling: Hit max_connections during deployments
 - With pooling: 2000 clients → 25 DB connections (86% reduction)
-
-**Phase 1 First:**
-
-- 80% value with 20% effort
-- Validates architecture before HA investment
-- Learns operational patterns before complexity
-- Proves product-market fit before scaling costs
 
 **Auto-Config Wins:**
 
@@ -453,16 +378,12 @@ After Phase 1 deployment, you should have:
 
 - ✅ PostgreSQL 18 running with auto-tuned config
 - ✅ PgBouncer pooling 2000 clients → 25 server connections
-- ✅ Daily full backups (Postgresus) + 3x incremental (pgBackRest)
+- The selected backup restores usable application data.
 - ✅ Prometheus + Grafana monitoring with metrics
 - ✅ All enabled extensions available
 - ✅ Security hardened (pg_hba.conf, file permissions, firewall rules, app users)
 - ✅ Automated health checks running daily
 - ✅ 100% verification test pass rate
-
-**Cost:** €12/month (87% cheaper than managed PostgreSQL)
-**Reliability:** Production-grade with 7-day backup retention
-**Maintainability:** Automated scripts + comprehensive runbooks
 
 ---
 

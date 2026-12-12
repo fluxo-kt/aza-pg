@@ -25,7 +25,7 @@ const image = resolveImageTag();
 const suffix = crypto.randomUUID().slice(0, 8);
 const POSTGRES_PASSWORD = `pg_${suffix}`;
 // ':' and '\' are the two characters .pgpass needs escaped; the rest of the stack must pass them through verbatim.
-const AUTH_PASS = `pgb:auth\\${suffix}`;
+const AUTH_PASS = String.raw`pgb:auth\:@&'rd$ *%${suffix}`;
 // Non-default, so a template or entrypoint that drops the variable shows PgBouncer's 200 instead.
 const MAX_CLIENT_CONN = "37";
 // Renamed, because the stack's .env offers POSTGRES_USER: init through the stack's pg_hba.conf, the healthcheck that
@@ -95,6 +95,65 @@ try {
     if (who !== "pgbouncer_auth") throw new Error(`server session user was "${who}"`);
   });
 
+  await step("a named prepared statement survives a pooled backend switch", async () => {
+    // The docs tell clients to keep driver prepared statements behind the pooler: PgBouncer tracks protocol-level ones
+    // in transaction mode (max_prepared_statements, on by default since 1.24), so a statement parsed on one server
+    // must still run after the client lands on another. A config setting it to 0 makes that advice false.
+    // The first execution's backend A must be busy when the second runs, so the second lands on another server. Which
+    // server PgBouncer hands a new client is its choice (other connections, polls included, reorder it under load), so
+    // holders are started until one is SEEN holding A. Those checks use the local socket, which takes no pooled server;
+    // each holder is awaited until visible, never a delay, or until its psql exits (refused, auth error), which would
+    // otherwise spin until the suite timeout and report nothing. A full pool without A held prints "A never held" and the
+    // pids then match, failing below. Holders are killed at the end: a client still open in PgBouncer holds the
+    // stack's teardown until Docker's stop timeout.
+    const psqlArgs = `psql -X -tA -h pgbouncer -p 6432 -U ${SUPERUSER} -d postgres`;
+    const local = `psql -X -tA -U ${SUPERUSER} -d postgres -c`;
+    const held = `SELECT count(*) FROM pg_stat_activity WHERE query LIKE 'BEGIN; SELECT pg_sleep%'`;
+    const script = `SELECT pg_backend_pid() \\parse s1
+\\bind_named s1 \\g /tmp/a
+\\! cat /tmp/a
+\\! a=$(cat /tmp/a); n=0; until [ "$(${local} "${held} AND pid = $a")" = 1 ]; do [ $n -lt 20 ] || { echo "A never held" >&2; break; }; ${psqlArgs} -c 'BEGIN; SELECT pg_sleep(600); COMMIT' >/dev/null 2>&1 & echo $! >> /tmp/holders; h=$!; n=$((n+1)); until [ "$(${local} "${held}")" = $n ]; do kill -0 $h 2>/dev/null || { echo "holder $n exited before PostgreSQL showed it" >&2; break 2; }; done; done
+\\bind_named s1 \\g
+\\! kill $(cat /tmp/holders)
+`;
+    const proc = Bun.spawn(
+      [
+        "docker",
+        "exec",
+        "-i",
+        "-e",
+        `PGPASSWORD=${POSTGRES_PASSWORD}`,
+        postgres,
+        "psql",
+        "-X",
+        "-tA",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-h",
+        "pgbouncer",
+        "-p",
+        "6432",
+        "-U",
+        SUPERUSER,
+        "-d",
+        "postgres",
+      ],
+      { stdin: new Blob([script]), stdout: "pipe", stderr: "pipe" }
+    );
+    const [out, err, code] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    const pids = out.trim().split("\n");
+    if (code !== 0 || pids.length !== 2 || pids[0] === pids[1]) {
+      throw new Error(
+        `expected two runs on different backends (exit ${code}): ${out.trim()} ${err.trim()}`
+      );
+    }
+    console.log(`   prepared statement ran on backend ${pids[0]}, then ${pids[1]}`);
+  });
+
   await step("wrong password is refused by PgBouncer", async () => {
     const r = await sqlOk(postgres, "SELECT 1", {
       ...viaPgbouncer,
@@ -109,7 +168,13 @@ try {
     }
   });
 
-  await step("auth_user with ':' and '\\' in its password logs in from .pgpass", async () => {
+  await step("auth_user logs in with the expected .pgpass escaping", async () => {
+    // Login alone also accepts unnecessary escapes, so check the bytes the entrypoint actually wrote.
+    const pgpass = await stage.compose("exec", "-T", "pgbouncer", "cat", "/tmp/.pgpass").text();
+    const expected = String.raw`localhost:6432:postgres:pgbouncer_auth:pgb\:auth\\\:@&'rd$ *%${suffix}`;
+    if (!pgpass.split("\n").includes(expected)) {
+      throw new Error(".pgpass must escape only colons and backslashes in the password");
+    }
     // No PGPASSWORD: libpq must read the entrypoint's escaped /tmp/.pgpass line back to the original password.
     await sqlOk(pgbouncer, "SELECT 1", {
       host: "localhost",

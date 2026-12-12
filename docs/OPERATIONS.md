@@ -712,67 +712,11 @@ psql "host=localhost user=postgres sslmode=verify-ca"
 
 ### Backup Strategy
 
-**3-2-1 Rule:**
-
-- **3** copies of data (original + 2 backups)
-- **2** different storage types (local + cloud)
-- **1** off-site backup
-
-**Backup frequency:**
-
-- **Production:** Daily full backups + WAL archiving
-- **Staging:** Daily or weekly
-- **Development:** Weekly or on-demand
-
-**Retention policy:**
-
-- Keep daily backups for 7 days
-- Keep weekly backups for 4 weeks
-- Keep monthly backups for 12 months
-
-**Automated backup script example:**
-
-```bash
-#!/usr/bin/env bash
-# /opt/backup-scripts/daily-backup.sh
-
-BACKUP_DIR=/backups/postgresql
-DATE=$(date +%Y%m%d)
-TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-
-# Create backup
-bun /opt/aza-pg/scripts/tools/backup-postgres.ts production \
-  "${BACKUP_DIR}/production_${TIMESTAMP}.sql.gz"
-
-# Upload to cloud storage
-aws s3 cp "${BACKUP_DIR}/production_${TIMESTAMP}.sql.gz" \
-  s3://my-backups/postgresql/
-
-# Clean up old backups (keep 7 days)
-find "${BACKUP_DIR}" -name "production_*.sql.gz" -mtime +7 -delete
-
-# Verify backup integrity
-gunzip -t "${BACKUP_DIR}/production_${TIMESTAMP}.sql.gz"
-```
+Follow the [recovery design](ARCHITECTURE.md#backup-strategy). Use the [scheduled dump example](#common-scenarios) for logical backups or [pgBackRest](BACKUP-PGBACKREST.md) for physical backups and WAL. Set frequency from tolerable lost writes. Size retention for how long a mistake might go unnoticed and the space for the complete restore chain. Keep a working copy during replacement. A compression check cannot establish a usable restore.
 
 ### Restore Testing
 
-**Test backups monthly:**
-
-```bash
-# 1. Create test database
-createdb -h localhost -U postgres restore_test
-
-# 2. Restore latest backup
-LATEST_BACKUP=$(ls -t /backups/postgresql/*.sql.gz | head -1)
-bun scripts/tools/restore-postgres.ts "$LATEST_BACKUP" restore_test
-
-# 3. Run smoke tests
-psql -h localhost -U postgres -d restore_test -c "SELECT COUNT(*) FROM critical_table;"
-
-# 4. Clean up
-dropdb -h localhost -U postgres restore_test
-```
+Verify the [actual backup in isolation](RUNBOOKS.md#backup-verification). Recheck when data, key access, the engine or the recovery path changes.
 
 ### Failover Planning
 
@@ -785,18 +729,7 @@ dropdb -h localhost -U postgres restore_test
 5. Communication: Notify users of maintenance
 6. Rollback: What if failover fails?
 
-**Practice failover regularly:**
-
-- **Monthly:** Review runbook
-- **Quarterly:** Execute practice failover in staging
-- **Annually:** Execute full DR drill in production
-
-**Monitoring requirements:**
-
-- Alert on primary downtime
-- Alert on replication lag > 60s
-- Alert on replica disconnection
-- Dashboard showing primary/replica status
+For a deployment with a replica, monitor primary availability, disconnection and lag against the workload's tolerance. Exercise [failover](RUNBOOKS.md#failover-procedures-phase-2) on an isolated pair before relying on it. A production outage drill requires separate authorization.
 
 ### SSL/TLS Security
 

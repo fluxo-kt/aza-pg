@@ -25,13 +25,13 @@ scrape_configs:
           component: "prometheus"
 
   # PostgreSQL metrics via postgres_exporter
+  # Include health, activity, database-size and lock metrics for the provisioned dashboard.
   - job_name: "postgres"
     static_configs:
       - targets: ["postgres-exporter:9187"]
         labels:
           component: "postgres"
           instance: "primary"
-    # The provisioned dashboard also uses health, activity, database-size and lock metrics.
 
   # PgBouncer metrics
   - job_name: "pgbouncer"

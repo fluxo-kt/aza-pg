@@ -37,11 +37,15 @@ services:
       - ./configs/pg_ident.conf:/etc/postgresql/pg_ident.conf:ro
       - ./scripts/replica-entrypoint.sh:/usr/local/bin/replica-entrypoint.sh:ro
 
-    # Clones the primary on an empty volume, then runs the image's entrypoint (see the script for why it runs first).
-    # Setting entrypoint clears the image's CMD, so command repeats it, with the stack's config and pg_hba. It also
-    # replaces the image's tini, which must stay PID 1 (reason at tini in nix/image.nix).
-    entrypoint: ["/usr/local/bin/tini", "--", "/usr/local/bin/replica-entrypoint.sh"]
-    command: postgres -c config_file=/etc/postgresql/postgresql.conf -c hba_file=/etc/postgresql/pg_hba.conf -c ident_file=/etc/postgresql/pg_ident.conf
+    # Let the image lock PGDATA and check the CPU before the clone. Keep tini as PID 1.
+    entrypoint:
+      - /usr/local/bin/tini
+      - --
+      - /usr/local/bin/docker-auto-config-entrypoint.sh
+      - /usr/local/bin/replica-entrypoint.sh
+    command: >-
+      postgres -c config_file=/etc/postgresql/postgresql.conf -c
+      hba_file=/etc/postgresql/pg_hba.conf -c ident_file=/etc/postgresql/pg_ident.conf
 
     # The primary's: a standby must run at least the primary's max_connections, which auto-config fits to the
     # primary's limit, so a smaller limit cannot hold them (the log warns of OOM kills).
@@ -60,7 +64,8 @@ services:
       timeout: 5s
       retries: 3
       start_period: 120s
-      # Probe every second until first healthy: services waiting on service_healthy start when PostgreSQL is ready, not at the next 10s tick (Docker Engine 25+).
+      # Probe every second until healthy so dependants start as soon as PostgreSQL is ready
+      # instead of waiting for the next 10s tick (Docker Engine 25+).
       start_interval: 1s
 
   postgres_exporter:

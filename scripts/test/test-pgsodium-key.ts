@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { TEST_SERVER_MEMORY, generateUniqueContainerName, waitForPostgres } from "../utils/docker";
 import { resolveImageTag } from "./image-resolver";
-import { getSharedPreloadLibraries } from "./lib/test-mode";
+import { defaultPreloads } from "./lib/test-mode";
 import { sqlOk } from "../utils/psql";
 
 const image = resolveImageTag();
@@ -84,7 +84,7 @@ try {
   const getkeyPath = `/usr/share/postgresql/${pgMajor}/extension/pgsodium_getkey`;
   // An operator's own preload list: nothing calls getkey (neither pgsodium nor supabase_vault is preloaded), and
   // pg_cron is left out, which once stopped initialisation in the pgflow step.
-  const customPreload = getSharedPreloadLibraries("production")
+  const customPreload = defaultPreloads
     .split(",")
     .filter((lib) => !["pgsodium", "supabase_vault", "pg_cron"].includes(lib))
     .join(",");

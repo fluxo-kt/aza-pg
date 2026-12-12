@@ -61,35 +61,7 @@ PostgreSQL's own regression suite is not run here: the Nix build already runs it
 
 Extension-specific functionality tests.
 
-**Coverage:** every directory under `tests/regression/extensions/` whose manifest entry is not `enabled: false`; a directory matching no manifest entry fails the run. Writing and updating a test: [tests/regression/extensions/README.md](../tests/regression/extensions/README.md).
-
-**Runner:** `scripts/test/test-extension-regression.ts`
-
-**Usage:**
-
-```bash
-# Run all extension tests
-bun scripts/test/test-extension-regression.ts
-
-# Run specific extensions
-bun scripts/test/test-extension-regression.ts --extensions=hll,pg_partman
-
-# Generate expected outputs
-bun scripts/test/test-extension-regression.ts --generate-expected
-
-# Verbose mode
-bun scripts/test/test-extension-regression.ts --verbose
-```
-
-**Test Structure:**
-
-```
-tests/regression/extensions/{extension}/
-├── sql/
-│   └── basic.sql           # Extension test SQL
-└── expected/
-    └── basic.out           # Expected output
-```
+For suite selection, layout, commands and expected output review, follow the [fixture guide](../tests/regression/extensions/AGENTS.md).
 
 ### Tier 3: Extension Interaction Tests
 
@@ -111,45 +83,15 @@ The runner is `scripts/test-all.ts`, which owns which suites each group holds.
 
 ## Test Mode Selection
 
-Each suite takes its mode from `--mode=production|regression`, then the `TEST_MODE` environment variable of the process running the suite, else production (`detectTestMode` in `scripts/test/lib/test-mode.ts`).
+The runner passes both modes explicitly so an inherited `TEST_MODE` cannot skip the image defaults. For a direct suite invocation, `--mode=production|regression` overrides `TEST_MODE`, which defaults to production.
 
-## Test Output Normalization
+## Comparing results
 
-Regression tests handle platform-specific output variations.
-
-**Normalizations:**
-
-- Line endings (CRLF → LF)
-- psql connection headers and prompts
-- Trailing whitespace and trailing empty lines
-- Minor floating-point display variations
-
-Data values, errors and row counts are never normalized, so a real difference still fails.
-
-**Implementation:** `scripts/test/lib/output-normalizer.ts`
+Use ordered SELECTs with meaningful column names. Compare psql CSV output exactly, including empty fields, quoted text and numeric precision. SQL text, comments and aligned terminal padding are not results. Run transaction-safe SQL only. The runner rolls back each file and stops on SQL errors. Check expected failures in SQL by their SQLSTATE.
 
 ## Generating Expected Outputs
 
-Extension tests require expected output files for comparison.
-
-**Generate for all extensions:**
-
-```bash
-bun scripts/test/test-extension-regression.ts --generate-expected
-```
-
-**Generate for specific extensions:**
-
-```bash
-bun scripts/test/test-extension-regression.ts --extensions=hll,pg_partman --generate-expected
-```
-
-**Process:**
-
-1. Start production image container
-2. Run extension test SQL
-3. Capture normalized output
-4. Write to `tests/regression/extensions/{ext}/expected/basic.out`
+Follow the [fixture guide](../tests/regression/extensions/AGENTS.md#add-or-update-a-test). Limit generation to the affected extensions. Any execution failure or empty result must leave the references untouched. Review changed rows against the intended behavior before committing. A generated answer alone cannot establish correctness.
 
 ## Debugging Test Failures
 
@@ -160,21 +102,7 @@ bun scripts/test/test-extension-regression.ts --extensions=hll,pg_partman --gene
 bun scripts/test/test-extension-regression.ts --verbose
 ```
 
-### Test Locally
-
-```bash
-# Start container with test image
-docker run --name pg-test -d -e POSTGRES_PASSWORD=postgres aza-pg:pg18
-
-# Run one extension's SQL by hand (the files live in the repository, not the image)
-docker exec -i pg-test psql -X -U postgres < tests/regression/extensions/hll/sql/basic.sql
-
-# Or run the suite against the already-running container
-bun scripts/test/test-extension-regression.ts --container=pg-test --extensions=hll --verbose
-
-# Cleanup
-docker rm -f -v pg-test
-```
+For one extension, run `bun scripts/test/test-extension-regression.ts --extensions=hll --verbose`. Let the suite start and remove its own server. Reserve `--container` for an already initialized, disposable test server. The SQL files create and drop named objects in `postgres`, and the mode cannot change a running server's preload list.
 
 ### Common Issues
 
@@ -185,9 +113,7 @@ docker rm -f -v pg-test
 
 **Output mismatch:**
 
-- Platform-specific output (locale, timezone)
-- Regenerate expected outputs: `--generate-expected`
-- Check output normalizer coverage
+Inspect the differing rows, session settings and extension behavior. Regenerate only for a separately verified change in expected results.
 
 **Container startup failure:**
 
@@ -199,16 +125,13 @@ docker rm -f -v pg-test
 
 ### Test Development
 
-1. **Test isolation**: all files share one server's `postgres` database, so each creates uniquely named objects and drops them at the end
+1. **Isolation**: use unique object names in a disposable server. Never commit, reconnect or write outside the transaction.
 2. **Deterministic data**: Use fixed timestamps, sorted results
-3. **No versions in expected output**: `scripts/test/test-extension-versions.ts` owns versions
+3. **No versions in expected output**: `scripts/docker/extension-version-check.ts` owns versions
 
 ### Maintenance
 
-1. **Update expected outputs**: After PostgreSQL version upgrades
-2. **Add new tests**: When adding extensions or features
-3. **Review failures**: Investigate all regression test failures immediately
-4. **Keep tests fast**: Optimize slow tests, use minimal data sets
+Investigate failures before regenerating. Reuse an existing check unless a distinct behavior would otherwise go untested.
 
 ## References
 

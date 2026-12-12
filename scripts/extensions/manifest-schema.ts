@@ -125,6 +125,7 @@ export const ManifestEntrySchema = type({
     "package?": "string",
     "inputs?": "string[]",
     "nativeInputs?": "string[]",
+    "pgMajors?": "number[]",
     "mesonFlags?": "string[]",
     "bin?": "string[]",
     "postInstall?": "string",

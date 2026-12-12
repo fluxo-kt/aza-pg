@@ -14,13 +14,13 @@ import { $ } from "bun";
 import { TIMEOUTS } from "../config/test-timeouts";
 import { TEST_SERVER, generateUniqueContainerName, waitForPostgres } from "../utils/docker";
 import { resolveImageTag } from "./image-resolver";
-import { getSharedPreloadLibraries } from "./lib/test-mode";
+import { defaultPreloads } from "./lib/test-mode";
 import { psql } from "../utils/psql";
 
 const image = resolveImageTag();
 const guarded = generateUniqueContainerName("aza-pg-safeupdate-on");
 const unguarded = generateUniqueContainerName("aza-pg-safeupdate-off");
-const preloadWithoutSafeupdate = getSharedPreloadLibraries("production")
+const preloadWithoutSafeupdate = defaultPreloads
   .split(",")
   .filter((lib) => lib !== "safeupdate")
   .join(",");

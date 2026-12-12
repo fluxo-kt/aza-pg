@@ -5,9 +5,8 @@
  * a formula that overruns its own container passes every other suite and OOM-kills backends in production, as the
  * fixed connection tiers did (oltp at 1 GB).
  *
- * Each case starts the image under one limit and workload, fills every connection slot the tuning allows with a
- * session sorting, hash-joining and hash-aggregating a table larger than work_mem (so each holds its full allowance,
- * parallel workers included), and runs an index build and VACUUM beside them (maintenance_work_mem). It fails on any
+ * Each case exercises the tuned connection budget with sorts, hash joins and hash aggregates on a table larger
+ * than work_mem, alongside index builds and VACUUM (maintenance_work_mem). It fails on any
  * OOM kill in the container's own cgroup (memory.events, which no host log rotation can lose), any aborted client
  * and any backend killed by a signal. PGDATA is on a volume: tmpfs would charge the WAL to the limit, which a disk
  * never does. The memory model these cases judge sits in docker-auto-config-entrypoint.sh(.template).
@@ -26,13 +25,14 @@ import { chmod, copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateUniqueContainerName, waitForPostgres } from "../utils/docker";
+import { sqlOk } from "../utils/psql";
 import { resolveImageTag } from "./image-resolver";
 
 const IMAGE = resolveImageTag();
 const ENTRYPOINT = Bun.argv
   .find((a) => a.startsWith("--entrypoint="))
   ?.slice("--entrypoint=".length);
-// Load per case. Long enough for every session to be inside a sort or hash at the same moment many times over.
+// Window for starting transactions. The last query can still be running after it closes.
 const LOAD_SECONDS = 20;
 // Cases run together while their limits sum to at most this: CI runners have 16 GB.
 const PARALLEL_MEMORY_MB = 12 * 1024;
@@ -61,6 +61,42 @@ const BUSY_SQL = [
   "SELECT count(*) FROM (SELECT v, count(*) FROM s GROUP BY v) t;",
 ].join("\n");
 
+// The clients and sampler need the same PID namespace. One docker exec lets the shell
+// join its own children even when queries outlive pgbench's transaction start window.
+// Keep stdout for the cgroup readings. A client or maintenance error must reach Bun.
+const LOAD = [
+  "duration=$1 busy=$2 idle=$3",
+  "bench=(pgbench -U postgres -n --exit-on-abort -f -)",
+  '"${bench[@]}" -c "$busy" -j 2 -T "$duration" postgres <<< "$4" >&2 &',
+  'pids=("$!")',
+  "if (( idle )); then",
+  '  "${bench[@]}" -c "$idle" -t 1 postgres <<< "SELECT pg_sleep($duration);" >&2 &',
+  '  pids+=("$!")',
+  "fi",
+  "(",
+  "  SECONDS=0",
+  "  until (( SECONDS >= duration )); do",
+  '    psql -X -U postgres -v ON_ERROR_STOP=1 -q -c "CREATE INDEX s_v ON s (v)" -c "DROP INDEX s_v" -c "VACUUM s" >&2',
+  "  done",
+  ") &",
+  'pids+=("$!")',
+  "peak=0",
+  "while true; do",
+  "  unset anon shmem",
+  "  while read -r field value; do",
+  '    case "$field" in anon) anon=$value ;; shmem) shmem=$value ;; esac',
+  "  done < /sys/fs/cgroup/memory.stat",
+  "  if (( anon + shmem > peak )); then peak=$((anon + shmem)); fi",
+  '  kill -0 "${pids[@]}" 2>/dev/null || break',
+  "  sleep 0.2",
+  "done",
+  "status=0",
+  'for pid in "${pids[@]}"; do wait "$pid" || status=1; done',
+  'echo "$peak"',
+  "awk '/^oom_kill / {print $2}' /sys/fs/cgroup/memory.events",
+  'exit "$status"',
+].join("\n");
+
 /**
  * Server log lines showing memory exhaustion or a crash, which a failing client cannot name. Not every ERROR: the log
  * spans init and background jobs, whose unrelated errors would read as an overrun; a query error under the load
@@ -68,12 +104,13 @@ const BUSY_SQL = [
  */
 async function crashCauses(container: string): Promise<string[]> {
   const logs = await $`docker logs ${container}`.quiet().nothrow();
+  if (logs.exitCode !== 0) return [`could not check server logs: ${logs.stderr.toString().trim()}`];
   return (logs.stdout.toString() + logs.stderr.toString())
     .split("\n")
     .filter((l) => /PANIC|out of memory|was terminated by signal/.test(l));
 }
 
-/** Memory settings plus active share → the case that measures them. */
+/** Container limit, memory settings and active share → the case that measures them. */
 const loaded = new Map<string, string>();
 
 /** Runs one case; returns null when it held, else what broke. */
@@ -86,81 +123,70 @@ async function runCase(c: Case, entrypoint: string | null): Promise<string | nul
   const mount = entrypoint
     ? ["-v", `${entrypoint}:/usr/local/bin/docker-auto-config-entrypoint.sh:ro`]
     : [];
-  // .then starts the command now: Bun's $ runs only once awaited, so the maintenance loop, idle sessions and memory
-  // sampler started beside the load would otherwise run after it.
-  const exec = (script: string) =>
-    $`docker exec ${name} sh -c ${script}`
-      .quiet()
-      .nothrow()
-      .then((result) => result);
-  const sql = async (query: string) =>
-    (await $`docker exec ${name} psql -U postgres -Atqc ${query}`.quiet().text()).trim();
   try {
     await $`docker run -d --name ${name} --memory ${limit} --memory-swap ${limit} --cpus 2 -v ${volume}:/var/lib/postgresql ${env} ${mount} ${IMAGE}`.quiet();
     await waitForPostgres({ container: name, timeout: 120 });
     // Read before the load: a backend killed under it puts the server into crash recovery, refusing queries.
-    const tuning = await sql(
-      "SELECT string_agg(name || '=' || current_setting(name), ' ' ORDER BY name) FROM unnest(ARRAY['max_connections','work_mem','maintenance_work_mem','shared_buffers']) name"
-    );
+    const [connections, settings] = (
+      await sqlOk(name, [
+        "SHOW max_connections",
+        "SELECT string_agg(name || '=' || current_setting(name), ' ' ORDER BY name) FROM unnest(ARRAY['work_mem','maintenance_work_mem','shared_buffers']) name",
+      ])
+    ).split("\n");
+    // Superuser clients can use reserved slots. Leave one for maintenance and one for diagnostics.
+    const sessions = Number(connections) - 2;
+    if (!settings || !Number.isInteger(sessions) || sessions <= 0)
+      throw new Error("Missing memory settings or client slots");
+    const tuning = `max_connections=${connections} ${settings}`;
     // Workloads the fit caps to the same memory settings (at 1 GB web and oltp equal mixed) would repeat one
     // measurement and add load beside the other cases; read from the server, so a tuning that diverges is measured.
-    const key = `${tuning} ${c.activePercent ?? 100}`;
+    const key = `${limit} ${tuning} ${c.activePercent ?? 100}`;
     const twin = loaded.get(key);
     if (twin) {
       console.log(`➖ ${label(c)}: same memory settings as ${twin}, measured there (${tuning})`);
       return null;
     }
     loaded.set(key, label(c));
-    await sql(
+    await sqlOk(
+      name,
       "CREATE TABLE s AS SELECT g, md5(g::text) v FROM generate_series(1, 400000) g; ANALYZE s"
     );
-    // Every client here is the superuser, so reserved slots count too: the model sizes for all of max_connections.
-    // One slot for the maintenance loop, one for the checks after the load.
-    const sessions = Number(await sql("SHOW max_connections")) - 2;
     // The active percentage is the share of sessions the tuning expects inside a query at once: that many run
     // queries, the rest stay connected and idle, which is what that setting promises to fit.
     const busy = Math.ceil((sessions * (c.activePercent ?? 100)) / 100);
-    await $`docker exec -i ${name} sh -c ${"cat > /tmp/busy.sql"} < ${new Response(BUSY_SQL)}`.quiet();
-    const idle =
-      sessions > busy
-        ? exec(
-            `echo 'SELECT pg_sleep(${LOAD_SECONDS});' > /tmp/idle.sql && ` +
-              `pgbench -U postgres -n -c ${sessions - busy} -j 1 -t 1 -f /tmp/idle.sql postgres`
-          )
-        : null;
-    const maintenance = exec(
-      `end=$(( $(date +%s) + ${LOAD_SECONDS} )); while [ "$(date +%s)" -lt "$end" ]; do ` +
-        "psql -U postgres -qc 'CREATE INDEX s_v ON s (v)' -c 'DROP INDEX s_v' -c 'VACUUM s'; done"
-    );
-    // Peak unreclaimable memory: how close a passing case came to the limit, the margin the memory model must keep.
-    // anon + shmem (shared_buffers, parallel-query segments): what reclaim cannot free; memory.peak adds page cache.
-    const sampler = exec(
-      `end=$(( $(date +%s) + ${LOAD_SECONDS} )); p=0; while [ "$(date +%s)" -lt "$end" ]; do ` +
-        'a=$(awk \'/^(anon|shmem) / {t += $2} END {print t}\' /sys/fs/cgroup/memory.stat); [ "$a" -gt "$p" ] && p=$a; sleep 0.2; done; echo $p'
-    );
-    const load = await exec(
-      `pgbench -U postgres -n -c ${busy} -j 2 -T ${LOAD_SECONDS} -f /tmp/busy.sql postgres 2>&1`
-    );
-    await maintenance;
-    await idle;
-    const peak = `peak anon+shmem ${Math.round(Number((await sampler).text().trim()) / 1048576)} of ${c.limitMb} MB`;
-    const oomKills = (await exec("awk '/^oom_kill / {print $2}' /sys/fs/cgroup/memory.events"))
-      .text()
-      .trim();
-    const output = load.stdout.toString();
-    const aborted = output.split("\n").filter((l) => /aborted|error/i.test(l));
+    const idle = sessions - busy;
+    const load =
+      await $`docker exec ${name} bash -euc ${LOAD} load ${LOAD_SECONDS} ${busy} ${idle} ${BUSY_SQL}`
+        .quiet()
+        .nothrow();
+    // memory.peak includes reclaimable cache. Sample anon + shmem (shared buffers and parallel queries)
+    // and require a complete report from each pgbench, even when the shell exited successfully.
+    const metrics = /^([1-9]\d*)\n(\d+)$/.exec(load.text().trim());
+    const peak = metrics
+      ? `sampled peak anon+shmem ${Math.round(Number(metrics[1]) / 1048576)} of ${c.limitMb} MB`
+      : "missing cgroup readings";
+    const output = load.stderr.toString();
+    const expectedReports = idle ? 2 : 1;
+    const ran = output.match(/^number of transactions actually processed: [1-9]/gm)?.length;
+    const clean = output.match(/^number of failed transactions: 0 /gm)?.length;
     // The server log names what a failing client cannot: a backend killed by a signal, a memory error, a PANIC.
     const causes = await crashCauses(name);
     const problems = [
-      oomKills !== "0" ? `${oomKills} OOM kill(s) in the container's cgroup` : "",
+      !metrics
+        ? peak
+        : metrics[2] !== "0"
+          ? `${metrics[2]} OOM kill(s) in the container's cgroup`
+          : "",
       causes.length > 0 ? `server: ${causes.slice(0, 3).join(" | ")}` : "",
-      aborted.length > 0 ? `clients failed: ${aborted[0]}` : "",
-      load.exitCode !== 0 && aborted.length === 0
-        ? `pgbench exited ${load.exitCode}: ${output.trim()}`
+      load.exitCode !== 0 ||
+      ran !== expectedReports ||
+      clean !== expectedReports ||
+      /aborted|error/i.test(output)
+        ? `load failed or incomplete (exit ${load.exitCode}): ${output.trim()}`
         : "",
     ].filter(Boolean);
     console.log(
-      `${problems.length ? "❌" : "✅"} ${label(c)}: ${busy} busy + ${sessions - busy} idle sessions, ${peak}, ${tuning}`
+      `${problems.length ? "❌" : "✅"} ${label(c)}: ${busy} busy + ${idle} idle sessions, ${peak}, ${tuning}`
     );
     return problems.length ? `${label(c)} (${tuning}): ${problems.join("; ")}` : null;
   } catch (err) {
@@ -212,8 +238,10 @@ try {
 
 if (failures.length > 0) {
   console.error(
-    `\n${failures.length} case(s) overran their memory:\n${failures.map((f) => `  - ${f}`).join("\n")}`
+    `\n${failures.length} memory case(s) failed:\n${failures.map((f) => `  - ${f}`).join("\n")}`
   );
   process.exit(1);
 }
-console.log(`\nAll ${CASES.length} cases held their memory under full load (${IMAGE})`);
+console.log(
+  `\nPassed ${CASES.length} memory cases across ${loaded.size} distinct loads (${IMAGE})`
+);

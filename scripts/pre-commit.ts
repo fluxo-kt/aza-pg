@@ -15,31 +15,15 @@
 import { $ } from "bun";
 import { basename } from "node:path";
 import { GENERATED_FILES } from "./generated-files";
+import { isScript, stagedChanges } from "./utils/git-files";
 import { error, info, warning } from "./utils/logger";
-
-/**
- * Staged regular files. Symlinks (mode 120000, e.g. this repo's `CLAUDE.md -> AGENTS.md`) are skipped: every fixer
- * below acts on the target, staged on its own when it changed, and Prettier exits 2 on an explicitly named symlink.
- */
-async function getStagedFiles(): Promise<string[]> {
-  // --raw lines: ":<old mode> <new mode> <old sha> <new sha> <status>\t<path>"
-  const result = await $`git diff --cached --raw --diff-filter=ACM`.text();
-  return result
-    .trim()
-    .split("\n")
-    .filter(Boolean)
-    .flatMap((line) => {
-      const [meta = "", path = ""] = line.split("\t");
-      return meta.split(" ")[1] === "120000" ? [] : [path];
-    });
-}
 
 /**
  * Stage files after auto-fixing
  */
 async function stageFiles(files: string[]): Promise<void> {
   if (files.length === 0) return;
-  await $`git add ${files}`;
+  await $`git --literal-pathspecs add -- ${files}`;
   // Under `git commit --only -- <paths>` this hook stages into a temporary candidate index (next-index-*.lock): the
   // fixes reach the commit, but git then writes the real index from the pre-hook bytes, leaving every fixed file
   // differing from HEAD in the index. git holds the real index's lock for the whole hook and renames it into place
@@ -47,7 +31,10 @@ async function stageFiles(files: string[]): Promise<void> {
   // from --git-dir: `git rev-parse --git-path index` answers with $GIT_INDEX_FILE, the candidate, inside a hook.
   if (basename(Bun.env.GIT_INDEX_FILE ?? "").startsWith("next-index-")) {
     const gitDir = (await $`git rev-parse --git-dir`.text()).trim();
-    await $`git add ${files}`.env({ ...Bun.env, GIT_INDEX_FILE: `${gitDir}/index.lock` });
+    await $`git --literal-pathspecs add -- ${files}`.env({
+      ...Bun.env,
+      GIT_INDEX_FILE: `${gitDir}/index.lock`,
+    });
   }
 }
 
@@ -59,34 +46,23 @@ async function stageFiles(files: string[]): Promise<void> {
  */
 async function withUnstagedChanges(files: string[]): Promise<string[]> {
   if (files.length === 0) return [];
-  const out = await $`git diff --name-only -- ${files}`.text();
-  return out.trim().split("\n").filter(Boolean);
-}
-
-/** Path → staged blob id, from one `git ls-files -s -z` call (`<mode> <blob> <stage>\t<path>` records). */
-async function stagedBlobs(files: string[]): Promise<Map<string, string>> {
-  const records = (await $`git ls-files -s -z -- ${files}`.text()).split("\0").filter(Boolean);
-  return new Map(
-    records.map((record) => {
-      const [meta = "", path = ""] = record.split("\t");
-      return [path, meta.split(" ")[1] ?? ""];
-    })
-  );
+  const out = await $`git --literal-pathspecs diff --name-only -z -- ${files}`.text();
+  return out.split("\0").filter(Boolean);
 }
 
 /**
  * Main pre-commit logic
  */
 async function preCommit(): Promise<void> {
-  const stagedFiles = await getStagedFiles();
-  if (stagedFiles.length === 0) {
+  const { paths, blobs: before } = await stagedChanges();
+  if (!paths.length) {
     info("No staged files to check");
     return;
   }
 
   const filesToRestage: string[] = [];
-  const before = await stagedBlobs(stagedFiles);
-  const manifestStaged = stagedFiles.includes("scripts/extensions/manifest-data.ts");
+  const stagedFiles = [...before.keys()];
+  const manifestStaged = before.has("scripts/extensions/manifest-data.ts");
 
   // Checked before any fixer writes: afterwards every fixed file differs from its staged copy.
   const unstaged = await withUnstagedChanges(
@@ -116,9 +92,8 @@ async function preCommit(): Promise<void> {
   }
 
   // 2. Auto-fix linting issues
-  const lintableFiles = stagedFiles.filter(
-    (f) => f.endsWith(".ts") || f.endsWith(".js") || f.endsWith(".tsx") || f.endsWith(".jsx")
-  );
+  const targets = stagedFiles.map((file) => `./${file}`);
+  const lintableFiles = targets.filter(isScript);
 
   if (lintableFiles.length > 0) {
     try {
@@ -131,17 +106,10 @@ async function preCommit(): Promise<void> {
   }
 
   // 3. Auto-format code
-  const formattableFiles = stagedFiles.filter(
-    (f) =>
-      f.endsWith(".ts") ||
-      f.endsWith(".js") ||
-      f.endsWith(".tsx") ||
-      f.endsWith(".jsx") ||
-      f.endsWith(".json") ||
-      f.endsWith(".md") ||
-      f.endsWith(".yaml") ||
-      f.endsWith(".yml")
-  );
+  const formattableFiles = [
+    ...lintableFiles,
+    ...targets.filter((file) => /\.(json|md|ya?ml)$/.test(file)),
+  ];
 
   if (formattableFiles.length > 0) {
     try {
@@ -154,7 +122,7 @@ async function preCommit(): Promise<void> {
   }
 
   // 3.5. Auto-format SQL files
-  const sqlFiles = stagedFiles.filter((f) => f.endsWith(".sql"));
+  const sqlFiles = targets.filter((f) => f.endsWith(".sql"));
 
   if (sqlFiles.length > 0) {
     try {
@@ -171,7 +139,7 @@ async function preCommit(): Promise<void> {
   }
   // The one success line: which committed files the hook changed, from staged blob ids, so it never claims a fix
   // that did not happen (committers, agents especially, may not read the diff).
-  const after = await stagedBlobs(stagedFiles);
+  const after = filesToRestage.length || manifestStaged ? (await stagedChanges()).blobs : before;
   const fixed = stagedFiles.filter((f) => before.get(f) !== after.get(f));
   if (fixed.length > 0) info(`hook fixed and staged: ${fixed.join(" ")}`);
 

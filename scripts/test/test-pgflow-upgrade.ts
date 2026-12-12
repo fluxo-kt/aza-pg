@@ -31,6 +31,7 @@ import {
   generateUniqueProjectName,
   waitForPostgres,
 } from "../utils/docker";
+import { sqlScript } from "../utils/psql";
 import { resolveImageTag } from "./image-resolver";
 
 const IMAGE = resolveImageTag();
@@ -89,7 +90,7 @@ UNION ALL SELECT 'relacl ' || c.relname || ' ' || c.relkind::text || ' ' || coal
 UNION ALL SELECT 'nspacl ' || nspname || ' ' || coalesce(nspacl, acldefault('n', nspowner))::text FROM pg_namespace WHERE oid IN (SELECT oid FROM s)
 UNION ALL SELECT 'policy ' || schemaname || '.' || tablename || ' ' || policyname || ' ' || coalesce(qual, '') || ' ' || coalesce(with_check, '') FROM pg_policies WHERE schemaname IN ('pgflow','pgflow_telemetry')
 UNION ALL SELECT 'rls ' || c.relname || ' ' || c.relrowsecurity FROM pg_class c WHERE c.relnamespace IN (SELECT oid FROM s) AND c.relkind = 'r'
-UNION ALL SELECT 'cron ' || jobname || ' ' || schedule || ' ' || md5(command) FROM cron.job WHERE jobname LIKE 'pgflow%'
+UNION ALL SELECT 'cron ' || jobname || ' ' || schedule || ' ' || active || ' ' || md5(command) FROM cron.job WHERE jobname LIKE 'pgflow%'
 UNION ALL SELECT 'telemetry-rows ' || c.relname || ' ' || (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I.%I', n.nspname, c.relname), false, true, '')))[1]::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'pgflow_telemetry' AND c.relkind = 'r'
 ORDER BY 1
 `;
@@ -119,12 +120,9 @@ async function test(name: string, fn: () => Promise<void>): Promise<void> {
   }
 }
 
-async function docker(
-  args: string[],
-  stdin?: string
-): Promise<{ code: number; out: string; err: string }> {
+async function docker(args: string[]): Promise<{ code: number; out: string; err: string }> {
   const proc = Bun.spawn(["docker", ...args], {
-    stdin: stdin === undefined ? "ignore" : new Blob([stdin]),
+    stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -136,8 +134,8 @@ async function docker(
   return { code, out, err };
 }
 
-async function must(args: string[], stdin?: string): Promise<string> {
-  const r = await docker(args, stdin);
+async function must(args: string[]): Promise<string> {
+  const r = await docker(args);
   if (r.code !== 0) throw new Error(`docker ${args.join(" ")} exited ${r.code}: ${r.err || r.out}`);
   return r.out;
 }
@@ -167,31 +165,8 @@ async function remove(name: string): Promise<void> {
   containers.delete(name);
 }
 
-async function psql(container: string, sql: string): Promise<string> {
-  return must(
-    [
-      "exec",
-      "-i",
-      container,
-      "psql",
-      "-X",
-      // -q: rows only, no command tags (structure-hash.sql starts with a SET).
-      "-qAt",
-      "-v",
-      "ON_ERROR_STOP=1",
-      "-U",
-      "postgres",
-      "-d",
-      "postgres",
-      "-f",
-      "-",
-    ],
-    sql
-  );
-}
-
 async function fingerprint(container: string): Promise<string> {
-  const fp = await psql(container, FINGERPRINT_SQL);
+  const fp = await sqlScript(container, FINGERPRINT_SQL);
   // An empty fingerprint compares equal to another empty one: the instrument would be blind, so it is an error.
   if (!fp.includes("\nfunction "))
     throw new Error(`fingerprint of ${container} has no pgflow functions`);
@@ -225,9 +200,12 @@ async function onReleaseVolume(
   await must(["volume", "create", volume]);
   const old = `${RUN_ID}-old-${index}`;
   await start(old, release.ref, volume);
-  const hash = (await psql(old, hashSql)).trim();
-  const sodiumKey = (await psql(old, DERIVE_KEY_SQL)).trim();
-  const seeded = seed === undefined ? "" : (await psql(old, seed)).trim();
+  // The structure query restricts search_path to pg_catalog and pg_temp. Restore it before seeding user objects.
+  const script = [hashSql, "RESET search_path;", DERIVE_KEY_SQL + ";", seed].join("\n");
+  const [hash, sodiumKey, ...rows] = (await sqlScript(old, script)).trimEnd().split("\n");
+  if (!hash || !sodiumKey)
+    throw new Error("Missing structure hash or derived key on the release volume");
+  const seeded = rows.join("\n");
   await remove(old);
   const container = `${RUN_ID}-new-${index}`;
   await start(container, IMAGE, volume);
@@ -257,7 +235,13 @@ CREATE INDEX aza_fixed_idx ON aza_chars (fixed);
 SELECT 'extensions ' || string_agg(extname, ',' ORDER BY extname) FROM pg_extension;
 SELECT 'filenodes ' || pg_relation_filenode('aza_loose_idx') || ',' || pg_relation_filenode('aza_fixed_idx');
 `;
+const stalledJobs = `FROM cron.job WHERE jobname LIKE 'pgflow\\_%stalled%'`;
+const alterRecovery = (schedule: string, active: boolean) =>
+  `SELECT count(cron.alter_job(jobid, schedule => '${schedule}', active => ${active})) ${stalledJobs};`;
+// Pause before claiming work. Recovery can requeue the first task while the image changes,
+// and its stale completion still returns a row. Keep the pause until both steps finish.
 const SEED_SQL = `${MIGRATION_SEED_SQL}
+${alterRecovery("30 seconds", false)}
 SELECT pgflow.create_flow('${SEED_FLOW}') IS NOT NULL;
 SELECT pgflow.add_step('${SEED_FLOW}', 'first') IS NOT NULL;
 SELECT pgflow.add_step('${SEED_FLOW}', 'second', ARRAY['first']) IS NOT NULL;
@@ -292,7 +276,7 @@ async function routine(fresh: Promise<string>, hashSql: string): Promise<void> {
 
   await test("the release's data volume keeps its pgsodium key and warns about it", async () => {
     // Releases shipped one published key; a new key would make data they encrypted unreadable.
-    const now = (await psql(container, DERIVE_KEY_SQL)).trim();
+    const now = (await sqlScript(container, DERIVE_KEY_SQL)).trim();
     if (now !== sodiumKey) throw new Error("the pgsodium key changed across the image upgrade");
     const logs = await docker(["logs", container]);
     if (!logs.err.includes("older aza-pg images published")) {
@@ -305,7 +289,7 @@ async function routine(fresh: Promise<string>, hashSql: string): Promise<void> {
     // statement; a stale glibc collation version makes every connection warn and CREATE DATABASE refuse template1
     // (which the release made unconnectable, so only a refresh from another database reaches it).
     const state = (
-      await psql(
+      await sqlScript(
         container,
         `SELECT (SELECT extversion = default_version FROM pg_available_extensions JOIN pg_extension ON extname = name WHERE name = 'timescaledb')
            || '|' || coalesce((SELECT string_agg(datname, ',' ORDER BY datname) FROM pg_database WHERE datcollversion <> pg_database_collation_actual_version(oid)), '');
@@ -318,7 +302,7 @@ async function routine(fresh: Promise<string>, hashSql: string): Promise<void> {
   await test("the first start updates every created extension, drops unshipped ones, creates none, and rebuilds only 18.7's indexes", async () => {
     const seededLine = (key: string) => new RegExp(`^${key} (.*)$`, "m").exec(seeded)?.[1] ?? "";
     const now = (
-      await psql(
+      await sqlScript(
         container,
         `SELECT coalesce((SELECT string_agg(extname || ' ' || extversion || '->' || default_version, ', ')
             FROM pg_extension JOIN pg_available_extensions ON name = extname WHERE extversion <> default_version), '');
@@ -349,34 +333,16 @@ async function routine(fresh: Promise<string>, hashSql: string): Promise<void> {
       throw new Error("the CHAR(n) index was rebuilt; 18.7's rebuild must skip it");
   });
 
+  await checkPgflowUpgrade(container, release, before, runId, fresh);
+}
+
+async function checkCollation(name: string): Promise<void> {
   await test("a glibc change rebuilds the text indexes, and stops at a text range partition", async () => {
     // An index built under another glibc's order can silently miss rows: the ones ordering or filtering by the
     // collation must be rebuilt (new relfilenode), the integer one left alone. A range partition cannot be rebuilt, so
     // it must stop the start. A volume, not tmpfs: the data directory must survive the restarts. The faked
     // datcollversion stands in for another glibc, the marker removal for a new image.
-    const name = `${RUN_ID}-glibc`;
-    const volume = `${RUN_ID}-vol-glibc`;
-    volumes.add(volume);
-    await start(name, IMAGE, volume);
-    const db = (sql: string) =>
-      must(
-        [
-          "exec",
-          "-i",
-          name,
-          "psql",
-          "-XqAt",
-          "-v",
-          "ON_ERROR_STOP=1",
-          "-U",
-          "postgres",
-          "-d",
-          "aza_glibc",
-          "-f",
-          "-",
-        ],
-        sql
-      );
+    const db = (sql: string) => sqlScript(name, sql, { database: "aza_glibc" });
     const restartAsNewImage = async (sql: string) => {
       await db(
         `${sql}; UPDATE pg_database SET datcollversion = '2.40' WHERE datname = current_database();`
@@ -385,7 +351,7 @@ async function routine(fresh: Promise<string>, hashSql: string): Promise<void> {
       await must(["restart", name]);
     };
     const files = `SELECT string_agg(relname || '=' || relfilenode, ' ' ORDER BY relname) FROM pg_class WHERE relname LIKE 'g\\_%'`;
-    await psql(
+    await sqlScript(
       name,
       "CREATE DATABASE aza_glibc TEMPLATE template0 LOCALE_PROVIDER libc LOCALE 'en_US.utf8'"
     );
@@ -432,7 +398,15 @@ async function routine(fresh: Promise<string>, hashSql: string): Promise<void> {
       throw new Error(`exit ${exited}; log:\n${logs.err.slice(-1500)}`);
     }
   });
+}
 
+async function checkPgflowUpgrade(
+  container: string,
+  release: Release,
+  before: string,
+  runId: string,
+  fresh: Promise<string>
+): Promise<void> {
   await test("a failing migration rolls the whole database back", async () => {
     const lastMigration = (
       await must(["exec", container, "tail", "-n", "1", `${UPGRADE_DIR}/versions.tsv`])
@@ -471,31 +445,20 @@ async function routine(fresh: Promise<string>, hashSql: string): Promise<void> {
     if (restored !== original) throw new Error(`${UPGRADE_DIR} not restored byte for byte`);
   });
 
-  await test(`pgflow-upgrade without --from brings a ${release.pgflow} database to the fresh install`, async () => {
-    // An operator's pause and interval survive the upgrade, and the escalation job 0.18.0 adds copies them, as
-    // upstream's migration does: a paused recovery job must never start escalating. The defaults are restored before
-    // the fingerprint, which compares against a fresh install's 15-second jobs.
-    const jobs = `SELECT string_agg(jobname || ' ' || schedule || ' ' || active, ', ' ORDER BY jobname) FROM cron.job WHERE jobname LIKE 'pgflow\\_%stalled%'`;
-    const alter = (schedule: string, active: boolean) =>
-      `SELECT count(cron.alter_job(jobid, schedule => '${schedule}', active => ${active})) FROM cron.job WHERE jobname LIKE 'pgflow\\_%stalled%';`;
-    await psql(container, alter("30 seconds", false));
+  await test(`pgflow-upgrade without --from preserves the ${release.pgflow} operator pause`, async () => {
+    // The escalation job introduced in 0.18.0 must inherit the recovery job's interval and pause.
+    const jobs = `SELECT string_agg(jobname || ' ' || schedule || ' ' || active, ', ' ORDER BY jobname) ${stalledJobs}`;
     const r = await upgrade(container);
     if (r.code !== 0) throw new Error(`exit ${r.code}:\n${r.output}`);
-    const kept = (await psql(container, jobs)).trim();
+    const kept = (await sqlScript(container, jobs)).trim();
     const expected =
       "pgflow_escalate_permanently_stalled 30 seconds false, pgflow_requeue_stalled_tasks 30 seconds false";
     if (kept !== expected) throw new Error(`stalled-task jobs after the upgrade: "${kept}"`);
-    await psql(container, alter("15 seconds", true));
-    expectSame(
-      await fingerprint(container),
-      await fresh,
-      "upgraded pgflow differs from a fresh install"
-    );
   });
 
   await test("the run in flight during the upgrade is backfilled and completes", async () => {
     const queue = SEED_FLOW.toLowerCase();
-    const queues = await psql(
+    const queues = await sqlScript(
       container,
       `SELECT string_agg(DISTINCT coalesce(queue_name, 'NULL'), ',') FROM (
          SELECT queue_name FROM pgflow.steps WHERE flow_slug = '${SEED_FLOW}'
@@ -505,20 +468,23 @@ async function routine(fresh: Promise<string>, hashSql: string): Promise<void> {
     // The task the release's worker claimed completes, which queues the next step; that one is claimed and
     // completed the way a worker of the new version does.
     const worker = "00000000-0000-4000-8000-000000000002";
-    const status = await psql(
+    const status = await sqlScript(
       container,
-      `SELECT count(*) FROM pgflow.complete_task('${runId}', 'first', 0, '{"ok": true}'::jsonb);
+      `SELECT step_slug || ' ' || status FROM pgflow.complete_task('${runId}', 'first', 0, '{"ok": true}'::jsonb);
        INSERT INTO pgflow.workers (worker_id, queue_name, function_name) VALUES ('${worker}', '${queue}', 'upgraded');
-       SELECT count(*) FROM pgflow.start_tasks('${SEED_FLOW}', ARRAY(SELECT msg_id FROM pgmq.read('${queue}', 60, 1)), '${worker}', '${queue}');
-       SELECT count(*) FROM pgflow.complete_task('${runId}', 'second', 0, '{"ok": true}'::jsonb);
+       SELECT step_slug FROM pgflow.start_tasks('${SEED_FLOW}', ARRAY(SELECT msg_id FROM pgmq.read('${queue}', 60, 1)), '${worker}', '${queue}');
+       SELECT step_slug || ' ' || status FROM pgflow.complete_task('${runId}', 'second', 0, '{"ok": true}'::jsonb);
        SELECT status FROM pgflow.runs WHERE run_id = '${runId}';`
     );
-    if (status.trim() !== "1\n1\n1\ncompleted")
+    if (status.trim() !== "first completed\nsecond\nsecond completed\ncompleted")
       throw new Error(`complete, claim, complete, run status:\n${status.trim()}`);
   });
 
-  await test("a second run reports up to date and changes nothing", async () => {
+  await test("the upgrade matches a fresh install and a second run changes nothing", async () => {
+    // Restore the fresh schedule only after the worker finishes, then use one baseline for both comparisons.
+    await sqlScript(container, alterRecovery("15 seconds", true));
     const after = await fingerprint(container);
+    expectSame(after, await fresh, "upgraded pgflow differs from a fresh install");
     const r = await upgrade(container);
     if (r.code !== 0 || !/up to date/.test(r.output))
       throw new Error(`exit ${r.code}:\n${r.output}`);
@@ -536,7 +502,7 @@ async function routine(fresh: Promise<string>, hashSql: string): Promise<void> {
     // directory it names (the quote and the backslash check the quoting).
     const name = "dbname=postgres host=/nonexistent it's\\";
     const literal = `"${name}"`;
-    await psql(container, `CREATE DATABASE ${literal}`);
+    await sqlScript(container, `CREATE DATABASE ${literal}`);
     try {
       const r = await upgrade(container);
       if (
@@ -545,32 +511,20 @@ async function routine(fresh: Promise<string>, hashSql: string): Promise<void> {
       )
         throw new Error(`exit ${r.code}:\n${r.output}`);
     } finally {
-      await psql(container, `DROP DATABASE ${literal}`);
+      await sqlScript(container, `DROP DATABASE ${literal}`);
     }
   });
 
   await test("a schema without pgflow.worker_functions is refused even with --from", async () => {
     // The 0.13.x defect; an altered 0.13.x schema matches no legacy hash, and the tool then suggests --from.
-    await psql(container, "CREATE DATABASE pgflow_defect");
+    await sqlScript(container, "CREATE DATABASE pgflow_defect");
     try {
-      await must([
-        "exec",
-        container,
-        "psql",
-        "-X",
-        "-q",
-        "-U",
-        "postgres",
-        "-d",
-        "pgflow_defect",
-        "-c",
-        "CREATE SCHEMA pgflow",
-      ]);
+      await sqlScript(container, "CREATE SCHEMA pgflow", { database: "pgflow_defect" });
       const r = await upgrade(container, "--from", "0.13.3", "pgflow_defect");
       if (r.code === 0 || !/no pgflow\.worker_functions table.*nothing changed/.test(r.output))
         throw new Error(`exit ${r.code}:\n${r.output}`);
     } finally {
-      await psql(container, "DROP DATABASE pgflow_defect");
+      await sqlScript(container, "DROP DATABASE pgflow_defect");
     }
   });
 }
@@ -642,14 +596,20 @@ try {
     IMAGE,
     "/opt/pgflow/structure-hash.sql",
   ]);
+  const name = `${RUN_ID}-fresh`;
   const fresh = (async () => {
-    const name = `${RUN_ID}-fresh`;
-    await start(name, IMAGE);
+    // Only the collation check restarts the baseline server. Keep that cluster on a volume.
+    const volume = WRITE_LEGACY ? undefined : `${RUN_ID}-vol-fresh`;
+    if (volume) volumes.add(volume);
+    await start(name, IMAGE, volume);
     return fingerprint(name);
   })();
-  // A failed fresh start surfaces in the cases that await it; this keeps it from also crashing the process.
-  fresh.catch(() => {});
-  await (WRITE_LEGACY ? writeLegacyHashes(fresh, hashSql) : routine(fresh, hashSql));
+  // Once captured, the fingerprint is immutable. Reuse its server alongside the independent release
+  // upgrade and join both before cleanup, even if the release fails to start.
+  const baseline = fresh.then(() => (WRITE_LEGACY ? undefined : checkCollation(name)));
+  const checks = WRITE_LEGACY ? writeLegacyHashes(fresh, hashSql) : routine(fresh, hashSql);
+  const outcomes = await Promise.allSettled([baseline, checks]);
+  for (const result of outcomes) if (result.status === "rejected") throw result.reason;
 } finally {
   await cleanup();
 }

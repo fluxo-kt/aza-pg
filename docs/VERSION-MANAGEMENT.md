@@ -2,7 +2,7 @@
 
 **How to update PostgreSQL, extensions and tools in the aza-pg codebase.**
 
-This guide is for **updating version declarations** in the source code. For runtime upgrade procedures (production deployments), see [UPGRADING.md](UPGRADING.md). The `/update` command (`.claude/commands/update.md`) walks a full update round.
+Use this guide for source versions and [UPGRADING.md](UPGRADING.md) for running deployments.
 
 ---
 
@@ -89,7 +89,7 @@ vectorscale is patched because upstream's release build turns AVX2/FMA on for ev
 bun scripts/extensions/check-updates.ts --format=table
 ```
 
-It does not cover `flake.lock` (Procedure 1), Bun packages, the Bun runtime or Actions pins; `/update` covers all of them. Read each release's notes for PostgreSQL compatibility and breaking changes before bumping.
+Check `flake.lock`, Bun packages, the Bun runtime and Actions pins separately. Read upstream release notes for compatibility and breaking changes before changing a pin.
 
 ---
 
@@ -118,12 +118,11 @@ CI (`.github/workflows/ci.yml`) runs `validate:all`, the image build and every r
 
 ---
 
-## Before a Major PostgreSQL Upgrade
+## Major PostgreSQL compatibility
 
-- [ ] Every extension's tag supports the new major (and its pgrx, for cargo-pgrx entries)
-- [ ] nixpkgs packages `postgresql_<new major>` at the locked revision
-- [ ] Test the full upgrade path in staging ([UPGRADING.md](UPGRADING.md))
-- [ ] Plan the rollback
+Require a stable server packaged at the locked nixpkgs revision. Check every enabled extension and tool against the target major on both release architectures, including preload order, versioned libraries, pgrx features and Rust requirements. Verify the pinned sources and actual builds. A newer tag alone proves none of these.
+
+Test first start from the published predecessor digest with real data, compressed hypertables and operator settings. A synthetic transfer tests mechanics only. If the target lacks libraries referenced by that cluster, a matching old-major release must precede the transition. Verify refusal and recovery on failure, restart after success and [rollback from backup](UPGRADING.md).
 
 ---
 

@@ -35,7 +35,9 @@ services:
     mem_limit: ${POSTGRES_MEMORY_LIMIT:-512m}
     mem_reservation: ${POSTGRES_MEMORY_RESERVATION:-256m}
 
-    command: postgres -c config_file=/etc/postgresql/postgresql.conf -c hba_file=/etc/postgresql/pg_hba.conf -c ident_file=/etc/postgresql/pg_ident.conf
+    command: >-
+      postgres -c config_file=/etc/postgresql/postgresql.conf -c
+      hba_file=/etc/postgresql/pg_hba.conf -c ident_file=/etc/postgresql/pg_ident.conf
 
     networks:
       - postgres_net
@@ -47,7 +49,8 @@ services:
       timeout: 5s
       retries: 3
       start_period: 120s
-      # Probe every second until first healthy: services waiting on service_healthy start when PostgreSQL is ready, not at the next 10s tick (Docker Engine 25+).
+      # Probe every second until healthy so dependants start as soon as PostgreSQL is ready
+      # instead of waiting for the next 10s tick (Docker Engine 25+).
       start_interval: 1s
 
     cpus: ${POSTGRES_CPU_LIMIT:-0.5}

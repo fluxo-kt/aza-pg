@@ -3,13 +3,13 @@
  * the tag, so a Bun bump that forgets to re-resolve it keeps every run on the old Bun with nothing failing.
  */
 import { expect, test } from "bun:test";
+import toolVersions from "../../.tool-versions" with { type: "text" };
 import { MANIFEST_METADATA } from "./manifest-data";
 
-test("bunImage names the .tool-versions Bun", async () => {
-  const toolVersions = await Bun.file(`${import.meta.dir}/../../.tool-versions`).text();
+test("bunImage names the .tool-versions Bun", () => {
   const pinned = /^bun (\S+)$/m.exec(toolVersions)?.[1];
   expect(pinned).toBeDefined();
-  const tag = `oven/bun:${pinned}-alpine`;
+  const tag = `oven/bun:${pinned}-distroless`;
   const expected = `${tag}@sha256:`;
   if (!MANIFEST_METADATA.bunImage.startsWith(expected))
     throw new Error(

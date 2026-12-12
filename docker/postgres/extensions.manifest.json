@@ -119,8 +119,8 @@
       "source": {
         "type": "git",
         "repository": "https://github.com/HypoPG/hypopg.git",
-        "tag": "1.4.5",
-        "commit": "9ab5c4fd3701b14ca3c996da360bba9fa5e9b970"
+        "tag": "1.4.6",
+        "commit": "32e0f751ef2bda3fa94ad1385604bf50b968d6f0"
       },
       "build": {
         "type": "pgxs"
@@ -632,8 +632,8 @@
       "source": {
         "type": "git",
         "repository": "https://github.com/pgroonga/pgroonga.git",
-        "tag": "4.1.0",
-        "commit": "47d0252f76dccbdc2ebeee9ed6cf941dd9552bcc"
+        "tag": "4.1.1",
+        "commit": "58dabc3f1c544df780a3cf67d4470ef6d99c991c"
       },
       "build": {
         "type": "meson"
@@ -738,8 +738,8 @@
       "source": {
         "type": "git",
         "repository": "https://github.com/okbob/plpgsql_check.git",
-        "tag": "v2.11.1",
-        "commit": "08fe12edb7a2ea4de15a43722729948414fce136"
+        "tag": "v2.12.1",
+        "commit": "12c9e748218eac6c04a5dd57b4a6974826fbbf6d"
       },
       "build": {
         "type": "pgxs"
@@ -889,7 +889,12 @@
     {
       "name": "timescaledb",
       "nix": {
-        "package": "timescaledb"
+        "package": "timescaledb",
+        "pgMajors": [
+          16,
+          17,
+          18
+        ]
       },
       "kind": "extension",
       "soFileName": "timescaledb.so",
@@ -898,8 +903,8 @@
       "source": {
         "type": "git",
         "repository": "https://github.com/timescale/timescaledb.git",
-        "tag": "2.32.1",
-        "commit": "692795d0cf7126e816d1f30b323f24b1473d82e9"
+        "tag": "2.32.3",
+        "commit": "f2bbceb0e54830c7927f1f904e95bb5c15200538"
       },
       "build": {
         "type": "timescaledb"
@@ -918,17 +923,23 @@
     {
       "name": "timescaledb_toolkit",
       "nix": {
-        "package": "timescaledb_toolkit"
+        "package": "timescaledb_toolkit",
+        "pgMajors": [
+          16,
+          17,
+          18,
+          19
+        ]
       },
       "kind": "extension",
-      "soFileName": "timescaledb_toolkit-1.28.0.so",
+      "soFileName": "timescaledb_toolkit-1.30.0.so",
       "category": "timeseries",
       "description": "Analytical hyperfunctions and sketches extending TimescaleDB.",
       "source": {
         "type": "git",
         "repository": "https://github.com/timescale/timescaledb-toolkit.git",
-        "tag": "1.29.0",
-        "commit": "244096af67f674a00268f408eab7dcaeac2f1cca"
+        "tag": "1.30.0",
+        "commit": "2e634010c049231a66a69e2a60072b49cd08516b"
       },
       "build": {
         "type": "cargo-pgrx",
@@ -959,8 +970,8 @@
       "source": {
         "type": "git",
         "repository": "https://github.com/pgvector/pgvector.git",
-        "tag": "v0.8.7",
-        "commit": "f37c13f68b57d2c3472b2214fbcff699d6d34876"
+        "tag": "v1.0.0",
+        "commit": "5ffa949c3f286ec8fe3b37ec4c17dd24d2522afc"
       },
       "runtime": {
         "sharedPreload": false,
@@ -1089,7 +1100,9 @@
   ],
   "metadata": {
     "pgVersion": "18.7",
-    "bunImage": "oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b",
+    "bunImage": "oven/bun:1.4.5-distroless@sha256:3a210956422ad81cf7532e1fc1f2eb9275d6ef4c2337a9d25d530f798e80726a",
+    "shipMajorUpgrade": false,
+    "previousImage": "ghcr.io/fluxo-kt/aza-pg:18.7-202611261839-single-node@sha256:4f9649bf84a00cfb586ae0bdd2bb648ba962bc717d714abf5e57fe94c4f2b8d3",
     "locales": [
       "en_US",
       "en_GB",

@@ -71,6 +71,7 @@ import { getErrorMessage } from "../utils/errors";
 import {
   type OCIMetadataOptions,
   buildOCIAnnotations,
+  inspectDigest,
   parseOCIMetadataArg,
   validateOCIMetadata,
 } from "../utils/oci-metadata";
@@ -517,10 +518,7 @@ function validateSourceVerificationOptions(options: Options): void {
 async function validateExpectedDigest(manifestRef: string, expectedDigest?: string): Promise<void> {
   if (!expectedDigest) return;
 
-  const result =
-    await $`docker buildx imagetools inspect ${manifestRef} --format "{{.Manifest.Digest}}"`
-      .nothrow()
-      .quiet();
+  const result = await inspectDigest(manifestRef);
 
   if (result.exitCode !== 0) {
     error(`Failed to resolve manifest digest for ${manifestRef}`);

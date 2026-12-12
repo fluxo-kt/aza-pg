@@ -373,7 +373,7 @@ cosign verify \
 
 ```bash
 # Using GitHub CLI (recommended)
-gh attestation verify oci://ghcr.io/fluxo-kt/aza-pg@sha256:<digest> --owner fluxo-kt
+gh attestation verify oci://ghcr.io/fluxo-kt/aza-pg@sha256:<digest> --repo fluxo-kt/aza-pg --signer-workflow fluxo-kt/aza-pg/.github/workflows/publish.yml
 
 # Using Cosign: the provenance is SLSA v1, so `--type slsaprovenance` (v0.2) matches nothing
 cosign verify-attestation \
@@ -391,40 +391,11 @@ bun scripts/release/verify-sbom.ts --image ghcr.io/fluxo-kt/aza-pg@sha256:<diges
 
 ### Version Selection for Production
 
-**Recommended**: Use full versioned tags for production:
-
-- ✅ Immutable (won't change unexpectedly)
-- ✅ Traceable to specific build
-- ✅ Easy rollback to exact version
-
-**Not recommended**: Convenience tags for production:
-
-- ⚠️ Mutable (updates when new builds published)
-- ⚠️ Risk of unexpected changes
-- ✅ OK for development/testing
+Pin `POSTGRES_IMAGE` by digest and record the corresponding release tag for identification. A tag can move. Reverting an image does not undo data migrations.
 
 ## Upgrade Procedure
 
-### PostgreSQL Minor Version
-
-```bash
-# Pull new image
-docker compose pull
-
-# Recreate containers
-docker compose up -d --force-recreate
-
-# Verify
-docker exec aza-pg-postgres-primary psql -U postgres -c "SELECT version();"
-```
-
-### PostgreSQL Major Version
-
-Requires `pg_upgrade` or dump/restore. See [UPGRADING.md](UPGRADING.md).
-
-### Extensions
-
-Extensions ship inside the image: pull a newer image tag (minor-version steps above), and its first start updates the extensions created in each database before clients connect. See [UPGRADING.md](UPGRADING.md#extension-updates).
+Follow [same-major updates](UPGRADING.md#updating-the-image-same-postgresql-major) for server patches and bundled extensions. For [major upgrades](UPGRADING.md#postgresql-major-version-upgrades), verify the supported source release and rehearse recovery first.
 
 ## Performance Tuning
 

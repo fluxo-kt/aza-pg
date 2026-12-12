@@ -1,13 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import patches from "../../docker/postgres/pgflow/security-patches.sql" with { type: "text" };
+import schema from "../../tests/fixtures/pgflow/schema.sql" with { type: "text" };
+import versions from "../../tests/fixtures/pgflow/upgrade/versions.tsv" with { type: "text" };
 import { PGFLOW_VERSION } from "./version";
-
-const SCHEMA_PATH = "tests/fixtures/pgflow/schema.sql";
-const VERSIONS_PATH = "tests/fixtures/pgflow/upgrade/versions.tsv";
-const SECURITY_PATCHES_PATH = "docker/postgres/pgflow/security-patches.sql";
-
-async function readSchema(): Promise<string> {
-  return await Bun.file(SCHEMA_PATH).text();
-}
 
 function matches(pattern: RegExp, input: string): string[] {
   return [...input.matchAll(pattern)]
@@ -53,8 +48,7 @@ function functionDefinitions(sql: string): Map<string, FunctionDefinition[]> {
 }
 
 describe("pgflow schema fixture", () => {
-  test("defines every pgflow function it calls", async () => {
-    const schema = await readSchema();
+  test("defines every pgflow function it calls", () => {
     const definitions = new Set(
       matches(/CREATE\s+OR\s+REPLACE\s+FUNCTION\s+pgflow\.([a-z_][a-z0-9_]*)\s*\(/gi, schema)
     );
@@ -72,16 +66,9 @@ describe("pgflow schema fixture", () => {
   // generate-schema.ts writes the version into both files, but only when someone runs it: a manifest bump without
   // it ships the old schema under the new version's name, and the upgrade suite (which reads the image's own
   // versions.tsv) stays green.
-  test("installs and upgrades to the manifest's pgflow version", async () => {
-    const schemaVersions = matches(
-      /COMMENT ON SCHEMA pgflow IS 'pgflow ([^']+)'/g,
-      await readSchema()
-    );
-    const upgradeTarget = (await Bun.file(VERSIONS_PATH).text())
-      .trim()
-      .split("\n")
-      .at(-1)
-      ?.split("\t")[0];
+  test("installs and upgrades to the manifest's pgflow version", () => {
+    const schemaVersions = matches(/COMMENT ON SCHEMA pgflow IS 'pgflow ([^']+)'/g, schema);
+    const upgradeTarget = versions.trim().split("\n").at(-1)?.split("\t")[0];
 
     expect({ schema: schemaVersions.at(-1), upgradeTarget }).toEqual({
       schema: PGFLOW_VERSION,
@@ -89,23 +76,20 @@ describe("pgflow schema fixture", () => {
     });
   });
 
-  test("does not include volatile generation metadata", async () => {
-    const schema = await readSchema();
-
+  test("does not include volatile generation metadata", () => {
     expect(schema).not.toContain("-- Generated at:");
   });
 
   // security-patches.sql re-creates upstream functions to add SET search_path. If a pgflow bump changes an upstream
   // body, the patch would silently install the old body over the new one; this fails instead.
-  test("security patches equal upstream functions apart from the added search_path", async () => {
-    const patches = await Bun.file(SECURITY_PATCHES_PATH).text();
+  test("security patches equal upstream functions apart from the added search_path", () => {
     const patched = functionDefinitions(patches);
     // The parser must see every function the patch file creates, or the comparison below would skip it.
     const declared = patches.match(/CREATE\s+OR\s+REPLACE\s+FUNCTION/gi)?.length ?? 0;
     expect(declared).toBeGreaterThan(0);
     expect([...patched.values()].flat().length).toBe(declared);
 
-    const upstream = functionDefinitions(await readSchema());
+    const upstream = functionDefinitions(schema);
     for (const [name, [patch, ...extraPatches]] of patched) {
       expect(extraPatches, `${name} patched more than once`).toEqual([]);
       const [original, ...extraOriginals] = upstream.get(name) ?? [];

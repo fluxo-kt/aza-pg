@@ -22,8 +22,9 @@ pg_stat_user_tables:
       relname,
       seq_scan,
       seq_tup_read,
-      idx_scan,
-      idx_tup_fetch,
+      -- Tables without indexes return NULL. One NaN poisons the dashboard's cluster-wide sum.
+      COALESCE(idx_scan, 0) AS idx_scan,
+      COALESCE(idx_tup_fetch, 0) AS idx_tup_fetch,
       n_tup_ins,
       n_tup_upd,
       n_tup_del,

@@ -8,6 +8,9 @@ inputs:
   image-name:
     description: Docker image name/tag to use
     required: true
+  expected-revision:
+    description: Required OCI revision label for a loaded archive when supplied
+    required: false
   artifact-name:
     description: Artifact name (required if source=artifact)
     required: false
@@ -55,14 +58,22 @@ runs:
       env:
         TARBALL: ${{ inputs.artifact-path }}/aza-pg-ci-image.tar.gz
         IMAGE_NAME: ${{ inputs.image-name }}
+        EXPECTED_REVISION: ${{ inputs.expected-revision }}
       run: |
         set -euo pipefail
         echo "Loading Docker image from artifact..."
 
-        # Parse docker load output to get exact loaded image reference (deterministic)
-        # Avoids race condition from grepping image list when multiple matches exist
         LOAD_OUTPUT=$(docker load < "$TARBALL")
-        LOADED_IMAGE=$(echo "$LOAD_OUTPUT" | grep -oP 'Loaded image: \K.*' | head -1)
+        # CI archives can contain both the normal and migration images. Only a single-tag archive permits an alias.
+        LOADED_IMAGES=$(printf '%s\n' "$LOAD_OUTPUT" | sed -n 's/^Loaded image: //p')
+        if ! LOADED_IMAGE=$(grep -F -x -m 1 -- "$IMAGE_NAME" <<< "$LOADED_IMAGES"); then
+          if [[ "$LOADED_IMAGES" == *$'\n'* ]]; then
+            echo "::error::Archive lacks $IMAGE_NAME. Use a tag below or provide a single-tag archive."
+            printf '%s\n' "$LOADED_IMAGES"
+            exit 1
+          fi
+          LOADED_IMAGE=$LOADED_IMAGES
+        fi
 
         if [ -z "$LOADED_IMAGE" ]; then
           echo "❌ ERROR: Failed to extract loaded image reference from output"
@@ -72,14 +83,20 @@ runs:
 
         echo "Loaded image: $LOADED_IMAGE"
 
+        if [ -n "$EXPECTED_REVISION" ]; then
+          REVISION=$(docker image inspect "$LOADED_IMAGE" \
+            --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')
+          if [ "$REVISION" != "$EXPECTED_REVISION" ]; then
+            echo "::error::Loaded image $LOADED_IMAGE has revision '${REVISION:-missing}', expected $EXPECTED_REVISION"
+            exit 1
+          fi
+        fi
+
         # Tag with requested name if different from loaded image
         if [ "$LOADED_IMAGE" != "$IMAGE_NAME" ]; then
           docker tag "$LOADED_IMAGE" "$IMAGE_NAME"
           echo "Tagged $LOADED_IMAGE as $IMAGE_NAME"
         fi
-
-        docker images | grep aza-pg-ci || docker images
-        echo "✅ Image loaded successfully"
 
     - name: Set up Bun and dependencies (for registry pull)
       if: inputs.source == 'registry'

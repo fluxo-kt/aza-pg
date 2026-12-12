@@ -3,8 +3,7 @@
  * Check Extension Updates
  *
  * Queries upstream sources for all extensions to detect available updates.
- * - Checks GitHub Releases API for git-tag extensions and the
- *   container images pinned in stacks/ and deployments/
+ * - Checks complete Git tag inventories and published registry tags
  * - Checks git-ref extensions against remote HEAD commit
  * - Outputs JSON report of available updates
  *
@@ -19,22 +18,14 @@
 
 import { type } from "arktype";
 import { MANIFEST_ENTRIES, MANIFEST_METADATA } from "./manifest-data";
-import type { ManifestEntry } from "./manifest-data";
-import { pinnedImages } from "../utils/stack-images";
+import type { SourceSpec } from "./manifest-data";
+import { workingTreeTrackedFiles } from "../utils/git-files";
+import { pinnedImages, type PinnedImage } from "../utils/stack-images";
+import { inspectDigest } from "../utils/oci-metadata";
 import { TOOLS, TOOL_NAMES, toolVersions } from "../nix/tools";
 
-interface UpdateInfo {
-  name: string;
-  current: string;
-  latest: string | null;
-  updateAvailable: boolean;
-  source: string;
-  sourceType: "git" | "git-ref";
-  releaseUrl: string | null;
-  notes: string;
-  enabled: boolean;
-  files?: string[];
-}
+import { summarizeUpdates, type UpdateInfo } from "./update-report";
+export type { UpdateInfo } from "./update-report";
 
 // ANSI colors
 const colors = {
@@ -47,37 +38,16 @@ const colors = {
   gray: "\x1b[90m",
 };
 
-function parseArgs() {
-  const format = Bun.argv.find((arg) => arg.startsWith("--format="))?.split("=")[1] || "table";
-  return { format };
-}
-
-interface GitHubRelease {
-  tag_name: string;
-  html_url: string;
-}
-
-interface GitHubTag {
-  name: string;
-}
-
 interface ParsedTagVersion {
   prefix: string;
   segments: number[];
 }
 
 const MIN_COMMIT_PREFIX_LENGTH = 7;
-const COMMIT_SHA_PATTERN = /^[a-f0-9]{40,64}$/i;
+const COMMIT_SHA_PATTERN = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
 
 export function isPreReleaseTag(tag: string): boolean {
-  return /(?:^|[^a-z])(alpha|beta|rc|preview|pre)(?:[^a-z]|$)/i.test(tag);
-}
-
-export function canUseCandidateTag(currentTag: string, candidateTag: string): boolean {
-  if (isPreReleaseTag(currentTag)) {
-    return true;
-  }
-  return !isPreReleaseTag(candidateTag);
+  return /(?:^|[^a-z])(alpha|beta|rc|preview|pre|dev|nightly|snapshot)(?:[^a-z]|$)/i.test(tag);
 }
 
 /**
@@ -91,58 +61,23 @@ export function hasSameTagShape(currentTag: string, candidateTag: string): boole
 }
 
 function parseTagVersion(tag: string): ParsedTagVersion | null {
-  const matches = Array.from(tag.matchAll(/(\d+(?:[._-]\d+)+|\d+)/g));
-  if (matches.length === 0) {
-    return null;
+  // Prefer the last dotted, underscored or hyphenated version over isolated
+  // digits in a package name (wal2json) or packaging suffix (-p10).
+  let last: RegExpExecArray | undefined;
+  let version: RegExpExecArray | undefined;
+  for (const match of tag.matchAll(/\d+(?:[._-]\d+)*/g)) {
+    last = match;
+    if (/[._-]/.test(match[0])) version = match;
   }
-
-  // Prefer version-like chunks with separators (e.g. 2.3.1, 2_6).
-  // Fallback to the last numeric chunk when separators are unavailable.
-  let selected = matches[matches.length - 1];
-  if (!selected) {
-    return null;
-  }
-  for (let i = matches.length - 1; i >= 0; i--) {
-    const candidate = matches[i];
-    if (!candidate) {
-      continue;
-    }
-
-    const versionChunk = candidate[0];
-    const index = candidate.index;
-    if (!versionChunk || index === undefined) {
-      continue;
-    }
-
-    const hasSeparator =
-      versionChunk.includes(".") ||
-      versionChunk.includes("_") ||
-      (versionChunk.includes("-") && !versionChunk.startsWith("-"));
-    const wholeTagNumeric = index === 0 && versionChunk.length === tag.length;
-    if (hasSeparator || wholeTagNumeric) {
-      selected = candidate;
-      break;
-    }
-  }
-
-  const versionChunk = selected[0];
-  const index = selected.index;
-  if (!versionChunk || index === undefined) {
-    return null;
-  }
-
-  const segments = versionChunk
-    .split(/[._-]/)
-    .map((segment) => Number.parseInt(segment, 10))
-    .filter((segment) => Number.isFinite(segment));
-
-  if (segments.length === 0) {
-    return null;
-  }
+  const selected = version ?? last;
+  if (!selected) return null;
+  const { 0: versionChunk, index } = selected;
+  const segments = versionChunk.split(/[._-]/).map(Number);
 
   // Wrapper rebuilds can patch the image without changing its component version.
   const packagingRevision = /^-p(\d+)$/.exec(tag.slice(index + versionChunk.length))?.[1];
   if (packagingRevision !== undefined) segments.push(Number.parseInt(packagingRevision, 10));
+  if (!segments.every(Number.isSafeInteger)) return null;
 
   return {
     prefix: tag.slice(0, index),
@@ -186,20 +121,10 @@ export function compareTagVersions(currentTag: string, candidateTag: string): nu
 }
 
 export function parseLsRemoteHeadOutput(stdout: string): string | null {
-  const lines = stdout
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
-
-  for (const line of lines) {
-    const [commit, ref] = line.split(/\s+/);
-    if (ref !== "HEAD" || !commit || !COMMIT_SHA_PATTERN.test(commit)) {
-      continue;
-    }
-    return commit.toLowerCase();
-  }
-
-  return null;
+  const [commit, ref, extra] = stdout.trim().split(/\s+/);
+  return ref === "HEAD" && extra === undefined && commit && COMMIT_SHA_PATTERN.test(commit)
+    ? commit.toLowerCase()
+    : null;
 }
 
 export function refsPointToSameCommit(currentRef: string, candidateRef: string): boolean {
@@ -225,302 +150,176 @@ export function refsPointToSameCommit(currentRef: string, candidateRef: string):
   );
 }
 
-async function checkGitRefHead(
-  repository: string
-): Promise<{ head: string | null; error: string | null }> {
-  const proc = Bun.spawn(["git", "ls-remote", repository, "HEAD"], {
+async function readRemote(command: string[], signal: AbortSignal) {
+  const proc = Bun.spawn(command, {
     stdout: "pipe",
     stderr: "pipe",
+    signal,
+    env: { ...Bun.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" },
   });
-
-  const [stdout, stderr, exitCode] = await Promise.all([
+  const [stdout, stderr, exit] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
     proc.exited,
   ]);
-
-  if (exitCode !== 0) {
-    return { head: null, error: stderr.trim() || `git ls-remote exited with code ${exitCode}` };
-  }
-
-  const head = parseLsRemoteHeadOutput(stdout);
-  if (head === null) {
-    return { head: null, error: "Remote HEAD was not present in git ls-remote output" };
-  }
-
-  return { head, error: null };
+  if (exit !== 0) throw new Error(stderr.trim() || `${command[0]} exited ${exit}`);
+  return stdout;
 }
 
-export function isSameReleaseLine(
-  currentTag: string,
-  candidateTag: string,
-  pgMajor?: number
-): boolean {
-  // Same tag family and, for an entry whose tags carry the PG major (`pgMajor` set, from the entry's
-  // `pgMajorTags`), the same first version number as that major. Prefix families alone cannot tell
-  // pgaudit's `18.1` from `19.0` (both bare numbers): without the major check the next PG major's
-  // release wins and the update for ours is never reported.
-  if (compareTagVersions(currentTag, candidateTag) === null) return false;
-  return pgMajor === undefined || parseTagVersion(candidateTag)?.segments[0] === pgMajor;
+export function latestCompatibleTag(
+  current: string,
+  tags: Iterable<string>,
+  { pgMajor, registry }: { pgMajor?: number; registry?: boolean } = {}
+): string | null {
+  // A monorepo's newest tag may describe a different package or PostgreSQL major.
+  // Rank only eligible tags, with no ordering assumption about the source.
+  const pin = parseTagVersion(current);
+  if (!pin) return null;
+  let latest: string | null = null;
+  let best: number[] | undefined;
+  const stable = !isPreReleaseTag(current);
+  for (const tag of tags) {
+    if (registry && !hasSameTagShape(current, tag)) continue;
+    if (stable && isPreReleaseTag(tag)) continue;
+    const candidate = parseTagVersion(tag);
+    if (!candidate || candidate.prefix !== pin.prefix) continue;
+    // pgaudit publishes a distinct line per server major. A higher major
+    // must not hide a patch for the server we actually ship.
+    if (pgMajor !== undefined && candidate.segments[0] !== pgMajor) continue;
+    const order = best ? compareSegments(candidate.segments, best) : 1;
+    if (order > 0 || (order === 0 && tag === current)) {
+      latest = tag;
+      best = candidate.segments;
+    }
+  }
+  return latest;
 }
 
-async function checkGitHubRelease(
-  repository: string,
-  currentTag: string,
-  pgMajor?: number
-): Promise<{
-  latest: string | null;
-  url: string | null;
-  usedTagsFallback: boolean;
-  fallbackSource: "tags-api" | "git-ls-remote" | null;
-}> {
-  const match = repository.match(/github\.com\/([^/]+\/[^/]+)/);
-  if (!match || !match[1]) {
-    return { latest: null, url: null, usedTagsFallback: false, fallbackSource: null };
-  }
+const GitHubTags = type({ name: "string > 0" }).array();
 
-  const repoPath = match[1].replace(/\.git$/, "");
-  const fallbackToTagsApi = async (): Promise<{ latest: string | null; url: string | null }> => {
-    const tagsResponse = await fetch(`https://api.github.com/repos/${repoPath}/tags`, {
-      headers: {
-        Accept: "application/vnd.github+json",
-        "User-Agent": "aza-pg-version-checker",
-      },
-    });
-
-    if (!tagsResponse.ok) {
-      return { latest: null, url: null };
-    }
-
-    const tags = (await tagsResponse.json()) as GitHubTag[];
-    const comparableTags = tags
-      .map((tag) => tag.name)
-      .filter((tag) => canUseCandidateTag(currentTag, tag))
-      .filter((tag) => isSameReleaseLine(currentTag, tag, pgMajor));
-
-    if (comparableTags.length === 0) {
-      return { latest: null, url: null };
-    }
-
-    const latestComparable = comparableTags.reduce((best, candidate) => {
-      const comparison = compareTagVersions(best, candidate);
-      return comparison !== null && comparison > 0 ? candidate : best;
-    });
-
-    return {
-      latest: latestComparable,
-      url: `https://github.com/${repoPath}/releases/tag/${latestComparable}`,
-    };
-  };
-  const fallbackToLsRemote = async (): Promise<{ latest: string | null; url: string | null }> => {
-    const proc = Bun.spawn(["git", "ls-remote", "--tags", "--refs", repository], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ]);
-
-    if (exitCode !== 0) {
-      console.error(
-        `${colors.red}Error reading tags via git ls-remote (${repoPath}):${colors.reset} ${stderr.trim()}`
-      );
-      return { latest: null, url: null };
-    }
-
-    const comparableTags = stdout
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((line) => line.split(/\s+/)[1] ?? "")
-      .map((ref) => ref.replace("refs/tags/", ""))
-      .filter((tag) => tag.length > 0)
-      .filter((tag) => canUseCandidateTag(currentTag, tag))
-      .filter((tag) => isSameReleaseLine(currentTag, tag, pgMajor));
-
-    if (comparableTags.length === 0) {
-      return { latest: null, url: null };
-    }
-
-    const latestComparable = comparableTags.reduce((best, candidate) => {
-      const comparison = compareTagVersions(best, candidate);
-      return comparison !== null && comparison > 0 ? candidate : best;
-    });
-
-    return {
-      latest: latestComparable,
-      url: `https://github.com/${repoPath}/releases/tag/${latestComparable}`,
-    };
-  };
-  const fallbackToComparableTags = async (): Promise<{
-    latest: string | null;
-    url: string | null;
-    fallbackSource: "tags-api" | "git-ls-remote" | null;
-  }> => {
-    const tagsApiResult = await fallbackToTagsApi();
-    if (tagsApiResult.latest !== null) {
-      return { ...tagsApiResult, fallbackSource: "tags-api" };
-    }
-
-    const lsRemoteResult = await fallbackToLsRemote();
-    if (lsRemoteResult.latest !== null) {
-      return { ...lsRemoteResult, fallbackSource: "git-ls-remote" };
-    }
-
-    return { latest: null, url: null, fallbackSource: null };
-  };
-
+export async function gitTags(repository: string): Promise<string[]> {
+  // The releases/latest endpoint can lag a stable tag. One Git advertisement
+  // covers every release line without spending a GitHub API request per page.
   try {
-    const response = await fetch(`https://api.github.com/repos/${repoPath}/releases/latest`, {
-      headers: {
-        Accept: "application/vnd.github+json",
-        "User-Agent": "aza-pg-version-checker",
-      },
-    });
-
-    if (!response.ok) {
-      // No releases published or API unavailable/rate-limited: use comparable tags.
-      const tagsFallback = await fallbackToComparableTags();
-      return {
-        latest: tagsFallback.latest,
-        url: tagsFallback.url,
-        usedTagsFallback: tagsFallback.latest !== null,
-        fallbackSource: tagsFallback.fallbackSource,
-      };
-    }
-
-    const data = (await response.json()) as GitHubRelease;
-    // Some monorepos publish release tags for other packages. If tag family
-    // differs, prefer a comparable git tag for this extension.
-    if (!isSameReleaseLine(currentTag, data.tag_name, pgMajor)) {
-      const tagsFallback = await fallbackToComparableTags();
-      if (tagsFallback.latest !== null) {
-        return {
-          latest: tagsFallback.latest,
-          url: tagsFallback.url,
-          usedTagsFallback: true,
-          fallbackSource: tagsFallback.fallbackSource,
-        };
+    const refs = await readRemote(
+      ["git", "ls-remote", "--tags", "--refs", repository],
+      AbortSignal.timeout(20_000)
+    );
+    if (!refs.trim()) return [];
+    return refs
+      .trimEnd()
+      .split("\n")
+      .map((line) => {
+        const [sha, ref, extra] = line.split("\t");
+        if (
+          !sha ||
+          !COMMIT_SHA_PATTERN.test(sha) ||
+          !ref?.startsWith("refs/tags/") ||
+          extra !== undefined
+        )
+          throw new Error("Invalid git ls-remote tag");
+        return ref.slice("refs/tags/".length);
+      });
+  } catch (gitError) {
+    // Networks may allow REST but block Git. A partial page set cannot establish currency.
+    const path = repository
+      .match(/^https:\/\/github\.com\/([^/]+\/[^/]+)$/)?.[1]
+      ?.replace(/\.git$/, "");
+    if (!path) throw gitError;
+    const tags: string[] = [];
+    const signal = AbortSignal.timeout(20_000);
+    for (let page = 1; ; page++) {
+      const response = await fetch(
+        `https://api.github.com/repos/${path}/tags?per_page=100&page=${page}`,
+        { signal }
+      );
+      // The anonymous quota is shared by the host. Let gh handle credentials
+      // and pagination, discarding the partial anonymous snapshot on retry.
+      if ((response.status === 403 || response.status === 429) && Bun.which("gh")) {
+        const output = await readRemote(
+          [
+            "gh",
+            "api",
+            "--hostname",
+            "github.com",
+            "--paginate",
+            "--slurp",
+            `repos/${path}/tags?per_page=100`,
+          ],
+          signal
+        );
+        return GitHubTags.array()
+          .assert(JSON.parse(output))
+          .flatMap((chunk) => chunk.map((tag) => tag.name));
       }
+      if (!response.ok)
+        throw new Error(`${gitError}. GitHub tags page ${page}: HTTP ${response.status}`);
+      for (const tag of GitHubTags.assert(await response.json())) tags.push(tag.name);
+      if (!response.headers.get("link")?.includes('rel="next"')) return tags;
+      signal.throwIfAborted();
     }
-
-    return {
-      latest: data.tag_name,
-      url: data.html_url,
-      usedTagsFallback: false,
-      fallbackSource: null,
-    };
-  } catch (err) {
-    const tagsFallback = await fallbackToComparableTags();
-    if (tagsFallback.latest !== null) {
-      return {
-        latest: tagsFallback.latest,
-        url: tagsFallback.url,
-        usedTagsFallback: true,
-        fallbackSource: tagsFallback.fallbackSource,
-      };
-    }
-    console.error(`${colors.red}Error fetching ${repoPath}:${colors.reset}`, err);
-    return { latest: null, url: null, usedTagsFallback: false, fallbackSource: null };
   }
 }
 
-async function checkExtensionUpdates(
-  entry: Pick<ManifestEntry, "name" | "source" | "enabled" | "nix">
-): Promise<UpdateInfo | null> {
-  const { name, source } = entry;
-  // An unshipped entry kept building (nix.buildUnshipped) is updated like a shipped one: its build runs every round,
-  // and letting it fall behind defeats keeping it ready to ship. So its update counts as work (exit 1).
-  const enabled = (entry.enabled ?? true) || entry.nix?.buildUnshipped === true;
+function unavailable(name: string, current: string, source: string, reason: string): UpdateInfo {
+  return {
+    name,
+    current,
+    source,
+    sourceType: "git",
+    enabled: true,
+    latest: null,
+    updateAvailable: false,
+    releaseUrl: null,
+    notes: `Could not check: ${reason}`,
+  };
+}
 
-  // Skip built-in extensions
-  if (source.type === "builtin") {
-    return null;
-  }
-
-  // Handle git-ref (commit-based) extensions
-  if (source.type === "git-ref") {
-    const { head, error } = await checkGitRefHead(source.repository);
-    const updateAvailable = head !== null ? !refsPointToSameCommit(source.ref, head) : false;
-    const notes =
-      head === null
-        ? `Could not resolve remote HEAD${error ? `: ${error}` : ""}`
-        : updateAvailable
-          ? "Update available: remote HEAD differs from pinned commit"
-          : "Pinned commit matches remote HEAD";
-
-    return {
-      name,
-      current: source.ref,
-      latest: head,
-      updateAvailable,
-      source: source.repository,
-      sourceType: "git-ref",
-      releaseUrl: null,
-      notes,
-      enabled,
-    };
-  }
-
-  // Handle git-tag extensions
-  if (source.type === "git") {
-    const { latest, url, usedTagsFallback, fallbackSource } = await checkGitHubRelease(
-      source.repository,
-      source.tag,
-      source.pgMajorTags ? Number.parseInt(MANIFEST_METADATA.pgVersion, 10) : undefined
-    );
-
-    if (latest === null) {
+async function checkGit(
+  name: string,
+  source: Exclude<SourceSpec, { type: "builtin" }>,
+  enabled = true
+): Promise<UpdateInfo> {
+  const { repository } = source;
+  const current = source.type === "git" ? source.tag : source.ref;
+  const base = { name, current, source: repository, sourceType: source.type, enabled };
+  try {
+    if (source.type === "git-ref") {
+      const latest = parseLsRemoteHeadOutput(
+        await readRemote(["git", "ls-remote", repository, "HEAD"], AbortSignal.timeout(20_000))
+      );
+      if (!latest) throw new Error("Missing or invalid remote HEAD");
+      const updateAvailable = !refsPointToSameCommit(current, latest);
       return {
-        name,
-        current: source.tag,
-        latest: null,
-        updateAvailable: false,
-        source: source.repository,
-        sourceType: "git",
+        ...base,
+        latest,
+        updateAvailable,
         releaseUrl: null,
-        notes: "Could not fetch latest release from GitHub",
-        enabled,
+        notes: updateAvailable
+          ? "Remote HEAD differs from pinned commit"
+          : "Pinned commit matches remote HEAD",
       };
     }
-
-    const comparison = compareTagVersions(source.tag, latest);
-    const updateAvailable = comparison !== null ? comparison > 0 : latest !== source.tag;
-    let notes = updateAvailable ? "Update available!" : "Up to date";
-
-    if (!canUseCandidateTag(source.tag, latest) && latest !== source.tag) {
-      notes = "Latest discovered tag is pre-release; current pin is stable";
-    } else if (comparison !== null && comparison < 0) {
-      notes = "Latest discovered tag is older than current pin";
-    } else if (comparison === null && latest !== source.tag) {
-      notes = "Latest tag family differs from current pin - manual review needed";
-    } else if (comparison === 0 && latest !== source.tag) {
-      notes = "Equivalent version via alternate tag format";
-    }
-
-    if (usedTagsFallback && !updateAvailable) {
-      const fallbackLabel =
-        fallbackSource === "git-ls-remote" ? "git ls-remote tags" : "GitHub tags API";
-      notes = `${notes}; resolved using ${fallbackLabel}`;
-    }
-
+    const latest = latestCompatibleTag(current, await gitTags(repository), {
+      pgMajor: source.pgMajorTags ? Number.parseInt(MANIFEST_METADATA.pgVersion, 10) : undefined,
+    });
+    if (!latest) throw new Error(`No compatible tags for ${current}`);
+    const order = compareTagVersions(current, latest)!;
     return {
-      name,
-      current: source.tag,
+      ...base,
       latest,
-      updateAvailable,
-      source: source.repository,
-      sourceType: "git",
-      releaseUrl: url,
-      notes,
-      enabled,
+      updateAvailable: order > 0,
+      releaseUrl: `${repository.replace(/\.git$/, "")}/releases/tag/${latest}`,
+      notes:
+        order > 0
+          ? "New compatible tag"
+          : order < 0
+            ? "Latest compatible tag is older than the pin"
+            : "Up to date",
     };
+  } catch (error) {
+    return { ...unavailable(name, current, repository, String(error)), ...base };
   }
-
-  return null;
 }
 
 /**
@@ -528,9 +327,8 @@ async function checkExtensionUpdates(
  * files that pin it, so nothing else would ever report one as outdated; each is checked like an extension against
  * the GitHub repository whose release tags name its versions. Docker image names do not say which repository that
  * is, hence this table. Wrapper releases can lag published images: `tags` selects the registry in that case.
- * An image missing from it is reported as "could not check", never skipped. `tagPrefix` is
- * what the repository puts before the image tag: Grafana tags images 13.2.3 but releases v13.2.3, and comparing
- * the bare form picks up Grafana's old unprefixed tags instead.
+ * An image missing from it is reported as "could not check", never skipped. Use registry tags when a release has
+ * several image variants. The pinned tag's shape keeps the check on the selected variant.
  */
 /**
  * How to find each pinned image's upstream releases. `branch` and `base` cover a pin on upstream's own unreleased build
@@ -541,29 +339,62 @@ async function checkExtensionUpdates(
  */
 const IMAGE_SOURCES: Record<
   string,
-  { repository: string; tagPrefix?: string; tags?: "registry"; branch?: string; base?: string }
+  { repository: string; tags?: "registry"; branch?: { tag: string; base: string } }
 > = {
   // Local Nix: its tag must equal CI's (the nix_version in install-nix-action's install-nix.sh), see /update.
   "nixos/nix": { repository: "https://github.com/NixOS/nix", tags: "registry" },
   "oven/bun": { repository: "https://github.com/oven-sh/bun", tags: "registry" },
-  // CloudNativePG rebuilds each PgBouncer release on patched Debian about weekly, as a new timestamped tag
-  // (1.26.1-<UTC stamp>-trixie): only the registry's tags show those rebuilds, the GitHub releases do not.
-  "cloudnative-pg/pgbouncer": {
-    repository: "https://github.com/cloudnative-pg/pgbouncer-containers",
+  // Follow published versions and base rebuilds under the same PgBouncer tag.
+  "icoretech/pgbouncer-docker": {
+    repository: "https://github.com/icoretech/pgbouncer-docker",
     tags: "registry",
   },
   // v0.12.1's Go dependencies carry fixable HIGH CVEs; master differs from it only in dependency and Go bumps.
   "prometheuscommunity/pgbouncer-exporter": {
     repository: "https://github.com/prometheus-community/pgbouncer_exporter",
-    branch: "master",
-    base: "v0.12.1",
+    branch: { tag: "master", base: "v0.12.1" },
   },
   "prometheuscommunity/postgres-exporter": {
     repository: "https://github.com/prometheus-community/postgres_exporter",
   },
   "prom/prometheus": { repository: "https://github.com/prometheus/prometheus" },
-  "grafana/grafana": { repository: "https://github.com/grafana/grafana", tagPrefix: "v" },
+  "grafana/grafana": { repository: "https://github.com/grafana/grafana", tags: "registry" },
 };
+
+// A newer release takes priority. For a current tag, compare what Docker actually pulls.
+export function withImageDigest(row: UpdateInfo, ref: string, digest: string): UpdateInfo {
+  if (row.updateAvailable || row.latest === null) return row;
+  const [tag, pinned] = ref.split("@");
+  if (!/^sha256:[a-f0-9]{64}$/.test(digest))
+    return {
+      ...row,
+      latest: null,
+      notes: `Could not resolve the index digest for ${tag}: ${digest || "empty result"}`,
+    };
+  if (digest === pinned) return row;
+  return {
+    ...row,
+    current: ref,
+    latest: `${tag}@${digest}`,
+    updateAvailable: true,
+    notes: "Review and scan the registry build before pinning its digest",
+  };
+}
+
+async function checkImagePin(row: UpdateInfo, ref: string, files: string[]): Promise<UpdateInfo> {
+  if (!row.updateAvailable && row.latest !== null) {
+    // Supplying the digest here would inspect the old build even after a tag moves.
+    const result = await inspectDigest(ref.split("@")[0]!);
+    row = withImageDigest(
+      row,
+      ref,
+      result.exitCode === 0
+        ? result.text().trim()
+        : `inspect exited ${result.exitCode}: ${result.stderr.toString().trim()}`
+    );
+  }
+  return { ...row, files, notes: `${row.notes} (pinned in ${files.join(", ")})` };
+}
 
 const RegistryTagList = type({ tags: "string[] | null" });
 const RegistryToken = type({ "token?": "string", "access_token?": "string" });
@@ -610,7 +441,10 @@ async function registryTags(host: string, repo: string): Promise<string[] | stri
       // Distribution-spec pagination: a Link header names the next page, relative to the registry.
       const next = /<([^>]+)>;\s*rel="next"/.exec(response.headers.get("link") ?? "")?.[1];
       if (next === undefined) return tags;
-      url = new URL(next, `https://${api}`).href;
+      const target = new URL(next, url);
+      // The token belongs to this registry. Never forward it to a pagination target elsewhere.
+      if (target.origin !== `https://${api}`) return "registry changed origin during pagination";
+      url = target.href;
     }
     return "registry exceeded 20 pages of tags; inspect the catalog before raising the bound";
   } catch (error) {
@@ -633,26 +467,16 @@ async function checkRegistryImage(
     sourceType: "git" as const,
     enabled: true,
   };
-  const unavailable = (reason: string): UpdateInfo => ({
-    ...base,
-    latest: null,
-    updateAvailable: false,
-    releaseUrl: null,
-    notes: `Could not check published image tags: ${reason}`,
-  });
   const tags = await registryTags(host, repo);
-  if (typeof tags === "string") return unavailable(tags);
-  let latest: string | null = null;
-  for (const name of tags) {
-    if (
-      !hasSameTagShape(current, name) ||
-      !canUseCandidateTag(current, name) ||
-      compareTagVersions(current, name) === null
-    )
-      continue;
-    if (latest === null || (compareTagVersions(latest, name) ?? 0) > 0) latest = name;
-  }
-  if (latest === null) return unavailable(`no tags comparable with ${current}`);
+  const latest =
+    typeof tags === "string" ? null : latestCompatibleTag(current, tags, { registry: true });
+  if (!latest)
+    return unavailable(
+      repo,
+      current,
+      base.source,
+      typeof tags === "string" ? tags : `No published tags comparable with ${current}`
+    );
   return {
     ...base,
     latest,
@@ -662,7 +486,11 @@ async function checkRegistryImage(
   };
 }
 
-function printTable(updates: UpdateInfo[]) {
+function printTable({
+  rows: updates,
+  due: withUpdates,
+  failed: errors,
+}: ReturnType<typeof summarizeUpdates>) {
   console.log("");
   console.log("============================================================");
   console.log("  Extension Update Check Results");
@@ -670,19 +498,11 @@ function printTable(updates: UpdateInfo[]) {
   console.log("");
 
   // Group by update status
-  const withUpdates = updates.filter((u) => u.updateAvailable && u.enabled);
   const gitRefs = updates.filter((u) => u.sourceType === "git-ref");
   const upToDate = updates.filter(
     (u) => u.sourceType === "git" && !u.updateAvailable && u.latest !== null && u.enabled
   );
   const disabled = updates.filter((u) => !u.enabled);
-  const errors = updates.filter(
-    (u) =>
-      (u.sourceType === "git" || u.sourceType === "git-ref") &&
-      u.latest === null &&
-      u.notes.startsWith("Could not")
-  );
-
   if (withUpdates.length > 0) {
     console.log(`${colors.yellow}📦 Updates Available (${withUpdates.length}):${colors.reset}`);
     console.log("");
@@ -761,7 +581,7 @@ function printTable(updates: UpdateInfo[]) {
     console.log(`  4. Test and commit changes`);
     console.log("");
   } else if (errors.length === 0) {
-    console.log(`${colors.green}All extensions are up to date!${colors.reset}`);
+    console.log(`${colors.green}No updates due for enabled entries.${colors.reset}`);
     console.log("");
   } else {
     console.log(
@@ -770,130 +590,91 @@ function printTable(updates: UpdateInfo[]) {
   }
 }
 
-async function main() {
-  const args = parseArgs();
-
-  // Progress goes to stderr so stdout carries only the report: with --format=json, stdout must
-  // be a bare JSON array that jq and the weekly workflow can parse.
-  console.error(
-    `${colors.blue}ℹ️  Checking ${MANIFEST_ENTRIES.length} extensions for updates...${colors.reset}`
-  );
-  console.error("");
-
-  const results: UpdateInfo[] = [];
-
-  for (const entry of MANIFEST_ENTRIES) {
-    const update = await checkExtensionUpdates(entry);
-    if (update) {
-      results.push(update);
-    }
-  }
-
-  const tracked = (await Bun.$`git ls-files`.quiet().text()).split("\n").filter(Boolean);
-  for (const image of await pinnedImages(tracked)) {
-    const upstream = IMAGE_SOURCES[image.repo];
-    const pinnedIn = `pinned in ${image.files.join(", ")}`;
-    if (image.tag === "") {
-      results.push({
-        name: image.repo,
-        current: "(no tag)",
-        latest: null,
-        updateAvailable: false,
-        source: image.repo,
-        sourceType: "git",
-        releaseUrl: null,
-        notes: `Could not check: image reference has no tag; write it as repo:tag@sha256:… (${pinnedIn})`,
-        enabled: true,
-        files: image.files,
-      });
-      continue;
-    }
-    if (!upstream) {
-      results.push({
-        name: image.repo,
-        current: image.tag,
-        latest: null,
-        updateAvailable: false,
-        source: image.repo,
-        sourceType: "git",
-        releaseUrl: null,
-        notes: `Could not check: no upstream repository for this image; add it to IMAGE_SOURCES in scripts/extensions/check-updates.ts (${pinnedIn})`,
-        enabled: true,
-        files: image.files,
-      });
-      continue;
-    }
-    if (upstream.tags === "registry") {
-      const update = await checkRegistryImage(
-        image.host,
-        image.repo,
-        image.tag,
-        upstream.repository
-      );
-      results.push({ ...update, files: image.files, notes: `${update.notes} (${pinnedIn})` });
-      continue;
-    }
-    const prefix = upstream.tagPrefix ?? "";
-    const onBranch = upstream.branch !== undefined && image.tag === upstream.branch;
-    if (onBranch && upstream.base === undefined)
+async function checkImage({ repo, host, tag, ref, files }: PinnedImage): Promise<UpdateInfo> {
+  const upstream = IMAGE_SOURCES[repo];
+  try {
+    if (!tag) throw new Error("Write the image as repo:tag@sha256:…");
+    if (!upstream)
       throw new Error(
-        `IMAGE_SOURCES["${image.repo}"]: a branch pin needs base (the release it is newer than)`
+        "Add the upstream repository to IMAGE_SOURCES in scripts/extensions/check-updates.ts"
       );
-    const compared = onBranch ? upstream.base! : `${prefix}${image.tag}`;
-    const update = await checkExtensionUpdates({
-      name: image.repo,
-      source: { type: "git", repository: upstream.repository, tag: compared },
-      enabled: true,
-    });
-    if (update)
-      results.push({
-        ...update,
-        current: onBranch ? `${image.tag} (after ${upstream.base})` : image.tag,
-        files: image.files,
-        notes: `${update.notes} (${pinnedIn})`,
-      });
-  }
-
-  // The checkers come from flake.nix (scripts/nix/tools.ts), so their versions follow nixpkgs, which can trail an
-  // upstream release; an outdated row means bump nixpkgs or override the output in flake.nix.
-  const versions = await toolVersions();
-  for (const tool of TOOL_NAMES) {
-    const { repository, tagPrefix } = TOOLS[tool];
-    if (typeof versions === "string") {
-      results.push({
-        name: tool,
-        current: "(unknown)",
-        latest: null,
-        updateAvailable: false,
-        source: "flake.nix",
-        sourceType: "git",
-        releaseUrl: null,
-        notes: `Could not read the flake's tool versions: ${versions}`,
-        enabled: true,
-      });
-      continue;
+    // A branch build supersedes its base release until a newer release is published.
+    const base = upstream.branch?.tag === tag ? upstream.branch.base : undefined;
+    const row =
+      upstream.tags === "registry"
+        ? await checkRegistryImage(host, repo, tag, upstream.repository)
+        : await checkGit(repo, { type: "git", repository: upstream.repository, tag: base ?? tag });
+    if (base) {
+      row.current = tag;
+      if (row.latest === base) row.latest = tag;
+      row.notes += ` (branch after ${base})`;
     }
-    const update = await checkExtensionUpdates({
-      name: tool,
-      source: { type: "git", repository, tag: `${tagPrefix}${versions[tool]}` },
-      enabled: true,
+    return await checkImagePin(row, ref, files);
+  } catch (error) {
+    return {
+      ...unavailable(repo, tag || "(no tag)", repo, `${error} (pinned in ${files.join(", ")})`),
+      files,
+    };
+  }
+}
+
+export async function collectUpdates(): Promise<UpdateInfo[]> {
+  // Start independent inventories together. A failed flake evaluation affects
+  // only the tools, while a failed file inventory leaves the image set unknown.
+  const versions = toolVersions().catch((error: unknown) => String(error));
+  const images = await pinnedImages(await workingTreeTrackedFiles());
+  if (!images.length) throw new Error("No pinned images found. Check the tracked image inventory.");
+  const jobs: (() => Promise<UpdateInfo>)[] = [];
+  for (const { name, source, enabled, nix } of MANIFEST_ENTRIES) {
+    // An unshipped entry that still builds needs updates just like a shipped one.
+    if (source.type !== "builtin")
+      jobs.push(() => checkGit(name, source, enabled !== false || nix?.buildUnshipped === true));
+  }
+  for (const image of images) jobs.push(() => checkImage(image));
+  for (const tool of TOOL_NAMES) {
+    jobs.push(async () => {
+      const pins = await versions;
+      if (typeof pins === "string") return unavailable(tool, "(unknown)", "flake.nix", pins);
+      const { repository, tagPrefix } = TOOLS[tool];
+      const row = await checkGit(tool, { type: "git", repository, tag: tagPrefix + pins[tool] });
+      return { ...row, current: pins[tool], notes: `${row.notes} (flake.nix)` };
     });
-    if (update)
-      results.push({ ...update, current: versions[tool], notes: `${update.notes} (flake.nix)` });
   }
 
-  if (args.format === "json") {
-    console.log(JSON.stringify(results, null, 2));
+  // Bound simultaneous Git and Docker children as in registry retention. Assign
+  // slots before awaiting so slow sources cannot reorder or drop report rows.
+  const results: UpdateInfo[] = [];
+  const pending = jobs.entries();
+  console.error(`Checking ${jobs.length} extension, image and tool pins...`);
+  await Promise.all(
+    Array.from({ length: Math.min(4, jobs.length) }, async () => {
+      for (const [index, check] of pending) {
+        const row = await check();
+        results[index] = row;
+        if (row.latest === null || (row.enabled && row.updateAvailable))
+          console.error(`${row.name}: ${row.latest ?? row.notes}`);
+      }
+    })
+  );
+  return results;
+}
+
+async function main() {
+  const [format = "--format=table", ...rest] = Bun.argv.slice(2);
+  if (rest.length || (format !== "--format=table" && format !== "--format=json"))
+    throw new Error("Usage: bun scripts/extensions/check-updates.ts [--format=json|table]");
+  const report = summarizeUpdates(await collectUpdates());
+  if (format === "--format=json") {
+    console.log(JSON.stringify(report.rows, null, 2));
   } else {
-    printTable(results);
+    printTable(report);
   }
-
-  // Exit with 1 if any enabled extensions have updates
-  if (results.some((r) => r.latest === null && r.notes.startsWith("Could not"))) process.exit(2);
-  const hasUpdates = results.some((r) => r.updateAvailable && r.enabled);
-  process.exit(hasUpdates ? 1 : 0);
+  process.exitCode = report.exitCode;
 }
 
 if (import.meta.main) {
-  await main();
+  await main().catch((error: unknown) => {
+    console.error(error);
+    process.exitCode = 2;
+  });
 }

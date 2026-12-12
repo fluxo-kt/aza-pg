@@ -16,7 +16,7 @@ TARGET_DB="${POSTGRES_DB:-postgres}"
 # Check if pg_cron is in shared_preload_libraries
 PRELOAD_LIBS=$(psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$TARGET_DB" -tAc "SHOW shared_preload_libraries;")
 
-if echo "$PRELOAD_LIBS" | grep -qw "pg_cron"; then
+if grep -qw "pg_cron" <<<"$PRELOAD_LIBS"; then
     echo "[01b-pg_cron] pg_cron is preloaded, creating extension in database: $TARGET_DB"
 
     psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$TARGET_DB" <<-EOSQL

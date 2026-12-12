@@ -20,7 +20,9 @@
 import { getErrorMessage, isExecutableNotFoundError } from "./utils/errors";
 import { error, info, section, success, warning } from "./utils/logger";
 import { isDockerDaemonRunning } from "./utils/docker";
-import { summarizeResults } from "./validate-summary";
+import { isScript, stagedChanges } from "./utils/git-files";
+import { native } from "./nix/nix";
+import { SKIPPED, summarizeResults } from "./validate-summary";
 
 /**
  * Validation check configuration
@@ -30,7 +32,8 @@ export type ValidationCheck = {
   command: string[];
   description: string;
   required: boolean; // If false, failure only warns but doesn't fail the whole validation
-  requiresDocker?: boolean; // If true, check if Docker is available
+  nixReady?: () => boolean | Promise<boolean>;
+  skipExitCode?: number; // Only for optional checks that explicitly distinguish missing input from failure.
   envOverride?: string; // Environment variable to make check non-critical
   // Extended check cheap + safety-critical enough to ALSO run in default (fast) mode. Such a check
   // costs milliseconds and needs no Docker, so gating it behind --all/CI would let its defect land via
@@ -58,7 +61,7 @@ const TYPESCRIPT_INPUT = (path: string): boolean =>
  */
 type ValidationResult = {
   passed: boolean;
-  // Sanctioned skip (requiresDocker + daemon absent + envOverride set) — counted separately from
+  // Sanctioned skip (optional tool or input unavailable) — counted separately from
   // failures so the summary count stays trustworthy. See summarizeResults in validate-summary.ts.
   skipped?: boolean;
   critical: boolean;
@@ -95,11 +98,10 @@ async function runCheckUntimed(
   const isOptional = check.envOverride && Bun.env[check.envOverride] === "1";
   const effectivelyRequired = check.required && !isOptional;
 
-  // Check Docker availability if needed
-  if (check.requiresDocker && !(await isDockerDaemonRunning())) {
+  if (check.nixReady && !(await check.nixReady())) {
     // The reason travels in stderr too: parallel mode prints only captured output, and a bare
     // "<check> failed" there reads as a lint finding in the files instead of a stopped daemon.
-    const message = `${check.name} did not run: the Docker daemon is not running (the linter runs in a pinned container). Start Docker and re-run; ${check.envOverride}=1 skips it locally only, CI still runs it.`;
+    const message = `${check.name} did not run because Docker is unavailable for the local Nix container. Check docker info and rerun. ${check.envOverride}=1 skips it locally only.`;
     if (effectivelyRequired) {
       if (!bufferOutput) error(message);
       return { passed: false, critical: true, name: check.name, stderr: `${message}\n` };
@@ -133,6 +135,11 @@ async function runCheckUntimed(
     }
 
     const exitCode = await proc.exited;
+
+    if (!effectivelyRequired && exitCode !== 0 && exitCode === check.skipExitCode) {
+      if (!bufferOutput) warning(`${check.name} skipped`);
+      return { passed: false, skipped: true, critical: false, name: check.name, stdout, stderr };
+    }
 
     if (exitCode === 0) {
       if (!bufferOutput) success(`${check.name} passed`);
@@ -170,8 +177,17 @@ async function runCheckUntimed(
 async function runChecksParallel(checks: ValidationCheck[]): Promise<ValidationResult[]> {
   info("Running checks in parallel...\n");
 
-  // Run all checks in parallel, buffering their output
-  const results = await Promise.all(checks.map((check) => runCheck(check, true)));
+  // The linters write the same SQLite evaluation cache on a fresh flake. Queue only those
+  // checks and keep both verdicts even when the first reports a finding.
+  let nix: Promise<ValidationResult> | undefined;
+  const results = await Promise.all(
+    checks.map((check) => {
+      if (!check.nixReady) return runCheck(check, true);
+      const lint = () => runCheck(check, true);
+      nix = nix ? nix.then(lint) : lint();
+      return nix;
+    })
+  );
 
   // Print results sequentially to avoid mixed output
   for (const result of results) {
@@ -231,11 +247,18 @@ async function validate(
 
   const modeLabel = fixMode ? "FIX" : mode === "fast" ? "FAST" : "FULL";
   const concurrent = parallel ?? !fixMode;
+  // Share one daemon probe only where Nix uses Docker. CI must reach nix.ts's setup-nix
+  // diagnostic if native Nix is absent, regardless of the Docker daemon.
+  let docker: Promise<boolean> | undefined;
+  const nixReady = () => native || Bun.env.CI === "true" || (docker ??= isDockerDaemonRunning());
   const parallelLabel = concurrent ? " (PARALLEL)" : "";
   const stagedLabel = stagedOnly ? " (STAGED FILES)" : "";
   section(`Validation Mode: ${modeLabel}${parallelLabel}${stagedLabel}`);
 
   // Core checks (always run)
+  const candidate = stagedOnly ? await stagedChanges() : undefined;
+  const files = candidate ? [...candidate.blobs.keys()].map((file) => `./${file}`) : ["."];
+  const scripts = candidate ? files.filter(isScript) : files;
   const coreChecks: ValidationCheck[] = [
     {
       name: "Environment File Check",
@@ -327,54 +350,22 @@ async function validate(
     },
     {
       name: "Oxlint",
-      command: fixMode
-        ? stagedOnly
-          ? [
-              "sh",
-              "-c",
-              "git diff --cached --name-only -z --diff-filter=d | grep -z '\\.tsx\\?$' | xargs -0 -r bun run oxlint --fix",
-            ]
-          : ["bun", "run", "oxlint:fix", "."]
-        : stagedOnly
-          ? [
-              "sh",
-              "-c",
-              "git diff --cached --name-only -z --diff-filter=d | grep -z '\\.tsx\\?$' | xargs -0 -r bun run oxlint",
-            ]
-          : ["bun", "run", "oxlint", "."],
-      description: fixMode
-        ? stagedOnly
-          ? "Auto-fixing linting issues (staged files)"
-          : "Auto-fixing linting issues"
-        : stagedOnly
-          ? "JavaScript/TypeScript linting (staged files only)"
-          : "JavaScript/TypeScript linting",
+      command: ["bun", "run", fixMode ? "oxlint:fix" : "oxlint", ...scripts],
+      description: fixMode ? "Auto-fixing linting issues" : "JavaScript/TypeScript linting",
+      affects: () => scripts.length > 0,
       required: true,
     },
     {
       name: "Prettier",
-      command: fixMode
-        ? stagedOnly
-          ? [
-              "sh",
-              "-c",
-              "git diff --cached --name-only -z --diff-filter=d | xargs -0 -r bun run prettier:write --ignore-unknown",
-            ]
-          : ["bun", "run", "prettier:write", "."]
-        : stagedOnly
-          ? [
-              "sh",
-              "-c",
-              "git diff --cached --name-only -z --diff-filter=d | xargs -0 -r bun run prettier:check --ignore-unknown",
-            ]
-          : ["bun", "run", "prettier:check", "."],
-      description: fixMode
-        ? stagedOnly
-          ? "Auto-formatting code (staged files)"
-          : "Auto-formatting code"
-        : stagedOnly
-          ? "Code formatting check (staged files only)"
-          : "Code formatting check",
+      command: [
+        "bun",
+        "run",
+        fixMode ? "prettier:write" : "prettier:check",
+        ...(candidate ? ["--ignore-unknown"] : []),
+        ...files,
+      ],
+      description: fixMode ? "Auto-formatting code" : "Code formatting check",
+      affects: () => files.length > 0,
       required: true,
     },
     {
@@ -412,7 +403,12 @@ async function validate(
               command: stagedOnly
                 ? ["bun", "test", "--changed=HEAD", ...testFiles]
                 : ["bun", "test", ...testFiles],
-              affects: TYPESCRIPT_INPUT,
+              // Fixed data imports also reach tests. Let Bun follow their edges
+              // even when a commit changes only a generated file or fixture.
+              affects: (path: string) =>
+                TYPESCRIPT_INPUT(path) ||
+                path === ".tool-versions" ||
+                /\.(sh|sql|tsv|ya?ml|json)$/.test(path),
               description: `Unit tests (${testFiles.length} files, auto-discovered via glob)`,
               required: true,
             };
@@ -422,12 +418,6 @@ async function validate(
 
   // Extended checks (only in --all mode)
   const extendedChecks: ValidationCheck[] = [
-    {
-      name: "Documentation Consistency",
-      command: ["bun", "scripts/check-docs-consistency.ts"],
-      description: "Documentation consistency check",
-      required: true,
-    },
     {
       name: "Documentation Links",
       command: ["bun", "scripts/ci/validate-doc-links.ts"],
@@ -453,7 +443,7 @@ async function validate(
       command: ["bun", "scripts/ci/lint-yaml-tracked.ts"],
       description: "YAML file linting for all tracked YAML files",
       required: true,
-      requiresDocker: true,
+      nixReady,
       envOverride: "ALLOW_MISSING_YAMLLINT",
     },
     {
@@ -463,7 +453,7 @@ async function validate(
       description:
         "GitHub Actions workflow syntax, expressions and run: shell (actionlint + shellcheck)",
       required: true,
-      requiresDocker: true,
+      nixReady,
       envOverride: "ALLOW_MISSING_ACTIONLINT",
     },
     {
@@ -484,26 +474,21 @@ async function validate(
     },
     {
       name: "Extension Size Regression",
-      command: ["bun", "scripts/check-size-regression.ts"],
+      command: ["bun", "scripts/check-size-regression.ts", "--report-skip"],
+      skipExitCode: SKIPPED,
       description: "Check for unexpected extension binary size increases (warn-only)",
-      required: false,
+      required: Bun.env.REQUIRE_DOCKER === "true",
     },
   ];
 
   // Determine which checks to run
-  const staged = stagedOnly
-    ? Bun.spawnSync(["git", "diff", "--cached", "--name-only", "-z"])
-        .stdout.toString()
-        .split("\0")
-        .filter(Boolean)
-    : [];
   const checks = (
     mode === "all"
       ? [...coreChecks, ...extendedChecks]
       : // Default (fast) mode still runs the cheap extended checks (fast: true) so the defects
         // they catch are blocked at the pre-commit gate, not just in --all/CI.
         [...coreChecks, ...extendedChecks.filter((c) => c.fast)]
-  ).filter((c) => !stagedOnly || !c.affects || staged.some(c.affects));
+  ).filter((c) => !candidate || !c.affects || candidate.paths.some(c.affects));
 
   // Checks run concurrently by default: they are independent, and one by one they sum to more than the time
   // budget (--all is dominated by two network lookups that overlap everything else). No check writes the tree

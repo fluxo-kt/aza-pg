@@ -1,4 +1,6 @@
 name: Publish Single-Node Image
+# GitHub lists this workflow under the default branch SHA. Expose the triggering attempt for exact lookup.
+run-name: Publish from CI ${{ github.event.workflow_run.id }} attempt ${{ github.event.workflow_run.run_attempt }}
 
 on:
   workflow_run:
@@ -10,8 +12,9 @@ on:
       - release
 
 concurrency:
+  # The testing package is shared. Let the active run finish cleanup before another run writes to it.
   group: publish-single-node
-  cancel-in-progress: true # Cancel any in-progress publish to start fresh
+  cancel-in-progress: false
 
 permissions:
   contents: write # Required for creating GitHub Releases
@@ -30,7 +33,7 @@ env:
   # it. No-op while .bun-osv.json is empty; enforced for every install site by validate-bun-osv.ts.
   BUN_OSV_SHOW_IGNORED: "0"
 
-# timeout-minutes: 4–8x each job's measured run time, builds sized on a full rebuild; reason in ci.yml above jobs:
+# Size builds on a cold rebuild and leave hosted tests the same headroom as CI.
 jobs:
   prep:
     name: Prepare Build Metadata
@@ -43,13 +46,15 @@ jobs:
     outputs:
       pg_version_major: ${{ steps.pg-version.outputs.major }}
       pg_version_full: ${{ steps.pg-version.outputs.full }}
+      needs_migration_image: ${{ steps.pg-version.outputs.needs_migration_image }}
       timestamp: ${{ steps.timestamp.outputs.timestamp }}
       version_tag: ${{ steps.tags.outputs.version_tag }}
       image_tag: ${{ steps.tags.outputs.image_tag }}
-      catalog_total: ${{ steps.catalog.outputs.total }}
-      catalog_enabled: ${{ steps.catalog.outputs.enabled }}
-      catalog_disabled: ${{ steps.catalog.outputs.disabled }}
-      bun_version: ${{ steps.bun-version.outputs.bun-version }}
+      catalog_total: ${{ steps.catalog.outputs.catalog_total }}
+      catalog_enabled: ${{ steps.catalog.outputs.catalog_enabled }}
+      catalog_disabled: ${{ steps.catalog.outputs.catalog_disabled }}
+      catalog_modules: ${{ steps.catalog.outputs.catalog_modules }}
+      catalog_tools: ${{ steps.catalog.outputs.catalog_enabled_tools }}
       testing_image_name: ${{ steps.config.outputs.testing_image_name }}
 
     steps:
@@ -62,70 +67,33 @@ jobs:
         id: config
         run: |
           set -euo pipefail
-          echo "testing_image_name=$(jq -r '.organization + "/" + .testingImageName' .github/workflow-config.json)" >> "$GITHUB_OUTPUT"
+          testing_image_name=$(jq -er '.organization + "/" + .testingImageName' .github/workflow-config.json)
+          # Both sweeps delete package versions, so reject an alias of the publication destination before either can run.
+          shopt -s nocasematch
+          if [[ "$testing_image_name" == "$IMAGE_NAME" ]]; then
+            echo "::error::Testing image target $testing_image_name is the production package. Set testingImageName to the dedicated testing package."
+            exit 1
+          fi
+          echo "testing_image_name=$testing_image_name" >> "$GITHUB_OUTPUT"
 
       - name: Set up Bun and dependencies
-        id: bun-version
         uses: ./.github/actions/setup-bun
 
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-        env:
-          BUN_CONFIG_INSTALL_MINIMUM_RELEASE_AGE: "86400" # 1 day delay for supply chain security
-
-      # Pre-flight cleanup: Remove orphaned testing tags from cancelled workflows.
-      # This protects against the GitHub Actions limitation where `if: always()`
-      # cleanup jobs don't run for cancelled workflows (cancel-in-progress: true).
-      # Deletes any testing-* tags older than 2 hours (current workflow's tag
-      # won't exist yet, so can't accidentally delete it).
-      - name: Cleanup orphaned testing tags from previous runs
-        id: cleanup-orphans
+      # Cancellation can skip the final sweep. Preflight runs before any candidate in this run exists.
+      - name: Sweep leftover testing images
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          echo "::group::Cleanup Orphaned Tags"
-          echo "Cleaning up testing-* tags from cancelled or failed workflows..."
-
-          # Delete testing-* tags older than 2 hours (catches cancelled workflows)
           bun scripts/release/cleanup-testing-images.ts \
             --repository "${{ steps.config.outputs.testing_image_name }}" \
-            --pattern "testing-*" \
-            --older-than 0.083 \
-            --continue-on-error \
-            || echo "::warning::Orphan cleanup failed - continuing anyway"
-
-          echo "::endgroup::"
-
-      - name: Report orphan cleanup
-        if: steps.cleanup-orphans.outcome == 'failure'
-        run: |
-          set -euo pipefail
-          echo "::warning::Pre-flight cleanup encountered errors"
-          echo "This is non-critical - workflow will continue"
-          echo "Orphaned tags may require manual cleanup"
-
-      # validate:all runs actionlint and yamllint, flake outputs (reason in setup-nix).
-      - name: Set up Nix
-        uses: ./.github/actions/setup-nix
-        with:
-          restore-store: "false"
-
-      - name: Validate manifest and full checks
-        run: bun run validate:all
+            --older-than 0 \
+            --continue-on-error
 
       - name: Derive catalog statistics
         id: catalog
-        run: |
-          set -euo pipefail
-          eval "$(bun scripts/derive-catalog-stats.ts --format=shell)"
-          {
-            echo "total=${CATALOG_TOTAL}"
-            echo "enabled=${CATALOG_ENABLED}"
-            echo "disabled=${CATALOG_DISABLED}"
-          } >> "$GITHUB_OUTPUT"
-          echo "Catalog: ${CATALOG_ENABLED} enabled (${CATALOG_ENABLED_EXTENSIONS} ext, ${CATALOG_ENABLED_BUILTINS} builtin, ${CATALOG_ENABLED_TOOLS} tools), ${CATALOG_TOTAL} total, ${CATALOG_DISABLED} disabled"
+        run: bun scripts/derive-catalog-stats.ts --format=github-output
 
       - name: Read the PostgreSQL version
         id: pg-version
@@ -184,6 +152,7 @@ jobs:
           ref: ${{ env.RELEASE_SHA }}
 
       - name: Set up Bun and dependencies
+        id: bun
         uses: ./.github/actions/setup-bun
 
       - name: Set up Nix
@@ -240,15 +209,31 @@ jobs:
         with:
           name: digests-${{ matrix.artifact }}
           path: ${{ runner.temp }}/digests/*
+          overwrite: true
           if-no-files-found: error
           retention-days: 1
 
-      - name: Set up Bun (for cache monitoring)
-        if: always()
-        uses: ./.github/actions/setup-bun
+      # The features job needs the migration variant when the candidate omits it.
+      - name: Pack the migration test image
+        if: matrix.artifact == 'linux-amd64' && needs.prep.outputs.needs_migration_image == 'true'
+        run: |
+          set -euo pipefail
+          bun scripts/nix/build-image.ts --major-upgrade --tag aza-pg:publish-migration
+          docker save aza-pg:publish-migration | gzip > "$RUNNER_TEMP/aza-pg-ci-image.tar.gz"
+
+      - name: Upload the migration test image
+        if: matrix.artifact == 'linux-amd64' && needs.prep.outputs.needs_migration_image == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: publish-migration
+          path: ${{ runner.temp }}/aza-pg-ci-image.tar.gz
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Monitor cache usage
-        if: always()
+        if: always() && steps.bun.outcome == 'success'
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -275,11 +260,6 @@ jobs:
 
       - name: Set up Bun and dependencies
         uses: ./.github/actions/setup-bun
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-        env:
-          BUN_CONFIG_INSTALL_MINIMUM_RELEASE_AGE: "86400"
 
       - name: Download digests
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -327,7 +307,7 @@ jobs:
             --tag "${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}:testing-${{ env.RELEASE_SHA }}" \
             --sources "$SOURCES" \
             --title "aza-pg Single-Node PostgreSQL" \
-            --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_enabled }} extensions (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
+            --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_modules }} extensions and ${{ needs.prep.outputs.catalog_tools }} tools (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
             --created "${{ needs.prep.outputs.timestamp }}" \
             --documentation "${{ github.server_url }}/${{ github.repository }}/blob/main/README.md" \
             --licenses "MIT" \
@@ -350,7 +330,7 @@ jobs:
             --exact-platforms \
             --require-annotations \
             --title "aza-pg Single-Node PostgreSQL" \
-            --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_enabled }} extensions (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
+            --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_modules }} extensions and ${{ needs.prep.outputs.catalog_tools }} tools (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
             --created "${{ needs.prep.outputs.timestamp }}" \
             --documentation "${{ github.server_url }}/${{ github.repository }}/blob/main/README.md" \
             --licenses "MIT" \
@@ -365,43 +345,23 @@ jobs:
             --verify-source \
             --expected-digest "${{ steps.merge.outputs.digest }}"
 
-      - name: Verify PostgreSQL version in merged image
+      - name: Verify PostgreSQL version and extension sizes
+        env:
+          # Both checks must read the same artifact that is tested and promoted.
+          POSTGRES_IMAGE: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}@${{ steps.merge.outputs.digest }}
+          EXPECTED_PG_VERSION: ${{ needs.prep.outputs.pg_version_full }}
+          REQUIRE_DOCKER: "true"
         run: |
           set -euo pipefail
-          bun scripts/docker/pull-with-retry.ts \
-            --image "${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}:testing-${{ env.RELEASE_SHA }}" \
-            --max-retries 3
-
-          # Extract PostgreSQL version from built image
-          PG_VERSION_OUTPUT=$(docker run --rm \
-            ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}:testing-${{ env.RELEASE_SHA }} \
-            psql --version)
-          echo "PostgreSQL version output: ${PG_VERSION_OUTPUT}"
-
-          # Parse version
-          ACTUAL_VERSION=$(echo "${PG_VERSION_OUTPUT}" | grep -oP '\d+\.\d+' | head -1)
-
-          # Verify version matches what we used for tagging
-          if [ "${ACTUAL_VERSION}" != "${{ needs.prep.outputs.pg_version_full }}" ]; then
-            echo "❌ ERROR: Version mismatch (expected ${{ needs.prep.outputs.pg_version_full }}, got ${ACTUAL_VERSION})"
+          bun scripts/docker/pull-with-retry.ts --image "$POSTGRES_IMAGE"
+          actual=$(docker run --rm "$POSTGRES_IMAGE" psql --version)
+          expected="psql (PostgreSQL) $EXPECTED_PG_VERSION"
+          if [[ "$actual" != "$expected" && "$actual" != "$expected "* ]]; then
+            echo "::error::Expected '$expected' from $POSTGRES_IMAGE, got '$actual'"
             exit 1
           fi
-
-          echo "✅ Version verified: ${ACTUAL_VERSION} matches tagged version"
-
-      # Post-build validation: Run docker-dependent checks that were skipped in prep job
-      # These checks MUST pass (not skip) in publish workflow - REQUIRE_DOCKER enforces this
-      - name: Run post-build size regression check
-        run: |
-          set -euo pipefail
-          echo "Running extension size regression check on built image..."
+          echo "Verified $actual from $POSTGRES_IMAGE"
           bun scripts/check-size-regression.ts
-        env:
-          # Point to the testing image we just pulled
-          POSTGRES_IMAGE: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}:testing-${{ env.RELEASE_SHA }}
-          # REQUIRE_DOCKER=true makes this check FAIL instead of skip if Docker/image unavailable
-          # This ensures size regression checks actually run in the publish workflow
-          REQUIRE_DOCKER: "true"
 
   # ==========================================================================
   # TEST GATE - every routine suite group of scripts/test-all.ts runs against the multi-arch testing image (amd64; extensions also on arm64)
@@ -418,19 +378,19 @@ jobs:
       matrix:
         include:
           - group: extensions
-            timeout: 6
+            timeout: 10
           - group: security
             timeout: 5
           - group: stacks
             timeout: 7
           - group: features
-            timeout: 6
+            timeout: 20
           - group: regression
-            timeout: 5
+            timeout: 6
           # The arm64 image is built natively but otherwise never started before release; the extensions
           # group loads every extension and library, so it catches arm-only build or runtime breakage.
           - group: extensions
-            timeout: 6
+            timeout: 10
             runner: ubuntu-24.04-arm
 
     steps:
@@ -446,10 +406,21 @@ jobs:
           ghcr-token: ${{ secrets.GITHUB_TOKEN }}
           image-source: registry
           image-name: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}:testing-${{ env.RELEASE_SHA }}
-          registry-image: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}:testing-${{ env.RELEASE_SHA }}
+          registry-image: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}@${{ needs.merge.outputs.image_digest }}
+
+      - name: Load the migration test image
+        if: matrix.group == 'features' && needs.prep.outputs.needs_migration_image == 'true'
+        uses: ./.github/actions/load-test-image
+        with:
+          source: artifact
+          artifact-name: publish-migration
+          artifact-path: ${{ runner.temp }}
+          expected-revision: ${{ env.RELEASE_SHA }}
+          image-name: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}:testing-${{ env.RELEASE_SHA }}-major-upgrade
 
       - name: Run ${{ matrix.group }} suites
         env:
+          TEST_JOB_TIMEOUT_MINUTES: ${{ matrix.timeout }}
           TEST_IMAGE: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}:testing-${{ env.RELEASE_SHA }}
         run: bun scripts/test-all.ts --group "${{ matrix.group }}" --image "$TEST_IMAGE"
 
@@ -490,27 +461,29 @@ jobs:
           echo "✅ All test groups passed - image ready for production"
 
   scan:
-    name: Security Scanning
-    runs-on: ubuntu-26.04
-    needs: [prep, merge, test-complete]
+    name: Security Scanning (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    # Tests and scanners read the same immutable index. Promotion waits for both verdicts.
+    needs: [prep, merge]
     timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     env:
       # Registry-relative: a job's env cannot read the env context; steps prefix the workflow's $REGISTRY.
       SCAN_REF: "${{ needs.prep.outputs.testing_image_name }}@${{ needs.merge.outputs.image_digest }}"
+      SCAN_ARCH: ${{ matrix.arch }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.RELEASE_SHA }}
-
-      - name: Validate merge digest
-        run: |
-          set -euo pipefail
-          if [ -z "${{ needs.merge.outputs.image_digest }}" ]; then
-            echo "ERROR: Merge job did not provide valid digest"
-            exit 1
-          fi
 
       - name: Log in to GitHub Container Registry
         uses: ./.github/actions/ghcr-login
@@ -526,25 +499,50 @@ jobs:
         with:
           restore-store: "false"
 
+      # Trivy's version override builds outside cache.nixos.org. Cache the scanner's closure alone.
+      - name: Resolve Trivy derivation
+        id: trivy
+        run: |
+          set -euo pipefail
+          drv=$(nix eval --raw .#trivy.drvPath)
+          echo "derivation=${drv##*/}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Trivy closure
+        uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-trivy-${{ steps.trivy.outputs.derivation }}
+          gc-max-store-size-linux: "0" # Drop all unrooted paths, including build tools.
+
+      - name: Root Trivy for the cache
+        run: nix build .#trivy --out-link "$RUNNER_TEMP/aza-pg-trivy"
+
       # The testing package is private: pulled with the runner's login, Trivy reads it from the daemon and never
       # holds registry credentials (scripts/security/trivy.ts).
       - name: Pull image for scanning
         run: |
           set -euo pipefail
-          docker pull "$REGISTRY/$SCAN_REF"
+          docker pull --platform "linux/$SCAN_ARCH" "$REGISTRY/$SCAN_REF"
+          actual=$(docker image inspect --format '{{.Architecture}}' "$REGISTRY/$SCAN_REF")
+          if [ "$actual" != "$SCAN_ARCH" ]; then
+            echo "::error::Requested linux/$SCAN_ARCH but pulled architecture '$actual' for $SCAN_REF"
+            exit 1
+          fi
           # Dockle rejects the index digest when it opens the platform image from Docker.
           # Tag the image Docker already verified against SCAN_REF so Dockle can scan it locally.
-          docker tag "$REGISTRY/$SCAN_REF" aza-pg-dockle:scan
+          if [ "$SCAN_ARCH" = amd64 ]; then
+            docker tag "$REGISTRY/$SCAN_REF" aza-pg-dockle:scan
+          fi
 
       - name: Cache Trivy vulnerability database
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .trivy-cache
-          key: trivy-db-${{ runner.os }}-${{ hashFiles('.github/workflows/publish.yml') }}
+          key: trivy-db-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('.github/workflows/publish.yml') }}
           restore-keys: |
-            trivy-db-${{ runner.os }}-
+            trivy-db-${{ runner.os }}-${{ matrix.arch }}-
 
       - name: Best practices scan (Dockle)
+        if: matrix.arch == 'amd64'
         uses: erzz/dockle-action@e8a7c41f36f1236ca3282b298d425ffbfdb2e922 # v1.4.1
         with:
           image: aza-pg-dockle:scan
@@ -553,70 +551,49 @@ jobs:
           accept-keywords: key
           accept-filenames: /docker-entrypoint-initdb.d
 
-      - name: Security scan (SARIF for GitHub Security)
-        continue-on-error: true # SARIF upload is informational; blocking gate is the next step
-        # Only CVEs a rebuild or update can fix: findings with no fix fill the Security tab with alerts nobody can act
-        # on. All severities stay, so a fixable MEDIUM still shows up as update work.
-        run: bun scripts/security/trivy.ts "$REGISTRY/$SCAN_REF" --quiet --format sarif --output trivy-results.sarif --ignore-unfixed
+      - name: Security scan (blocking on failures)
+        run: bun scripts/security/trivy.ts "$REGISTRY/$SCAN_REF" --publish-sarif trivy-results.sarif
 
       - name: Upload Trivy results to GitHub Security tab
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         if: always() && hashFiles('trivy-results.sarif') != ''
+        continue-on-error: true
         with:
           sarif_file: "trivy-results.sarif"
-
-      - name: Security scan (blocking on failures)
-        # The same scanner and flags as `bun run security:scan` (GATE_FLAGS in scripts/security/trivy.ts).
-        run: bun scripts/security/trivy.ts "$REGISTRY/$SCAN_REF" --gate
+          category: trivy-${{ matrix.arch }}
 
       - name: Capture security scan diagnostics on failure
         if: failure()
+        continue-on-error: true
         run: |
           set -euo pipefail
-          mkdir -p ${{ runner.temp }}/scan-diagnostics
+          diagnostics="$RUNNER_TEMP/scan-diagnostics"
+          mkdir -p "$diagnostics"
 
-          echo "=== Capturing Security Scan Diagnostics ==="
-
-          # Capture full Trivy scan output (all severities)
-          echo "=== Trivy Full Scan (All Severities) ===" | tee ${{ runner.temp }}/scan-diagnostics/trivy-full.txt
-          bun scripts/security/trivy.ts "$REGISTRY/$SCAN_REF" --format table \
-            2>&1 | tee -a ${{ runner.temp }}/scan-diagnostics/trivy-full.txt || true
-
-          # Capture Trivy scan in JSON format for detailed analysis
-          echo "=== Trivy JSON Output ===" | tee ${{ runner.temp }}/scan-diagnostics/trivy-results.json
-          bun scripts/security/trivy.ts "$REGISTRY/$SCAN_REF" --format json \
-            2>&1 | tee -a ${{ runner.temp }}/scan-diagnostics/trivy-results.json || true
-
-          # Capture image metadata
-          echo "=== Image Metadata ===" | tee ${{ runner.temp }}/scan-diagnostics/image-metadata.txt
-          docker buildx imagetools inspect \
-            "${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}@${{ needs.merge.outputs.image_digest }}" \
-            2>&1 | tee -a ${{ runner.temp }}/scan-diagnostics/image-metadata.txt || true
+          # Keep the JSON machine-readable and render the same findings without scanning again.
+          report="$diagnostics/trivy-results.json"
+          if bun scripts/security/trivy.ts "$REGISTRY/$SCAN_REF" --format json > "$report"; then
+            bun scripts/nix/nix.ts shell .#trivy --command trivy convert --format table --scanners vuln,secret /dev/stdin \
+              < "$report" > "$diagnostics/trivy-full.txt" || rm -f "$diagnostics/trivy-full.txt"
+          else
+            rm -f "$report"
+          fi
+          docker buildx imagetools inspect "$REGISTRY/$SCAN_REF" > "$diagnostics/image-metadata.txt" 2>&1 || true
 
           # Copy SARIF file if it exists
           if [ -f "trivy-results.sarif" ]; then
-            cp trivy-results.sarif ${{ runner.temp }}/scan-diagnostics/
+            cp trivy-results.sarif "$diagnostics/"
           fi
-
-          echo "✅ Security scan diagnostics captured"
 
       - name: Upload security scan failure diagnostics
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: scan-failure-diagnostics-${{ env.RELEASE_SHA }}
+          name: scan-failure-diagnostics-${{ matrix.arch }}-${{ env.RELEASE_SHA }}
+          overwrite: true
           path: ${{ runner.temp }}/scan-diagnostics/*
           if-no-files-found: warn
           retention-days: 7
-
-      - name: Mark scan failure for cleanup
-        if: failure()
-        run: |
-          set -euo pipefail
-          echo "⚠️ Security scan failed - marking for cleanup"
-          echo "The testing tag 'testing-${{ env.RELEASE_SHA }}' will be removed by the cleanup job"
-          # The dedicated cleanup job will handle the actual deletion
-          # This avoids redundant tool installations and ensures consistent cleanup
 
   release:
     name: Sign and Release
@@ -636,11 +613,6 @@ jobs:
 
       - name: Set up Bun and dependencies
         uses: ./.github/actions/setup-bun
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-        env:
-          BUN_CONFIG_INSTALL_MINIMUM_RELEASE_AGE: "86400"
 
       - name: Set up Docker Buildx
         uses: ./.github/actions/setup-buildx
@@ -676,7 +648,7 @@ jobs:
             --target-repo "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}" \
             --tags "${{ needs.prep.outputs.image_tag }},${{ needs.prep.outputs.pg_version_full }}-single-node,${{ needs.prep.outputs.pg_version_major }}-single-node,${{ needs.prep.outputs.pg_version_full }},${{ needs.prep.outputs.pg_version_major }}" \
             --title "aza-pg Single-Node PostgreSQL" \
-            --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_enabled }} extensions (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
+            --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_modules }} extensions and ${{ needs.prep.outputs.catalog_tools }} tools (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
             --created "${{ needs.prep.outputs.timestamp }}" \
             --documentation "${{ github.server_url }}/${{ github.repository }}/blob/main/README.md" \
             --licenses "MIT" \
@@ -704,7 +676,7 @@ jobs:
               --exact-platforms \
               --require-annotations \
               --title "aza-pg Single-Node PostgreSQL" \
-              --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_enabled }} extensions (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
+              --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_modules }} extensions and ${{ needs.prep.outputs.catalog_tools }} tools (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
               --created "${{ needs.prep.outputs.timestamp }}" \
               --documentation "${{ github.server_url }}/${{ github.repository }}/blob/main/README.md" \
               --licenses "MIT" \
@@ -782,7 +754,8 @@ jobs:
           set -euo pipefail
           gh attestation verify \
             "oci://${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ needs.merge.outputs.image_digest }}" \
-            --owner fluxo-kt
+            --repo "${{ github.repository }}" \
+            --signer-workflow "${{ github.repository }}/.github/workflows/publish.yml"
 
       - name: Generate release summary
         run: |
@@ -825,8 +798,9 @@ jobs:
           ## Extensions
 
           - **Total catalog entries:** ${{ needs.prep.outputs.catalog_total }}
-          - **Enabled extensions:** ${{ needs.prep.outputs.catalog_enabled }}
-          - **Disabled extensions:** ${{ needs.prep.outputs.catalog_disabled }}
+          - **Enabled extensions and modules:** ${{ needs.prep.outputs.catalog_modules }}
+          - **Enabled tools:** ${{ needs.prep.outputs.catalog_tools }}
+          - **Disabled catalog entries:** ${{ needs.prep.outputs.catalog_disabled }}
           - **Preload and auto-create details:** See generated release notes and docs for the manifest-derived lists.
 
           ## Platforms
@@ -918,7 +892,8 @@ jobs:
           ```bash
           # Verify with GitHub CLI (recommended)
           gh attestation verify oci://${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ needs.merge.outputs.image_digest }} \
-            --owner fluxo-kt
+            --repo "${{ github.repository }}" \
+            --signer-workflow "${{ github.repository }}/.github/workflows/publish.yml"
 
           # Verify with Cosign
           cosign verify-attestation \
@@ -935,7 +910,7 @@ jobs:
 
           ### SBOM
 
-          Verify the BuildKit SBOM attestations generated during build:
+          Verify the signed SPDX SBOM for each platform’s Nix closure.
 
           ```bash
           bun scripts/release/verify-sbom.ts \
@@ -973,15 +948,8 @@ jobs:
         with:
           ref: ${{ env.RELEASE_SHA }}
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: ${{ needs.prep.outputs.bun_version }}
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-        env:
-          BUN_CONFIG_INSTALL_MINIMUM_RELEASE_AGE: "86400"
+      - name: Set up Bun and dependencies
+        uses: ./.github/actions/setup-bun
 
       - name: Get GHCR package version ID
         id: package_version
@@ -1099,11 +1067,6 @@ jobs:
       - name: Set up Bun and dependencies
         uses: ./.github/actions/setup-bun
 
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-        env:
-          BUN_CONFIG_INSTALL_MINIMUM_RELEASE_AGE: "86400"
-
       - name: Set up Docker Buildx
         uses: ./.github/actions/setup-buildx
 
@@ -1139,7 +1102,7 @@ jobs:
               --exact-platforms \
               --require-annotations \
               --title "aza-pg Single-Node PostgreSQL" \
-              --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_enabled }} extensions (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
+              --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_modules }} extensions and ${{ needs.prep.outputs.catalog_tools }} tools (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
               --created "${{ needs.prep.outputs.timestamp }}" \
               --documentation "${{ github.server_url }}/${{ github.repository }}/blob/main/README.md" \
               --licenses "MIT" \
@@ -1179,7 +1142,8 @@ jobs:
 
           gh attestation verify \
             "oci://${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ needs.merge.outputs.image_digest }}" \
-            --owner fluxo-kt
+            --repo "${{ github.repository }}" \
+            --signer-workflow "${{ github.repository }}/.github/workflows/publish.yml"
 
           # The cosign route to the same provenance, as docs/PRODUCTION.md and the run summary give it;
           # running it here keeps the documented --type valid (slsaprovenance, the v0.2 type, matches nothing).
@@ -1193,9 +1157,8 @@ jobs:
     name: Cleanup Testing Artifacts
     runs-on: ubuntu-26.04
     needs: [prep, merge, test, test-complete, scan, release, create-release, verify-public-release]
-    # Run cleanup after all jobs complete — including on test/scan failures.
-    # Skipped when prep is skipped (CI cancelled = nothing was built = no testing images to clean up).
-    if: always() && needs.prep.result != 'skipped'
+    # Keep cleanup reachable after a failed job once prep has validated the target package.
+    if: always() && needs.prep.outputs.testing_image_name != ''
     timeout-minutes: 2
 
     steps:
@@ -1207,16 +1170,10 @@ jobs:
       - name: Set up Bun and dependencies
         uses: ./.github/actions/setup-bun
 
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-        env:
-          BUN_CONFIG_INSTALL_MINIMUM_RELEASE_AGE: "86400"
-
       # Post-release: Delete ALL testing images (testing repo is ephemeral)
       # Uses --older-than 0 to clean up tagged versions AND orphaned untagged
       # manifests (arch-specific images, SBOMs, attestations) from multi-arch builds
       - name: Delete ALL testing images (post-release cleanup)
-        id: cleanup-step
         continue-on-error: true # Don't fail workflow if cleanup fails
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1226,48 +1183,3 @@ jobs:
             --repository "${{ needs.prep.outputs.testing_image_name }}" \
             --older-than 0 \
             --continue-on-error
-
-      - name: Validate cleanup outcome
-        if: always()
-        run: |
-          set -euo pipefail
-          if [ "${{ steps.cleanup-step.outcome }}" = "success" ]; then
-            echo "✅ Testing images cleaned up successfully"
-          elif [ "${{ steps.cleanup-step.outcome }}" = "failure" ]; then
-            echo "::warning::Cleanup failed - some versions may remain"
-            echo "Repository: ghcr.io/${{ needs.prep.outputs.testing_image_name }}"
-            echo "Weekly cleanup will remove remaining orphaned versions"
-          else
-            echo "::warning::Cleanup skipped or cancelled"
-          fi
-
-      - name: Report cleanup status
-        if: always()
-        run: |
-          set -euo pipefail
-          {
-            echo "### 🧹 Cleanup Status"
-            echo ""
-          } >> "$GITHUB_STEP_SUMMARY"
-
-          if [ "${{ steps.cleanup-step.outcome }}" = "success" ]; then
-            {
-              echo "✅ **Testing images cleaned up successfully**"
-              echo ""
-              echo "All testing images (including orphaned manifests) were deleted."
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            {
-              echo "⚠️ **Cleanup encountered issues**"
-              echo ""
-              echo "- **Repository**: \`ghcr.io/${{ needs.prep.outputs.testing_image_name }}\`"
-              echo "- **Action**: Weekly scheduled cleanup will remove remaining versions"
-              echo ""
-              echo "This does not affect the release. All images are published to production."
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-          {
-            echo ""
-            echo "- **Workflow Run:** ${{ github.run_id }}"
-          } >> "$GITHUB_STEP_SUMMARY"

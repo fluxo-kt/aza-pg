@@ -25,16 +25,26 @@ export interface PsqlTarget {
  * rows without headers, stopping at the first error. stderr is kept even on success: NOTICE lines are evidence some
  * checks assert on, and a refused statement's error text is what a negative check matches.
  */
-export async function psql(
+export function psql(
   container: string,
   statements: string | string[],
+  target?: PsqlTarget
+): Promise<PsqlResult> {
+  return run(container, Array.isArray(statements) ? statements : [statements], target);
+}
+
+async function run(
+  container: string,
+  input: string[] | string,
   { user = "postgres", database = "postgres", host, port, env = {} }: PsqlTarget = {}
 ): Promise<PsqlResult> {
-  const list = Array.isArray(statements) ? statements : [statements];
+  // Only trusted scripts may contain psql meta-commands. Keep ordinary SQL on -c.
+  const script = typeof input === "string";
   const proc = Bun.spawn(
     [
       "docker",
       "exec",
+      ...(script ? ["-i"] : []),
       ...Object.entries(env).flatMap(([k, v]) => ["-e", `${k}=${v}`]),
       container,
       "psql",
@@ -48,16 +58,16 @@ export async function psql(
       "-v",
       "ON_ERROR_STOP=1",
       "-tA",
-      ...list.flatMap((sql) => ["-c", sql]),
+      ...(script ? ["-q", "-f", "-"] : input.flatMap((sql) => ["-c", sql])),
     ],
-    { stdout: "pipe", stderr: "pipe" }
+    { stdin: script ? new Blob([input]) : "ignore", stdout: "pipe", stderr: "pipe" }
   );
   const [out, err, code] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
     proc.exited,
   ]);
-  return { ok: code === 0, out: out.trim(), err: err.trim() };
+  return { ok: code === 0, out: script ? out : out.trim(), err: err.trim() };
 }
 
 /** Run statements and return stdout; throw naming the statements and psql's error when any fails. */
@@ -66,7 +76,20 @@ export async function sqlOk(
   statements: string | string[],
   target?: PsqlTarget
 ): Promise<string> {
-  const result = await psql(container, statements, target);
+  return checked(container, statements, await psql(container, statements, target));
+}
+
+export async function sqlScript(
+  container: string,
+  script: string,
+  target?: PsqlTarget
+): Promise<string> {
+  // Let psql split statements so CREATE DATABASE can commit independently. Keep even empty rows
+  // in position and suppress command tags so SET cannot shift the result of a structure hash.
+  return checked(container, script, await run(container, script, target));
+}
+
+function checked(container: string, statements: string | string[], result: PsqlResult): string {
   if (!result.ok) {
     // NOTICE lines (e.g. from DROP ... IF EXISTS) precede the error; report the error itself.
     const errors = result.err.split("\n").filter((line) => /ERROR|FATAL|error:/.test(line));

@@ -56,7 +56,7 @@ Import fixed test inputs as data (use `with { type: "text" }` for source text) s
 
 **Postgres Entrypoint Readiness**: Use `waitForPostgres({ container })` from `utils/docker.ts` for fresh and reused data directories, including published images. It waits for the current start's initialization marker and final server message, then executes `SELECT 1`. A socket readiness probe can reach the temporary initdb server, and a published image may have no Docker health check. When testing the health check itself, inspect Docker health explicitly.
 
-**Disposable resources**: Register each resource as soon as it is created. Clean up whatever exists after a partial start, then verify those exact resources are gone. An absent later resource must never stop cleanup of an earlier one. Use `tmpdir()` for suite scratch so the parent can remove it after killing a child. Test interruption after file creation as well as a normal exit.
+**Disposable resources**: Register each resource as soon as it is created. Clean up whatever exists after a partial start, then verify those exact resources are gone. An absent later resource must never stop cleanup of an earlier one. Use `tmpdir()` for suite scratch so the parent can remove it after killing a child. Test interruption after file creation as well as a normal exit. For disposable image imports, declare `importsImages` in `SUITES` and use the label, repository prefix and tags in `ARCHIVE_FIXTURE`. Prove cleanup removes the interrupted import by tag and preserves other aliases of the same image.
 
 **Extension size probes**: Take one inventory from the candidate's `pg_config --pkglibdir` and follow library symlinks to measure the shipped files. Fail an unreadable or empty inventory. A size warning needs a measured file.
 

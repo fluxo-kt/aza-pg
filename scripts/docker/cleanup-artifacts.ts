@@ -6,7 +6,7 @@
  * another project's images/volumes can never match:
  *   - images:  dangling images whose OCI label `org.opencontainers.image.title` starts with "aza-pg"
  *              (set in nix/image.nix).
- *   - test leftovers: containers, volumes and networks named by a test whose creating process has exited
+ *   - test leftovers: containers, volumes, networks and labelled archive tags named by a test whose creating process has exited
  *              (sweepOrphanedTestResources in utils/docker.ts; the name carries that pid).
  *
  * Volumes are only REPORTED, never removed: dangling anonymous volumes whose PGDATA `postgresql.auto.conf` contains

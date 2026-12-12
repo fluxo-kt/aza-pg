@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { $ } from "bun";
 import { expect, test } from "bun:test";
 import { isSeq, parseDocument } from "yaml";
-import { generateUniqueContainerName, hasLocalImage } from "../utils/docker";
+import { ARCHIVE_FIXTURE, generateUniqueContainerName, hasLocalImage } from "../utils/docker";
 
 test("the CI loader selects the requested image and aliases only unambiguous archives", async () => {
   const action = parseDocument(
@@ -21,10 +21,11 @@ test("the CI loader selects the requested image and aliases only unambiguous arc
   if (typeof command !== "string") throw new Error("Load Test Image has no archive command");
 
   const dir = await mkdtemp(join(tmpdir(), "aza-pg-image-archive-"));
-  const repo = generateUniqueContainerName("aza-pg-archive");
-  const primary = `${repo}:primary`;
-  const migration = `${repo}:migration`;
-  const alias = `${repo}:alias`;
+  const repo = generateUniqueContainerName(ARCHIVE_FIXTURE.prefix);
+  const [source, upgrade, target] = ARCHIVE_FIXTURE.tags;
+  const primary = `${repo}:${source}`;
+  const migration = `${repo}:${upgrade}`;
+  const alias = `${repo}:${target}`;
   const archive = join(dir, "image.tar");
   const emptyTar = new Uint8Array(1024); // Docker import only needs tar's two end-of-archive blocks.
   const load = (name: string, revision: string) =>
@@ -34,8 +35,10 @@ test("the CI loader selects the requested image and aliases only unambiguous arc
       .quiet();
 
   try {
-    await $`docker import --change ${"LABEL org.opencontainers.image.revision=primary"} - ${primary} < ${emptyTar}`.quiet();
-    await $`docker import --change ${"LABEL org.opencontainers.image.revision=migration"} - ${migration} < ${emptyTar}`.quiet();
+    for (const revision of [source, upgrade]) {
+      const labels = `LABEL ${ARCHIVE_FIXTURE.label} org.opencontainers.image.revision=${revision}`;
+      await $`docker import --change ${labels} - ${repo}:${revision} < ${emptyTar}`.quiet();
+    }
     await $`docker save -o ${archive} ${primary} ${migration}`.quiet();
 
     // Both tags are valid artifacts. With no requested tag, the release must fail before creating an alias.
@@ -43,12 +46,12 @@ test("the CI loader selects the requested image and aliases only unambiguous arc
     expect(ambiguous.exitCode).toBe(1);
     expect(ambiguous.stdout.toString()).toContain(`Archive lacks ${alias}`);
     expect(await hasLocalImage(alias)).toBe(false);
-    expect((await load(migration, "migration")).exitCode).toBe(0);
+    expect((await load(migration, upgrade)).exitCode).toBe(0);
 
     await $`docker save -o ${archive} ${migration}`.quiet();
-    expect((await load(alias, "primary")).exitCode).toBe(1);
+    expect((await load(alias, source)).exitCode).toBe(1);
     expect(await hasLocalImage(alias)).toBe(false);
-    expect((await load(alias, "migration")).exitCode).toBe(0);
+    expect((await load(alias, upgrade)).exitCode).toBe(0);
     const id = (image: string) => $`docker image inspect --format ${"{{.Id}}"} ${image}`.text();
     expect(await id(alias)).toBe(await id(migration));
   } finally {

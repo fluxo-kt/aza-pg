@@ -809,8 +809,11 @@ Consult official PostgreSQL documentation.
 # Health check
 ./scripts/health-check.sh
 
-# Comprehensive verification
+# Verify the stack, including 50 pooled clients
 ./scripts/verify.sh
+
+# Optionally include a 10-second read-only PostgreSQL throughput benchmark
+./scripts/verify.sh --benchmark
 
 # PostgreSQL shell
 docker exec -it postgres psql -U postgres

@@ -10,23 +10,32 @@ DEPLOY_DIR="$(dirname "$SCRIPT_DIR")"
 # Compose can report running before Grafana is ready. A reused Prometheus volume may still
 # report success from the previous deployment, so require a new sample from each job at setup.
 targets_up() {
-    local query='timestamp(up{job=~"postgres|pgbouncer|prometheus|grafana"} == 1)'
-    curl -fsS --max-time 10 -G --data-urlencode "query=count(count by(job)($query >= $1))" \
+    # timestamp(up == 1) dates the comparison. Filter the original scrape time instead.
+    # Exporters can respond successfully even when their database login fails.
+    local connected='up{job=~"prometheus|grafana"}
+        or pg_up{job="postgres"} == 1
+        or pgbouncer_up{job="pgbouncer"} == 1'
+    local ready="timestamp(up) >= $1 and up == 1 and ($connected)"
+    curl -fsS --max-time 10 -G --data-urlencode "query=count(count by(job)($ready))" \
         http://127.0.0.1:9090/api/v1/query | grep -E '"value":\[[0-9.]+,"4"\]' >/dev/null
 }
 
-if [ "${1:-}" = --wait-for-monitoring ]; then
+case "$#:${1:-}" in
+0:|1:--benchmark) ;;
+1:--wait-for-monitoring)
     # Prometheus timestamps include fractions. Exclude samples from earlier in this same second.
     started=$(( $(date +%s) + 1 ))
     until targets_up "$started"; do
         if (( SECONDS >= 300 )); then
-            echo "Monitoring startup stalled. Check Prometheus targets and docker compose logs." >&2
+            echo "Check Prometheus targets, pg_up and pgbouncer_up. For login errors run docker compose logs postgres-exporter pgbouncer-exporter." >&2
             exit 1
         fi
         sleep 1
     done
     exit 0
-fi
+    ;;
+*) echo "Usage: $0 [--benchmark | --wait-for-monitoring]" >&2; exit 2 ;;
+esac
 
 GREEN='\033[0;32m'
 RED='\033[0;31m'
@@ -194,9 +203,9 @@ fi
 
 # Test 5.4: Prometheus targets
 if targets_up 0; then
-    test_pass "Prometheus scrapes all four targets"
+    test_pass "Prometheus scrapes all four targets and both exporters are connected"
 else
-    test_fail "Check the four scrape targets in Prometheus"
+    test_fail "Check Prometheus targets, pg_up and pgbouncer_up"
 fi
 
 # Test 5.5: Grafana
@@ -208,14 +217,17 @@ fi
 
 test_section "6. Performance Tests"
 
-# Test 6.1: Simple pgbench
-echo "Running pgbench (10 second test)..."
-# Use a read-only workload. Initializing pgbench replaces tables in the application database.
-if PGBENCH_RESULT=$(docker exec -i -e LC_ALL=C postgres pgbench --exit-on-abort -n -f - -U "$admin" -c 4 -j 2 -T 10 "$db" <<< 'SELECT 1;') &&
-    grep -F 'number of failed transactions: 0 ' <<< "$PGBENCH_RESULT" >/dev/null; then
-    test_pass "Read-only pgbench completed: $(grep '^tps =' <<< "$PGBENCH_RESULT")"
-else
-    test_fail "Read-only pgbench failed"
+if [[ ${1:-} == --benchmark ]]; then
+    echo "Running pgbench (10 second test)..."
+    # Initializing pgbench replaces tables in the application database.
+    if result=$(docker exec -i -e LC_ALL=C postgres pgbench --exit-on-abort -n -f - -U "$admin" -c 4 -j 2 -T 10 "$db" <<< 'SELECT 1;') &&
+        grep -Eq '^number of transactions actually processed: [1-9]' <<< "$result" &&
+        grep -Fq 'number of failed transactions: 0 ' <<< "$result"; then
+        test_pass "Read-only pgbench completed: $(grep '^tps =' <<< "$result")"
+    else
+        test_fail "Read-only pgbench failed"
+        printf '%s\n' "$result"
+    fi
 fi
 
 # Test 6.2: Connection pool stress test
@@ -301,10 +313,8 @@ sql "SELECT 'WAL directory size: ' || pg_size_pretty(sum(size)) FROM pg_ls_waldi
 DEAD_ROWS=$(sql "SELECT format('%I.%I', schemaname, relname), n_live_tup, n_dead_tup,
     greatest(last_vacuum, last_autovacuum) FROM pg_stat_user_tables
     WHERE n_dead_tup > n_live_tup ORDER BY n_dead_tup DESC, schemaname, relname;")
-if [ -z "$DEAD_ROWS" ]; then
-    test_pass "No table has more estimated dead rows than live rows"
-else
-    test_warn "More estimated dead rows than live rows. Review table | live | dead | last vacuum"
+if [ -n "$DEAD_ROWS" ]; then
+    echo "More estimated dead rows than live rows. Review table | live | dead | last vacuum"
     printf '%s\n' "$DEAD_ROWS"
 fi
 

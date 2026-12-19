@@ -14,7 +14,7 @@ Keep 18 supported. Apply the [PostgreSQL 19 compatibility constraints](docs/VERS
 
 - Use a stable TimescaleDB release with 19 support and the hypertable foreign-key fix, or backport both changes. Preserve 18 support. Update the manifest’s major list and use pgAudit 19 on 19.
 - Enable `pg19` in the target manifest. Port pg_jsonschema and use the upstream pgvectorscale port with matching cargo-pgrx. Preserve CPU dispatch and parallel builds. Build Wrappers separately with its matching major feature.
-- Adapt `docker/postgres/docker-auto-config-entrypoint.sh.template` and its generated output to [the target major’s I/O settings](docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility). Update the auto-config tests for both majors. Verify the startup report against the server and cover a retained `io_workers` override.
+- Adapt `docker/postgres/docker-auto-config-entrypoint.sh.template` and its generated output to [the target major’s I/O settings](docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility). Update the auto-config tests for both majors. Verify startup and the reported settings under the target runtime policy and cover a retained `io_workers` override.
 - Verify [major compatibility](docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility) across the entire enabled manifest. If the published predecessor lacks matching libraries, prepare a PostgreSQL 18 bridge first. Require the actual digest-to-candidate transfer and full PostgreSQL 19 gate.
 
 ## Medium

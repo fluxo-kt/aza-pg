@@ -122,7 +122,7 @@ CI (`.github/workflows/ci.yml`) runs `validate:all`, the image build and every r
 
 Require a stable server packaged at the locked nixpkgs revision. Check every enabled extension and tool against the target major on both release architectures, including preload order, versioned libraries, pgrx features and Rust requirements. Verify the pinned sources and actual builds. A newer tag alone proves none of these.
 
-Check generated settings and retained overrides with the target binary before first start. Compare the startup report with the running server after overrides. Cover both fresh and reused volumes. [PostgreSQL 19 removed `io_workers`](https://www.postgresql.org/docs/19/release-19.html). Keep the fixed count on 18 only. For 19 use [automatic worker scaling](https://www.postgresql.org/docs/19/runtime-config-resource.html#GUC-IO-METHOD). A fixed count defines neither a minimum nor a maximum. Flag obsolete operator overrides instead of guessing which limit they meant. Sources read 2026-12-19.
+Check generated settings and retained overrides with the target binary before first start. Parsing an option does not exercise it. Start the server under the deployment policy and exercise the affected path. Compare the startup report with the running server after overrides. Cover both fresh and reused volumes. [PostgreSQL 19 removed `io_workers`](https://www.postgresql.org/docs/19/release-19.html). Keep the fixed count on 18 only. For 19 use [automatic worker scaling](https://www.postgresql.org/docs/19/runtime-config-resource.html#GUC-IO-METHOD). A fixed count defines neither a minimum nor a maximum. Flag obsolete operator overrides instead of guessing which limit they meant. Sources read 2026-12-19.
 
 ### PostgreSQL 19 compatibility
 

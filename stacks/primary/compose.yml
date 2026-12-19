@@ -180,6 +180,8 @@ networks:
   postgres_net:
     name: ${POSTGRES_NETWORK_NAME:-postgres-primary-net}
     driver: bridge
+    # PgBouncer caches failed IPv6 connections to the IPv4-only listener. Changing this replaces the bridge.
+    enable_ipv6: false
     attachable: true
   monitoring:
     # Services use the key; the variable names the Docker network, so any value works.

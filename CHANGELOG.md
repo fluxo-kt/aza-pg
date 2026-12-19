@@ -21,7 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Single-VPS migration** replaces static client hashes with a private lookup login. Only the configured administrator and monitoring login are admitted, each as itself. Review custom user lists before switching. With PostgreSQL running, copy the updated deployment files, keep your `.env` and run `sudo ./scripts/setup.sh --credentials-only postgres` using the actual container name. Mount the generated `pgbouncer/lookup.txt` as shown in Compose. Remove the old `pgbouncer/userlist.txt` after verification.
 - **Single-VPS reruns** reuse the lookup file and preserve existing monitoring passwords. Match `MONITORING_PASSWORD` to the database before setup. See [credential recovery](docs/DEPLOYMENT.md#61-monitoring-access).
 
-Apply the updated Compose file and, on the primary, `configs/pgbouncer.ini.template` together. Remove any `PGBOUNCER_IMAGE` override or update it to 1.26.2 or later. Older builds mishandle the null password returned for expired logins (CVE-2026-145678). Drain pooled clients before running `docker compose up -d --no-deps --force-recreate --wait pgbouncer` in the deployment directory. This disconnects pooled clients and leaves PostgreSQL running.
+- **Primary networks** now use IPv4 because PostgreSQL listens on IPv4 and failed IPv6 attempts can block fresh pooled connections. Changing the network definition makes Compose replace the bridge, even with `--no-deps`.
+
+For a **pooler-only update**, keep the existing primary network definition. Apply just the new PgBouncer image pin and `configs/pgbouncer.ini.template` together. Remove any `PGBOUNCER_IMAGE` override or update it to 1.26.2 or later. Older builds mishandle null passwords (CVE-2026-145678). Drain pooled clients, then run `docker compose up -d --no-deps --force-recreate --wait pgbouncer` in the deployment directory.
+
+Adopt the new primary bridge separately during downtime. Stop and detach replicas and other users of that network first. Run `docker compose down` **without `-v`**, keep the same data volume, then apply the new Compose file and run `docker compose up -d --wait` before reconnecting dependants. With a custom administrator use an image containing the migration fix above before restarting.
 
 ## [v18.7-202612122123] - 2026-12-12
 

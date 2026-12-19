@@ -67,11 +67,8 @@ pool() { docker exec pgbouncer psql -X -v ON_ERROR_STOP=1 -h localhost -p 6432 -
 
 test_section "1. Docker Environment"
 
-# Test 1.1: Docker running
-if docker info &>/dev/null; then
-    test_pass "Docker daemon running"
-else
-    test_fail "Docker daemon not running"
+if ! running=$(docker ps --filter status=running --format '{{.Names}}'); then
+    test_fail "Cannot list running containers. Check Docker access."
     exit 1
 fi
 
@@ -91,10 +88,8 @@ fi
 
 test_section "2. Container Status"
 
-CONTAINERS=(postgres pgbouncer postgres-exporter pgbouncer-exporter prometheus grafana)
-
-for container in "${CONTAINERS[@]}"; do
-    if docker ps --format "{{.Names}}" | grep "^${container}$" >/dev/null; then
+for container in postgres pgbouncer postgres-exporter pgbouncer-exporter prometheus grafana; do
+    if grep -Fxq "$container" <<< "$running"; then
         test_pass "Container '$container' running"
     else
         test_fail "Container '$container' not running"
@@ -118,13 +113,8 @@ else
     test_fail "PostgreSQL version unexpected: $PG_VERSION"
 fi
 
-# Test 3.3: Auto-config
 SHARED_BUFFERS=$(sql "SHOW shared_buffers;")
-if [[ "$SHARED_BUFFERS" =~ ^[0-9]+(kB|MB|GB)$ ]]; then
-    test_pass "shared_buffers configured: $SHARED_BUFFERS"
-else
-    test_warn "shared_buffers value unexpected: $SHARED_BUFFERS"
-fi
+echo "shared_buffers: $SHARED_BUFFERS"
 
 # Test 3.4: Extensions
 if sql "SHOW shared_preload_libraries" | tr ',' '\n' | grep -Fx auto_explain >/dev/null; then
@@ -132,14 +122,14 @@ if sql "SHOW shared_preload_libraries" | tr ',' '\n' | grep -Fx auto_explain >/d
 else
     test_fail "auto_explain not preloaded"
 fi
-EXTENSIONS=(pg_stat_statements vector timescaledb pgaudit pgsodium)
-for ext in "${EXTENSIONS[@]}"; do
-    if [ "$(sql "SELECT 1 FROM pg_available_extensions WHERE name='$ext'")" = 1 ]; then
-        test_pass "Extension '$ext' available"
-    else
-        test_fail "Extension '$ext' not available"
-    fi
-done
+missing=$(sql "SELECT string_agg(ext, ', ') FROM unnest(ARRAY[
+    'pg_stat_statements', 'vector', 'timescaledb', 'pgaudit', 'pgsodium'
+]) ext WHERE NOT EXISTS (SELECT FROM pg_available_extensions WHERE name = ext)")
+if [ -n "$missing" ]; then
+    test_fail "Missing PostgreSQL extensions: $missing"
+else
+    test_pass "Required PostgreSQL extensions available"
+fi
 
 # Test 3.5: Create test table
 # -i: without it psql gets no stdin, runs nothing and exits 0. ON_ERROR_STOP: otherwise a failed statement still exits 0.
@@ -219,9 +209,9 @@ fi
 test_section "6. Performance Tests"
 
 # Test 6.1: Simple pgbench
-test_warn "Running pgbench (10 second test)..."
+echo "Running pgbench (10 second test)..."
 # Use a read-only workload. Initializing pgbench replaces tables in the application database.
-if PGBENCH_RESULT=$(docker exec -i postgres pgbench -n -f - -U "$admin" -c 4 -j 2 -T 10 "$db" <<< 'SELECT 1;') &&
+if PGBENCH_RESULT=$(docker exec -i -e LC_ALL=C postgres pgbench --exit-on-abort -n -f - -U "$admin" -c 4 -j 2 -T 10 "$db" <<< 'SELECT 1;') &&
     grep -F 'number of failed transactions: 0 ' <<< "$PGBENCH_RESULT" >/dev/null; then
     test_pass "Read-only pgbench completed: $(grep '^tps =' <<< "$PGBENCH_RESULT")"
 else
@@ -229,20 +219,16 @@ else
 fi
 
 # Test 6.2: Connection pool stress test
-test_warn "Testing connection pooling (50 concurrent connections)..."
-clients=()
-for _ in {1..50}; do
-    docker exec pgbouncer psql -h localhost -p 6432 -U "$admin" -d "$db" -c "SELECT pg_sleep(0.1);" &>/dev/null &
-    clients+=("$!")
-done
-failed=0
-for client in "${clients[@]}"; do
-    wait "$client" || ((++failed))
-done
-if [ "$failed" = 0 ] && pool "SHOW POOLS" | awk -F'|' -v db="$db" '$1 == db {found=1} END {exit !found}'; then
-    test_pass "All 50 clients completed through the application pool"
+clients=50
+# Hold a backend briefly per client to exercise queuing. Serialization failures can exit 0 even with no completions.
+if result=$(PGPASSWORD="$POSTGRES_PASSWORD" docker exec -i -e PGPASSWORD -e LC_ALL=C postgres \
+    pgbench --exit-on-abort -n -f - -h pgbouncer -p 6432 -U "$admin" -c "$clients" -t 1 "$db" <<< 'SELECT pg_sleep(0.1);') &&
+    grep -Fxq "number of transactions actually processed: $clients/$clients" <<< "$result" &&
+    pool "SHOW POOLS" | awk -F'|' -v db="$db" '$1 == db {found=1} END {exit !found}'; then
+    test_pass "All $clients clients completed through the application pool"
 else
-    test_fail "Pool test failed ($failed client errors)"
+    test_fail "Expected $clients successful transactions through the $db pool"
+    printf '%s\n' "$result"
 fi
 
 test_section "7. Local configuration"
@@ -298,23 +284,17 @@ fi
 
 test_section "9. Resource Usage"
 
-# Test 9.1: CPU usage
-CPU_USAGE=$(docker stats --no-stream --format "{{.Name}}\t{{.CPUPerc}}" postgres | awk '{print $2}' | sed 's/%//')
-if [ "${CPU_USAGE%.*}" -lt 80 ]; then
-    test_pass "PostgreSQL CPU usage: ${CPU_USAGE}%"
-else
-    test_warn "PostgreSQL CPU usage high: ${CPU_USAGE}%"
+usage=$(docker stats --no-stream --format '{{.CPUPerc}} {{.MemUsage}}' postgres)
+read -r cpu memory <<< "$usage"
+echo "PostgreSQL CPU $cpu, memory $memory"
+if (( ${cpu%%[.%]*} >= 80 )); then
+    test_warn "PostgreSQL CPU usage high: $cpu"
 fi
-
-# Test 9.2: Memory usage
-MEM_USAGE=$(docker stats --no-stream --format "{{.Name}}\t{{.MemUsage}}" postgres | awk '{print $2}')
-test_pass "PostgreSQL memory usage: $MEM_USAGE"
 
 test_section "10. Disk I/O"
 
 # Test 10.1: WAL directory size
-WAL_SIZE=$(sql "SELECT pg_size_pretty(sum(size)) FROM pg_ls_waldir()")
-test_pass "WAL directory size: $WAL_SIZE"
+sql "SELECT 'WAL directory size: ' || pg_size_pretty(sum(size)) FROM pg_ls_waldir()"
 
 # One deletion on an empty table also trips this ratio. Show the estimates and vacuum history
 # so the operator can judge whether the table needs attention.
@@ -330,27 +310,7 @@ fi
 
 test_section "Summary"
 
-TOTAL_TESTS=$((TESTS_PASSED + TESTS_FAILED))
-PASS_RATE=$((TESTS_PASSED * 100 / TOTAL_TESTS))
-
-echo ""
-echo "========================================="
-echo "Verification Complete"
-echo "========================================="
-echo ""
-echo "Total Tests: $TOTAL_TESTS"
 echo -e "${GREEN}Passed: $TESTS_PASSED${NC}"
 echo -e "${RED}Failed: $TESTS_FAILED${NC}"
-echo "Pass Rate: ${PASS_RATE}%"
-echo ""
-
-if [ "$TESTS_FAILED" -eq 0 ]; then
-    echo -e "${GREEN}✓ All counted tests passed. Review warnings separately. Recovery was not tested.${NC}"
-    exit 0
-elif [ "$PASS_RATE" -ge 90 ]; then
-    echo -e "${YELLOW}⚠ Most tests passed. Review failures above.${NC}"
-    exit 1
-else
-    echo -e "${RED}✗ Multiple failures detected. System needs attention.${NC}"
-    exit 1
-fi
+echo "Review warnings separately. Recovery was not tested."
+[ "$TESTS_FAILED" -eq 0 ]

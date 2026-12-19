@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Custom PostgreSQL administrators** can restart a populated cluster when image migrations run. Keep `POSTGRES_USER` or `POSTGRES_USER_FILE` set to the cluster's administrator. Previously migration could fail with `role "postgres" does not exist`.
+
 ### Compose deployments
 
 - **PgBouncer 1.26.1 → 1.26.2** in the primary stack and single-VPS example prevents transaction pooling from forwarding part of a query to another user's connection. The [security release](https://www.pgbouncer.org/changelog) also rejects empty SCRAM credentials and null password lookups, fixes crashes during login and database removal, and handles malformed SCRAM replies and memory exhaustion during prepared statement parsing safely.

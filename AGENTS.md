@@ -4,7 +4,7 @@
 
 **Before edits, retries or tuning**, identify the operator outcome, data at risk and what would disprove success. Correct missing or misleading instructions in the nearest auto-loaded guide and the durable contract first, then reorder dependent work in the procedure, then change code. Remove superseded directions from every entry point. Keep open tasks in the roadmap and lasting constraints at the decision they govern.
 
-For updates, close the full [.claude/commands/update.md](.claude/commands/update.md) matrix. Check [major compatibility](docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility) before changing pins.
+For updates, close the full [.claude/commands/update.md](.claude/commands/update.md) matrix. Check [major compatibility](docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility) before changing pins or declaring a target major compatible. Include the settings the image writes at startup.
 
 • **Bun-First**: All scripts use Bun TypeScript. Prefer Bun APIs to usuals from Node.js when possible and reasonable. See Development Standards below. **But NO Bun in the final images**. And DO NOT USE bunx, `bun x`, npm, npx, pnpm, pnpx, yarn or corepack — NEVER!! (`.claude/settings.json` denies each; run a `package.json` script or `./node_modules/.bin/<tool>` instead)
 • **TS-First**: YAML workflows are orchestration only — all logic, verification, and diagnostics belong in TypeScript scripts that can be tested locally. Nix files (`flake.nix`, `nix/`) build what the manifest declares and stay as simple as possible — logic and nuances belong in TypeScript scripts.

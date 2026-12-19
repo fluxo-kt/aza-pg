@@ -80,7 +80,7 @@ Check:
 
 ### Decide the PostgreSQL line before selecting dependent tags
 
-Apply [major compatibility](../../docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility). Check server availability, each enabled dependency and the predecessor's versioned libraries first. Distinguish unsupported, unverified and ready. Keep updating the supported line while resolving blockers. Never drop an extension to make a major pass.
+Apply [major compatibility](../../docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility). Check server availability, generated and retained settings, each enabled dependency and the predecessor's versioned libraries first. Distinguish unsupported, unverified and ready. Keep updating the supported line while resolving blockers. Never drop an extension to make a major pass.
 
 ## Pre-Flight: Additional Checks (MANDATORY)
 

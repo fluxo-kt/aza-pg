@@ -14,7 +14,7 @@ Known defects and missing work, most severe first. Each entry says why it matter
 
 - Resolve the TimescaleDB support and foreign-key requirements on both majors with a stable release or verified backport.
 - Port [pgvectorscale](https://github.com/timescale/pgvectorscale/blob/0.9.1/pgvectorscale/Cargo.toml) and [pg_jsonschema](https://github.com/supabase/pg_jsonschema/blob/v0.3.4/Cargo.toml) to pg19-capable pgrx or use compatible upstream releases.
-- Adapt `docker/postgres/docker-auto-config-entrypoint.sh.template` and its generated output to [the target major’s I/O settings](docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility). Check the startup report and effective settings on both majors, including a retained `io_workers` override.
+- Adapt `docker/postgres/docker-auto-config-entrypoint.sh.template` and its generated output to [the target major’s I/O settings](docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility). Update the auto-config tests for both majors. Verify the startup report against the server and cover a retained `io_workers` override.
 - Verify [major compatibility](docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility) across the entire enabled manifest. If the published predecessor lacks matching libraries, prepare a PostgreSQL 18 bridge first. Require the actual digest-to-candidate transfer and full PostgreSQL 19 gate.
 
 ## Medium

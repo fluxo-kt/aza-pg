@@ -186,10 +186,10 @@ In Coolify UI:
 2. Click: Create Network
 3. Network Name: `aza-pg-network`
 4. Driver: `bridge`
-5. Subnet: `172.20.0.0/16`
+5. Use `172.20.0.0/16` with IPv6 disabled. If the UI cannot select IPv4 only, use the host command below.
 6. Click: Create
 
-**Why:** Allows microservices in different Coolify stacks to connect to the same database without UUID-mangled hostnames.
+The dedicated network gives services in different Coolify stacks stable database names. PostgreSQL listens on IPv4. On dual-stack networks PgBouncer can try an unreachable IPv6 address and delay new connections until it retries. Do not remove a live network to change this setting. Plan a network cutover with all attached services.
 
 **How services connect to this network:**
 
@@ -204,6 +204,7 @@ In Coolify UI:
 ```bash
 docker network create \
   --driver bridge \
+  --ipv6=false \
   --subnet 172.20.0.0/16 \
   aza-pg-network
 

@@ -42,6 +42,7 @@ services:
       timeout: 5s
       retries: 5
       start_period: 30s
+      start_interval: 1s
 
   # PgBouncer - Connection Pooling
   pgbouncer:
@@ -99,6 +100,9 @@ services:
       interval: 10s
       timeout: 5s
       retries: 3
+      # Setup waits for a successful login before starting monitoring.
+      start_period: 10s
+      start_interval: 1s
 
   # Prometheus PostgreSQL Exporter
   postgres-exporter:

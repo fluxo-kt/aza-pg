@@ -114,10 +114,13 @@ fi
 
 # Step 4: Create Docker network
 log_info "Creating Docker network 'aza-pg-network'..."
-if docker network inspect aza-pg-network &>/dev/null; then
+if ipv6=$(docker network inspect aza-pg-network --format '{{.EnableIPv6}}' 2>/dev/null); then
     log_info "Network already exists"
+    if [[ "$ipv6" == true ]]; then
+        log_warn "PgBouncer may try IPv6 for IPv4-only PostgreSQL. See docs/DEPLOYMENT.md §3.1 before changing a shared network."
+    fi
 else
-    docker network create --driver bridge --subnet 172.20.0.0/16 aza-pg-network
+    docker network create --driver bridge --ipv6=false --subnet 172.20.0.0/16 aza-pg-network
     log_info "Network created successfully"
 fi
 

@@ -19,7 +19,7 @@ import { TIMEOUTS } from "../config/test-timeouts";
 import { waitForPostgres } from "../utils/docker";
 import { resolveImageTag } from "./image-resolver";
 import { stageStack } from "./staged-stack";
-import { sqlOk } from "../utils/psql";
+import { psql, sqlOk, sqlScript } from "../utils/psql";
 
 const image = resolveImageTag();
 const suffix = crypto.randomUUID().slice(0, 8);
@@ -154,18 +154,32 @@ try {
     console.log(`   prepared statement ran on backend ${pids[0]}, then ${pids[1]}`);
   });
 
-  await step("wrong password is refused by PgBouncer", async () => {
-    const r = await sqlOk(postgres, "SELECT 1", {
+  async function expectLoginRefused(user: string, password: string) {
+    const result = await psql(postgres, "SELECT 1", {
       ...viaPgbouncer,
-      env: { PGPASSWORD: `${POSTGRES_PASSWORD}x` },
-    }).then(
-      () => "accepted",
-      (e: Error) => e.message
-    );
-    // PgBouncer answers a failed SCRAM exchange with "SASL authentication failed".
-    if (!/FATAL: +SASL authentication failed/.test(r)) {
-      throw new Error(`expected an auth failure, got: ${r}`);
+      user,
+      env: { PGPASSWORD: password },
+    });
+    if (result.ok || !/FATAL: +SASL authentication failed/.test(result.err)) {
+      throw new Error(`expected SCRAM rejection, got: ${result.ok ? "accepted" : result.err}`);
     }
+  }
+
+  await step("wrong password is refused by PgBouncer", () =>
+    expectLoginRefused(SUPERUSER, `${POSTGRES_PASSWORD}x`)
+  );
+
+  await step("PgBouncer checks password expiry on each login", async () => {
+    const admin = { user: SUPERUSER };
+    const env = { PGPASSWORD: crypto.randomUUID() };
+    const client = { ...viaPgbouncer, user: "expiry_check", env };
+    const createLogin = "\\getenv pw PGPASSWORD\nCREATE ROLE expiry_check LOGIN PASSWORD :'pw';\n";
+    await sqlScript(postgres, createLogin, { ...admin, env });
+    await sqlOk(postgres, "SELECT 1", client);
+    await sqlOk(postgres, "ALTER ROLE expiry_check VALID UNTIL '-infinity'", admin);
+    await expectLoginRefused(client.user, env.PGPASSWORD);
+    await sqlOk(postgres, "ALTER ROLE expiry_check VALID UNTIL 'infinity'", admin);
+    await sqlOk(postgres, "SELECT 1", client);
   });
 
   await step("auth_user logs in with the expected .pgpass escaping", async () => {

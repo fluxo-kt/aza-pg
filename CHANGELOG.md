@@ -11,7 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Compose deployments
 
-- **PgBouncer 1.26.1 → 1.26.2** in the primary stack and single-VPS example prevents transaction pooling from forwarding part of a query to another user's connection. Recreate the PgBouncer service with the updated Compose file and update any `PGBOUNCER_IMAGE` override. The [security release](https://www.pgbouncer.org/changelog) also rejects empty SCRAM credentials and null password lookups, fixes crashes during login and database removal, and handles malformed SCRAM replies and memory exhaustion during prepared statement parsing safely.
+- **PgBouncer 1.26.1 → 1.26.2** in the primary stack and single-VPS example prevents transaction pooling from forwarding part of a query to another user's connection. The [security release](https://www.pgbouncer.org/changelog) also rejects empty SCRAM credentials and null password lookups, fixes crashes during login and database removal, and handles malformed SCRAM replies and memory exhaustion during prepared statement parsing safely.
+- **Primary stack** now enforces PostgreSQL password expiry (`VALID UNTIL`) for new logins through `auth_query`. Renew expired application passwords before rollout. The single-VPS example uses a static user list.
+
+Apply the updated Compose file and, on the primary, `configs/pgbouncer.ini.template` together. Remove any `PGBOUNCER_IMAGE` override or update it to 1.26.2 or later. Older builds mishandle the null password returned for expired logins (CVE-2026-145678). Drain pooled clients before running `docker compose up -d --no-deps --force-recreate --wait pgbouncer` in the deployment directory. This disconnects pooled clients and leaves PostgreSQL running.
 
 ## [v18.7-202612122123] - 2026-12-12
 

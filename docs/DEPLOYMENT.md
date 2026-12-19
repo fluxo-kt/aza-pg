@@ -329,7 +329,7 @@ The compose file bind-mounts configuration files from paths next to it, and crea
 
 - `prometheus/prometheus.yml` and `prometheus/postgres_exporter_queries.yaml`
 - `grafana/provisioning/`
-- `pgbouncer/userlist.txt`: generated from PostgreSQL after the first start (see `pgbouncer/userlist.txt.example`); PgBouncer runs as uid 70, so `chown 70:70` it before `chmod 600`
+- `pgbouncer/lookup.txt` holds the generated service password. Keep it private to uid 70. Never add clients here because they would bypass PostgreSQL password expiry.
 
 **Method 1: Via Coolify File Manager (Recommended)**
 
@@ -354,9 +354,9 @@ cd /opt/aza-pg-stack
 
 In Coolify UI:
 
-1. Review all configurations
-2. Click: Deploy
-3. Monitor deployment logs in real-time
+1. Start PostgreSQL first. Keep the deployment files and matching `.env` together on the host.
+2. From that directory run `sudo ./scripts/setup.sh --credentials-only postgres` with the actual PostgreSQL container name. Mount the resulting `pgbouncer/lookup.txt` read-only as shown in Compose.
+3. Deploy the other services, including both PgBouncer configs. Check the logs and health before admitting clients.
 
 **Verify all services started:**
 Check the Services tab - all containers should show "Running" status.
@@ -416,25 +416,9 @@ docker exec postgres psql -U postgres -c "SHOW random_page_cost;"
 
 ### Step 6: Configure Monitoring
 
-**6.1 Create monitoring database user**
+**6.1 Monitoring access**
 
-The password must equal `MONITORING_PASSWORD`: the postgres-exporter logs in with it. In Coolify UI, execute in postgres container:
-
-```bash
-psql -U postgres -c "
-CREATE USER monitoring WITH PASSWORD 'YOUR_MONITORING_PASSWORD';
-GRANT pg_monitor TO monitoring;
-"
-```
-
-**Bare VPS Alternative:**
-
-```bash
-docker exec postgres psql -U postgres -c "
-CREATE USER monitoring WITH PASSWORD 'YOUR_MONITORING_PASSWORD';
-GRANT pg_monitor TO monitoring;
-"
-```
+Setup provisions the monitoring login and grants `pg_monitor`. Only the configured administrator and monitoring login can use the pool. Recreate PgBouncer after credential setup rotates its private lookup password. Drain clients first. For upgrades from a static user list, review any custom logins before switching and remove the obsolete `pgbouncer/userlist.txt` after verification.
 
 **6.2 Configure Grafana Domain (Optional)**
 
@@ -1409,7 +1393,7 @@ All configuration files are in:
 
 - `docker-compose.yml` - Main stack definition
 - `prometheus/` - Metrics collection config and the exporter's queries
-- `pgbouncer/userlist.txt` - Connection pooler logins, generated after the first start
+- `pgbouncer/lookup.txt` - Private PgBouncer lookup password. Regenerate through setup after restoring PostgreSQL.
 - `grafana/` - Dashboard configurations
 - `scripts/` - Helper scripts
 

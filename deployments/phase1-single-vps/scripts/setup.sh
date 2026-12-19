@@ -72,12 +72,45 @@ for var in "${required_vars[@]}"; do
     fi
 done
 
-if [ "${MONITORING_USER:-monitoring}" = "${POSTGRES_USER:-postgres}" ]; then
-    log_error "MONITORING_USER must differ from POSTGRES_USER to protect the administrator password"
+admin=${POSTGRES_USER:-postgres}
+monitor=${MONITORING_USER:-monitoring}
+if [[ "$admin" == "$monitor" || "$admin" == aza_pool_lookup || "$monitor" == aza_pool_lookup ]]; then
+    log_error "POSTGRES_USER, MONITORING_USER and aza_pool_lookup must be distinct"
+    exit 1
+fi
+if [[ $# != 0 && ( $# != 2 || $1 != --credentials-only || $2 == -* ) ]]; then
+    log_error "Usage: setup.sh [--credentials-only POSTGRES_CONTAINER]"
     exit 1
 fi
 
 log_info "All required variables are set"
+
+cd "$DEPLOY_DIR"
+
+prepare_credentials() (
+    # Replace the private file only after the transaction succeeds. A failed rerun must never truncate a live mount.
+    umask 077
+    if [[ -d pgbouncer/lookup.txt ]]; then
+        log_error "Expected a file at pgbouncer/lookup.txt. Move the directory aside before setup."
+        exit 1
+    fi
+    credential=$(mktemp pgbouncer/.lookup.XXXXXXXX)
+    trap 'rm -f "$credential"' EXIT
+    # Check ownership before rotating anything in PostgreSQL.
+    chown 70:70 "$credential"
+    MONITORING_USER="$monitor" MONITORING_PASSWORD="$MONITORING_PASSWORD" \
+        docker exec -i -e MONITORING_USER -e MONITORING_PASSWORD "$1" \
+        psql -XAtq -U "$admin" -d "${POSTGRES_DB:-main}" -v ON_ERROR_STOP=1 -v admin_user="$admin" \
+        < pgbouncer/credentials.psql > "$credential"
+    test -s "$credential"
+    mv -f "$credential" pgbouncer/lookup.txt
+)
+
+if [[ ${1:-} == --credentials-only ]]; then
+    prepare_credentials "${2:?Specify the running PostgreSQL container}"
+    log_info "Recreate PgBouncer to mount the new lookup credential."
+    exit 0
+fi
 
 # Step 4: Create Docker network
 log_info "Creating Docker network 'aza-pg-network'..."
@@ -88,58 +121,24 @@ else
     log_info "Network created successfully"
 fi
 
-# Recover the empty directory Docker creates if someone starts PgBouncer before its credentials exist.
-USERLIST="$DEPLOY_DIR/pgbouncer/userlist.txt"
-if [ -d "$USERLIST" ]; then
-    log_warn "Removing the directory an earlier 'docker compose up' created at pgbouncer/userlist.txt"
-    rmdir "$USERLIST" # refuses a non-empty directory, so nothing an operator put there is lost
-fi
 # Pull images
 log_info "Pulling Docker images..."
-cd "$DEPLOY_DIR"
 docker compose pull
 
 # Let the configured health check reject the temporary initdb server before preparing dependent services.
 log_info "Starting PostgreSQL..."
 docker compose up --wait postgres
 
-# Use one session to prepare the login and read both SCRAM entries. Keep the password out of argv and SQL text.
 log_info "Preparing monitoring and PgBouncer credentials..."
-USERLIST_ROWS=$(MONITORING_USER="${MONITORING_USER:-monitoring}" MONITORING_PASSWORD="$MONITORING_PASSWORD" \
-    docker compose exec -T -e MONITORING_USER -e MONITORING_PASSWORD postgres \
-    psql -XAtq -U "${POSTGRES_USER:-postgres}" -d postgres -v ON_ERROR_STOP=1 -v admin_user="${POSTGRES_USER:-postgres}" <<'EOF'
-\getenv mon_user MONITORING_USER
-\getenv mon_pass MONITORING_PASSWORD
-SELECT format('CREATE ROLE %I LOGIN', :'mon_user')
-WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'mon_user') \gexec
-ALTER ROLE :"mon_user" WITH LOGIN PASSWORD :'mon_pass';
-GRANT pg_monitor TO :"mon_user";
-SELECT '"' || usename || '" "' || passwd || '"'
-FROM pg_shadow WHERE usename IN (:'admin_user', :'mon_user') AND passwd LIKE 'SCRAM-SHA-256$%';
-EOF
-)
-
-# Write only after the query succeeds. PgBouncer runs as uid 70 and the file contains password hashes.
-if [[ "$USERLIST_ROWS" != *$'\n'* ]]; then
-    log_error "PostgreSQL must have distinct administrator and monitoring logins with SCRAM passwords"
-    exit 1
-fi
-(umask 077; printf '%s\n' "$USERLIST_ROWS" > "$USERLIST")
-if ! chown 70:70 "$USERLIST"; then
-    log_error "chown 70:70 pgbouncer/userlist.txt failed (needs root); PgBouncer could not read it"
-    exit 1
-fi
-chmod 600 "$USERLIST"
+prepare_credentials "$(docker compose ps -q postgres)"
 
 log_info "PostgreSQL auto-configuration:"
 docker compose exec -T postgres psql -X -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-main}" \
     -v ON_ERROR_STOP=1 -c "SELECT name, current_setting(name) FROM pg_settings
         WHERE name IN ('shared_buffers', 'max_connections', 'random_page_cost') ORDER BY name"
 
-# On a rerun an already running pooler must reload the credentials from disk.
-if [ -n "$(docker compose ps --status running -q pgbouncer)" ]; then
-    docker compose restart pgbouncer
-fi
+# A running pooler still has the old file mounted after the atomic rename.
+docker compose up -d --no-deps --force-recreate --wait pgbouncer
 log_info "Starting the remaining services..."
 docker compose up --wait
 log_info "Waiting for Prometheus to scrape every monitoring target..."

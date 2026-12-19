@@ -453,7 +453,7 @@ docker exec postgres psql -U postgres -c \
     "ALTER USER postgres WITH PASSWORD '$NEWPASS';"
 
 # Update .env with new password
-# Restart PgBouncer after updating userlist.txt
+# Recreate PgBouncer and the pooler exporter to refresh their environment. Drain existing clients first.
 
 # 6. Review audit logs (pgaudit)
 # pgaudit writes to the server log (stderr), not a table; the image leaves pgaudit.log at 'none', so these lines

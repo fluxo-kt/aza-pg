@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Compose deployments
 
 - **PgBouncer 1.26.1 → 1.26.2** in the primary stack and single-VPS example prevents transaction pooling from forwarding part of a query to another user's connection. The [security release](https://www.pgbouncer.org/changelog) also rejects empty SCRAM credentials and null password lookups, fixes crashes during login and database removal, and handles malformed SCRAM replies and memory exhaustion during prepared statement parsing safely.
-- **Primary stack** now enforces PostgreSQL password expiry (`VALID UNTIL`) for new logins through `auth_query`. Renew expired application passwords before rollout. The single-VPS example uses a static user list.
+- **Primary and single-VPS deployments** check PostgreSQL password expiry (`VALID UNTIL`) for each new pooled client. Renew expired passwords before rollout.
+- **Single-VPS migration** replaces static client hashes with a private lookup login. Only the configured administrator and monitoring login are admitted, each as itself. Review custom user lists before switching. With PostgreSQL running, copy the updated deployment files, keep your `.env` and run `sudo ./scripts/setup.sh --credentials-only postgres` using the actual container name. Mount the generated `pgbouncer/lookup.txt` as shown in Compose. Remove the old `pgbouncer/userlist.txt` after verification.
 
 Apply the updated Compose file and, on the primary, `configs/pgbouncer.ini.template` together. Remove any `PGBOUNCER_IMAGE` override or update it to 1.26.2 or later. Older builds mishandle the null password returned for expired logins (CVE-2026-145678). Drain pooled clients before running `docker compose up -d --no-deps --force-recreate --wait pgbouncer` in the deployment directory. This disconnects pooled clients and leaves PostgreSQL running.
 

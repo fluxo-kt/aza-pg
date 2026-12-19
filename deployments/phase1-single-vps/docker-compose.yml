@@ -51,7 +51,7 @@ services:
       ghcr.io/icoretech/pgbouncer-docker:1.26.2@sha256:2bca2814072b4a37482e3407c33a69e7cd7dcaec74c234f9248e4c66e3622acf
     container_name: pgbouncer
     restart: unless-stopped
-    # Keep the uid aligned with setup.sh even across image changes. Only the owner can read userlist.txt.
+    # Only the owner of the lookup credential can read it.
     user: "70:70"
     environment:
       # For the healthcheck's psql only: PgBouncer authenticates every client with scram-sha-256
@@ -59,8 +59,15 @@ services:
     configs:
       - source: pgbouncer.ini
         target: /etc/pgbouncer/pgbouncer.ini
+      - source: pool-access
+        target: /etc/pgbouncer/access.conf
     volumes:
-      - ./pgbouncer/userlist.txt:/etc/pgbouncer/userlist.txt:ro
+      - type: bind
+        source: ./pgbouncer/lookup.txt
+        target: /etc/pgbouncer/lookup.txt
+        read_only: true
+        bind:
+          create_host_path: false
     networks:
       - aza-pg-network
     ports:
@@ -203,19 +210,26 @@ services:
           memory: 512M
 
 configs:
-  # Compose interpolates ${…} in inline content (Compose 2.23.1+), so the .env knobs reach PgBouncer without a
-  # generator script. No password here: logins reuse each client's SCRAM secret from userlist.txt.
+  # The lookup role is in auth_file, so auth_query cannot deny it client access.
+  pool-access:
+    content: |
+      host all aza_pool_lookup all reject
+      host all all all scram-sha-256
   pgbouncer.ini:
     content: |
       [databases]
-      ${POSTGRES_DB:-main} = host=postgres port=5432 auth_user=${POSTGRES_USER:-postgres}
+      ${POSTGRES_DB:-main} = host=postgres port=5432
 
       [pgbouncer]
       listen_addr = 0.0.0.0
       listen_port = 6432
       unix_socket_dir =
-      auth_type = scram-sha-256
-      auth_file = /etc/pgbouncer/userlist.txt
+      auth_type = hba
+      auth_hba_file = /etc/pgbouncer/access.conf
+      auth_file = /etc/pgbouncer/lookup.txt
+      auth_user = aza_pool_lookup
+      auth_dbname = ${POSTGRES_DB:-main}
+      auth_query = SELECT * FROM aza_pool.credentials($$1)
       pool_mode = ${PGBOUNCER_POOL_MODE:-transaction}
       max_client_conn = ${PGBOUNCER_MAX_CLIENT_CONN:-2000}
       default_pool_size = ${PGBOUNCER_DEFAULT_POOL_SIZE:-25}

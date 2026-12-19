@@ -87,13 +87,9 @@ fi
 log_info "All required variables are set ✓"
 echo ""
 
-# Step 3: Check PgBouncer userlist.txt (will need to be generated after first deployment)
-log_step "Checking PgBouncer configuration..."
-if [ ! -f "$DEPLOY_DIR/pgbouncer/userlist.txt" ]; then
-    log_warn "pgbouncer/userlist.txt not found - will be generated after PostgreSQL deployment"
-    log_warn "After deploying PostgreSQL, follow step 3 (GENERATE PGBOUNCER USERLIST) printed below"
-else
-    log_info "pgbouncer/userlist.txt exists ✓"
+if [ ! -r "$DEPLOY_DIR/pgbouncer/credentials.psql" ]; then
+    log_error "Copy the pgbouncer directory alongside scripts before provisioning."
+    exit 1
 fi
 
 # Step 4: Check Prometheus config
@@ -133,26 +129,20 @@ echo "   • Paste docker-compose.yml postgres service section"
 echo "   • Environment variables (from .env):"
 for var in POSTGRES_PASSWORD POSTGRES_DB POSTGRES_USER POSTGRES_MEMORY POSTGRES_WORKLOAD_TYPE POSTGRES_STORAGE_TYPE POSTGRES_ACTIVE_CONNECTIONS_PERCENT POSTGRES_IMAGE; do
     if [ -n "${!var:-}" ]; then
-        echo "     - $var=${!var}"
+        echo "     - $var"
     fi
 done
 echo "   • Connect to network: aza-pg-network"
 echo "   • Deploy"
 echo ""
-echo "3. GENERATE PGBOUNCER USERLIST (after PostgreSQL is running):"
-echo "   • Open PostgreSQL terminal in Coolify"
-echo "   • Run: psql -U postgres -Atq -c \"SELECT '\\\"' || usename || '\\\" \\\"' || passwd || '\\\"' FROM pg_shadow WHERE usename = 'postgres';\""
-echo "   • Copy output to pgbouncer/userlist.txt"
+echo "3. PREPARE MONITORING AND POOL ACCESS on the host after PostgreSQL is healthy:"
+echo "   • From the deployment directory with matching .env, substitute the actual container name:"
+echo "     sudo ./scripts/setup.sh --credentials-only postgres"
 echo ""
-echo "4. CREATE MONITORING USER (after PostgreSQL is running):"
-echo "   • Open PostgreSQL terminal in Coolify"
-echo "   • Run:"
-echo "     CREATE USER ${MONITORING_USER:-monitoring} WITH PASSWORD '${MONITORING_PASSWORD}';"
-echo "     GRANT pg_monitor TO ${MONITORING_USER:-monitoring};"
+echo "4. Mount pgbouncer/lookup.txt read-only for uid 70. Keep both Compose configs."
 echo ""
 echo "5. DEPLOY PGBOUNCER:"
-echo "   • Upload userlist.txt to Coolify volumes or mount"
-echo "   • Deploy PgBouncer service"
+echo "   • Recreate PgBouncer on every credential rotation"
 echo "   • Connect to network: aza-pg-network"
 echo ""
 echo "6. DEPLOY MONITORING STACK:"
@@ -170,7 +160,7 @@ echo "========================================="
 echo ""
 log_info "Environment values to copy into Coolify:"
 echo ""
-echo "POSTGRES_PASSWORD=${POSTGRES_PASSWORD}"
+echo "Copy POSTGRES_PASSWORD, MONITORING_PASSWORD and GRAFANA_ADMIN_PASSWORD privately from .env."
 echo "POSTGRES_DB=${POSTGRES_DB:-main}"
 echo "POSTGRES_USER=${POSTGRES_USER:-postgres}"
 echo "POSTGRES_MEMORY=${POSTGRES_MEMORY:-5120}"
@@ -178,8 +168,6 @@ echo "POSTGRES_WORKLOAD_TYPE=${POSTGRES_WORKLOAD_TYPE:-web}"
 echo "POSTGRES_STORAGE_TYPE=${POSTGRES_STORAGE_TYPE:-ssd}"
 echo "POSTGRES_ACTIVE_CONNECTIONS_PERCENT=${POSTGRES_ACTIVE_CONNECTIONS_PERCENT:-100}"
 echo "MONITORING_USER=${MONITORING_USER:-monitoring}"
-echo "MONITORING_PASSWORD=${MONITORING_PASSWORD}"
-echo "GRAFANA_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD}"
 [ -n "${POSTGRES_IMAGE:-}" ] && echo "POSTGRES_IMAGE=${POSTGRES_IMAGE}"
 echo ""
 echo "========================================="

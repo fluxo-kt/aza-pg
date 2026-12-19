@@ -254,17 +254,14 @@ if [ -f "$backup_config" ] && grep -q "CHANGE_ME\|YOUR_" "$backup_config"; then
 fi
 echo "Backups not tested. Verify the selected job and an isolated restore (docs/RUNBOOKS.md)."
 
-# PgBouncer userlist
-if [ -f "$DEPLOY_DIR/pgbouncer/userlist.txt" ]; then
-    test_pass "PgBouncer userlist.txt exists"
-
-    if grep -q "SCRAM-SHA-256" "$DEPLOY_DIR/pgbouncer/userlist.txt"; then
-        test_pass "PgBouncer using SCRAM-SHA-256 authentication"
-    else
-        test_warn "PgBouncer userlist format unexpected"
-    fi
+# A forced backend login can make SELECT 1 pass while granting a monitoring client administrator access.
+monitor=${MONITORING_USER:-monitoring}
+if identity=$(PGPASSWORD="$MONITORING_PASSWORD" docker exec -e PGPASSWORD postgres \
+    psql -XAtq -h pgbouncer -p 6432 -U "$monitor" -d "$db" -c 'SELECT current_user') &&
+    [ "$identity" = "$monitor" ]; then
+    test_pass "PgBouncer preserves the monitoring role"
 else
-    test_fail "PgBouncer userlist.txt not found"
+    test_fail "Monitoring login through PgBouncer failed or used a different role"
 fi
 
 test_section "8. Security Tests"
@@ -293,14 +290,10 @@ if [ -f "$DEPLOY_DIR/.env" ]; then
 fi
 
 # Test 8.3: File permissions
-# PgBouncer runs as uid 70: at mode 600 it reads the file only if it owns it
-USERLIST_PERMS=$(docker exec pgbouncer stat -c "%a %u" /etc/pgbouncer/userlist.txt)
-if [ "$USERLIST_PERMS" = "600 70" ]; then
-    test_pass "userlist.txt permissions correct (600, owner uid 70)"
-elif [ "${USERLIST_PERMS#600 }" != "$USERLIST_PERMS" ]; then
-    test_fail "userlist.txt is mode 600 but owned by uid ${USERLIST_PERMS#600 }: PgBouncer (uid 70) cannot read it; chown 70:70"
+if [ "$(docker exec pgbouncer stat -c "%a %u" /etc/pgbouncer/lookup.txt)" = "600 70" ]; then
+    test_pass "Lookup password is private to PgBouncer"
 else
-    test_warn "userlist.txt mode/owner: $USERLIST_PERMS (should be 600 70)"
+    test_fail "Set pgbouncer/lookup.txt to mode 600 and owner 70:70"
 fi
 
 test_section "9. Resource Usage"

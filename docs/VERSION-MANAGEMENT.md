@@ -124,6 +124,17 @@ Require a stable server packaged at the locked nixpkgs revision. Check every ena
 
 Check generated settings and retained overrides with the target binary before first start. Compare the startup report with the running server after overrides. Cover both fresh and reused volumes. [PostgreSQL 19 removed `io_workers`](https://www.postgresql.org/docs/19/release-19.html). Keep the fixed count on 18 only. For 19 use [automatic worker scaling](https://www.postgresql.org/docs/19/runtime-config-resource.html#GUC-IO-METHOD). A fixed count defines neither a minimum nor a maximum. Flag obsolete operator overrides instead of guessing which limit they meant. Sources read 2026-12-19.
 
+### PostgreSQL 19 compatibility
+
+The [locked nixpkgs](https://github.com/NixOS/nixpkgs/blob/a349d4b3ce421fa2a68b233bf13609665ebf0884/pkgs/servers/sql/postgresql/19.nix) supplies 19.0. The [18.7 manifest](../scripts/extensions/manifest-data.ts) cannot move to 19 by changing the server pin alone. Sources and local checks below are from 2026-12-19.
+
+- [TimescaleDB 2.32.3](https://github.com/timescale/timescaledb/blob/2.32.3/CMakeLists.txt) rejects 19 without `EXPERIMENTAL`. The manifest also excludes 19. Main accepts 19 and contains the [hypertable foreign-key fix](https://github.com/timescale/timescaledb/pull/11227). A version check alone cannot establish that the fix ships.
+- [pgvectorscale 0.9.1](https://github.com/timescale/pgvectorscale/blob/0.9.1/pgvectorscale/Cargo.toml) and [pg_jsonschema v0.3.4](https://github.com/supabase/pg_jsonschema/blob/v0.3.4/Cargo.toml) expose `pg18` without `pg19`. [pgvectorscale 45cf139](https://github.com/timescale/pgvectorscale/blob/45cf139/pgvectorscale/Cargo.toml) declares `pg19` with pgrx 0.19.5. That establishes a port source, not a released build. [pgAudit](https://github.com/pgaudit/pgaudit/blob/19.0/README.md) tracks the server major.
+- [Wrappers v0.6.4](https://github.com/supabase/wrappers/blob/v0.6.4/wrappers/Cargo.toml) also lacks `pg19`. The [flake](../flake.nix) builds it separately for maintenance. It does not ship in the image.
+- On ARM64, aza-pg 18.7 `bb49fbf49f35` with two CPUs and 512 MB reported and accepted `io_workers=1`. Stock `postgres:19-alpine` 19.0 rejected that setting. With `io_method=worker` alone it started and reported a range of 2–8.
+
+### Upgrade acceptance
+
 Test first start from the published predecessor digest with real data, compressed hypertables and operator settings. A synthetic transfer tests mechanics only. If the target lacks libraries referenced by that cluster, a matching old-major release must precede the transition. Verify refusal and recovery on failure, restart after success and [rollback from backup](UPGRADING.md).
 
 ---

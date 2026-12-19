@@ -10,10 +10,10 @@ Known defects and missing work, most severe first. Each entry says why it matter
 
 ### PostgreSQL 19 compatibility
 
-[PostgreSQL 19 is stable](https://www.postgresql.org/about/news/postgresql-19-released-3449/). The [TimescaleDB 2.32.3 build](https://github.com/timescale/timescaledb/blob/2.32.3/CMakeLists.txt) rejects PostgreSQL 19 without `EXPERIMENTAL`. Main accepts 19 and includes the [hypertable foreign-key fix](https://github.com/timescale/timescaledb/pull/11227) (read 2026-12-10).
+Keep 18 supported. Apply the [PostgreSQL 19 compatibility constraints](docs/VERSION-MANAGEMENT.md#postgresql-19-compatibility) to the target image.
 
-- Resolve the TimescaleDB support and foreign-key requirements on both majors with a stable release or verified backport.
-- Port [pgvectorscale](https://github.com/timescale/pgvectorscale/blob/0.9.1/pgvectorscale/Cargo.toml) and [pg_jsonschema](https://github.com/supabase/pg_jsonschema/blob/v0.3.4/Cargo.toml) to pg19-capable pgrx or use compatible upstream releases.
+- Use a stable TimescaleDB release with 19 support and the hypertable foreign-key fix, or backport both changes. Preserve 18 support. Update the manifest’s major list and use pgAudit 19 on 19.
+- Enable `pg19` in the target manifest. Port pg_jsonschema and use the upstream pgvectorscale port with matching cargo-pgrx. Preserve CPU dispatch and parallel builds. Build Wrappers separately with its matching major feature.
 - Adapt `docker/postgres/docker-auto-config-entrypoint.sh.template` and its generated output to [the target major’s I/O settings](docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility). Update the auto-config tests for both majors. Verify the startup report against the server and cover a retained `io_workers` override.
 - Verify [major compatibility](docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility) across the entire enabled manifest. If the published predecessor lacks matching libraries, prepare a PostgreSQL 18 bridge first. Require the actual digest-to-candidate transfer and full PostgreSQL 19 gate.
 

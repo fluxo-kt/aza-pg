@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Compose deployments
+
+- **PgBouncer 1.26.1 → 1.26.2** in the primary stack and single-VPS example prevents transaction pooling from forwarding part of a query to another user's connection. Recreate the PgBouncer service with the updated Compose file and update any `PGBOUNCER_IMAGE` override. The [security release](https://www.pgbouncer.org/changelog) also rejects empty SCRAM credentials and null password lookups, fixes crashes during login and database removal, and handles malformed SCRAM replies and memory exhaustion during prepared statement parsing safely.
+
 ## [v18.7-202612122123] - 2026-12-12
 
 ### Breaking

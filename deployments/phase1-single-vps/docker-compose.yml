@@ -48,7 +48,7 @@ services:
     # The primary stack's image reads /etc/pgbouncer/pgbouncer.ini,
     # rendered by Compose from the `pgbouncer.ini` config at the end of this file.
     image: >-
-      ghcr.io/icoretech/pgbouncer-docker:1.26.1@sha256:8484791fe672410c8a42d89e35c264ec1e577bfe38a91e13a740ce162378585c
+      ghcr.io/icoretech/pgbouncer-docker:1.26.2@sha256:2bca2814072b4a37482e3407c33a69e7cd7dcaec74c234f9248e4c66e3622acf
     container_name: pgbouncer
     restart: unless-stopped
     # Keep the uid aligned with setup.sh even across image changes. Only the owner can read userlist.txt.

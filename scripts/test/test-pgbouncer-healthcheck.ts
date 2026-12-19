@@ -9,14 +9,10 @@
  *   - the rendered PgBouncer config is the one running (max_client_conn from the env, SHOW POOLS for the pool);
  *   - both exporters reach their targets (`pg_up 1`, `pgbouncer_up 1`; an exporter that cannot log in still serves
  *     /metrics with `pg_up 0`, so a healthy container proves nothing).
- * Every command passes its arguments as argv (docker exec -e …), never through `sh -c`, so no check can turn into
- * a shell assignment that exits 0.
- *
- * Usage: bun scripts/test/test-pgbouncer-healthcheck.ts [image]
+ * Usage: bun scripts/test-all.ts scripts/test/test-pgbouncer-healthcheck.ts
  */
 
 import { TIMEOUTS } from "../config/test-timeouts";
-import { waitForPostgres } from "../utils/docker";
 import { resolveImageTag } from "./image-resolver";
 import { stageStack } from "./staged-stack";
 import { psql, sqlOk, sqlScript } from "../utils/psql";
@@ -81,77 +77,36 @@ try {
     const logs = await stage.compose("logs", "--tail", "40").nothrow().quiet().text();
     throw new Error(`compose up failed: ${up.stderr.toString().trim()}\n${logs}`);
   }
-  await waitForPostgres({ container: postgres, user: SUPERUSER, timeout: TIMEOUTS.startup });
-
-  const viaPgbouncer = { host: "pgbouncer", port: 6432, user: SUPERUSER };
+  const viaPgbouncer = {
+    host: "pgbouncer",
+    port: 6432,
+    user: SUPERUSER,
+    env: { PGPASSWORD: POSTGRES_PASSWORD },
+  };
 
   await step("app user logs in through PgBouncer auth_query", async () => {
     // The superuser is not in userlist.txt, so PgBouncer must fetch its SCRAM secret with auth_query.
-    const who = await sqlOk(postgres, "SELECT current_user", {
-      ...viaPgbouncer,
-      env: { PGPASSWORD: POSTGRES_PASSWORD },
-    });
+    const who = await sqlOk(postgres, "SELECT current_user", viaPgbouncer);
     // [databases] pins the server login to pgbouncer_auth, so this is the pooled server session.
     if (who !== "pgbouncer_auth") throw new Error(`server session user was "${who}"`);
   });
 
   await step("a named prepared statement survives a pooled backend switch", async () => {
-    // The docs tell clients to keep driver prepared statements behind the pooler: PgBouncer tracks protocol-level ones
-    // in transaction mode (max_prepared_statements, on by default since 1.24), so a statement parsed on one server
-    // must still run after the client lands on another. A config setting it to 0 makes that advice false.
-    // The first execution's backend A must be busy when the second runs, so the second lands on another server. Which
-    // server PgBouncer hands a new client is its choice (other connections, polls included, reorder it under load), so
-    // holders are started until one is SEEN holding A. Those checks use the local socket, which takes no pooled server;
-    // each holder is awaited until visible, never a delay, or until its psql exits (refused, auth error), which would
-    // otherwise spin until the suite timeout and report nothing. A full pool without A held prints "A never held" and the
-    // pids then match, failing below. Holders are killed at the end: a client still open in PgBouncer holds the
-    // stack's teardown until Docker's stop timeout.
-    const psqlArgs = `psql -X -tA -h pgbouncer -p 6432 -U ${SUPERUSER} -d postgres`;
-    const local = `psql -X -tA -U ${SUPERUSER} -d postgres -c`;
-    const held = `SELECT count(*) FROM pg_stat_activity WHERE query LIKE 'BEGIN; SELECT pg_sleep%'`;
-    const script = `SELECT pg_backend_pid() \\parse s1
-\\bind_named s1 \\g /tmp/a
-\\! cat /tmp/a
-\\! a=$(cat /tmp/a); n=0; until [ "$(${local} "${held} AND pid = $a")" = 1 ]; do [ $n -lt 20 ] || { echo "A never held" >&2; break; }; ${psqlArgs} -c 'BEGIN; SELECT pg_sleep(600); COMMIT' >/dev/null 2>&1 & echo $! >> /tmp/holders; h=$!; n=$((n+1)); until [ "$(${local} "${held}")" = $n ]; do kill -0 $h 2>/dev/null || { echo "holder $n exited before PostgreSQL showed it" >&2; break 2; }; done; done
-\\bind_named s1 \\g
-\\! kill $(cat /tmp/holders)
+    // Parse once, then retire that backend via the private stack's local socket. A second bind
+    // must work without the driver parsing again, even if the pool had only one server.
+    const script = String.raw`SELECT pg_backend_pid() AS backend \parse s1
+\bind_named s1 \gset
+\echo :backend
+\setenv BACKEND :backend
+\! psql -XAt -U "$POSTGRES_USER" -d postgres -c "SELECT pg_terminate_backend($BACKEND, 5000)"
+\bind_named s1 \g
 `;
-    const proc = Bun.spawn(
-      [
-        "docker",
-        "exec",
-        "-i",
-        "-e",
-        `PGPASSWORD=${POSTGRES_PASSWORD}`,
-        postgres,
-        "psql",
-        "-X",
-        "-tA",
-        "-v",
-        "ON_ERROR_STOP=1",
-        "-h",
-        "pgbouncer",
-        "-p",
-        "6432",
-        "-U",
-        SUPERUSER,
-        "-d",
-        "postgres",
-      ],
-      { stdin: new Blob([script]), stdout: "pipe", stderr: "pipe" }
-    );
-    const [out, err, code] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ]);
-    const pids = out.trim().split("\n");
-    if (code !== 0 || pids.length !== 2 || pids[0] === pids[1]) {
-      throw new Error(
-        `expected two runs on different backends (exit ${code}): ${out.trim()} ${err.trim()}`
-      );
+    const out = await sqlScript(postgres, script, viaPgbouncer);
+    const [first, terminated, second] = out.trim().split("\n");
+    if (!first || terminated !== "t" || !second || first === second) {
+      throw new Error(`expected backend PID, successful termination, then a different PID: ${out}`);
     }
-    console.log(`   prepared statement ran on backend ${pids[0]}, then ${pids[1]}`);
+    console.log(`   prepared statement ran on backend ${first}, then ${second}`);
   });
 
   async function expectLoginRefused(user: string, password: string) {
@@ -245,6 +200,13 @@ try {
   await step("pgbouncer_exporter reports pgbouncer_up 1", async () =>
     expectMetricUp(await stage.hostPort("pgbouncer_exporter", 9127), "pgbouncer_up")
   );
+
+  await step("a populated primary with a renamed administrator survives recreation", async () => {
+    // Fresh init never runs the migration clients that could default to the absent postgres role.
+    await stage.compose("up", "--force-recreate", "--wait", "postgres").quiet();
+    const rows = await sqlOk(postgres, "SELECT 1 FROM cron_tick LIMIT 1", { user: SUPERUSER });
+    if (rows !== "1") throw new Error("primary lost its scheduled writes");
+  });
 } catch (err) {
   failures.push("stack start");
   console.error(`❌ ${err instanceof Error ? err.message : String(err)}`);

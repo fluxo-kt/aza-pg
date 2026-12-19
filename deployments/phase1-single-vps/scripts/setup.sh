@@ -87,28 +87,47 @@ log_info "All required variables are set"
 
 cd "$DEPLOY_DIR"
 
-prepare_credentials() (
-    # Replace the private file only after the transaction succeeds. A failed rerun must never truncate a live mount.
+create_lookup_file() (
+    # Concurrent setups must agree on one secret before either commits it.
     umask 077
-    if [[ -d pgbouncer/lookup.txt ]]; then
-        log_error "Expected a file at pgbouncer/lookup.txt. Move the directory aside before setup."
-        exit 1
-    fi
     credential=$(mktemp pgbouncer/.lookup.XXXXXXXX)
     trap 'rm -f "$credential"' EXIT
-    # Check ownership before rotating anything in PostgreSQL.
+    password=$(openssl rand -hex 32)
+    printf '"aza_pool_lookup" "%s"\n' "$password" > "$credential"
     chown 70:70 "$credential"
-    MONITORING_USER="$monitor" MONITORING_PASSWORD="$MONITORING_PASSWORD" \
-        docker exec -i -e MONITORING_USER -e MONITORING_PASSWORD "$1" \
-        psql -XAtq -U "$admin" -d "${POSTGRES_DB:-main}" -v ON_ERROR_STOP=1 -v admin_user="$admin" \
-        < pgbouncer/credentials.psql > "$credential"
-    test -s "$credential"
-    mv -f "$credential" pgbouncer/lookup.txt
+    ln "$credential" "$1"
 )
+
+prepare_credentials() {
+    local lookup=pgbouncer/lookup.txt replace=false
+    local credential=$lookup
+    if [[ ! -e "$lookup" && ! -L "$lookup" ]]; then
+        # A failed or interrupted rotation must retry the same password, even after a database commit.
+        credential=pgbouncer/.lookup.pending
+        if [[ ! -e "$credential" && ! -L "$credential" ]]; then
+            create_lookup_file "$credential"
+        fi
+        replace=true
+    fi
+    # Reject extra entries: each one bypasses live authentication. Accept older generated UUIDs too.
+    local entry='^"aza_pool_lookup" "([0-9a-f]{64}|[0-9a-f-]{36})"$'
+    if [[ -L "$credential" || ! -f "$credential" || ! $(< "$credential") =~ $entry ]]; then
+        log_error "Expected one generated credential in $credential. See docs/DEPLOYMENT.md §6.1 for recovery."
+        exit 1
+    fi
+    local secret=${BASH_REMATCH[1]}
+    LOOKUP_PASSWORD="$secret" MONITORING_USER="$monitor" MONITORING_PASSWORD="$MONITORING_PASSWORD" \
+        docker exec -i -e LOOKUP_PASSWORD -e MONITORING_USER -e MONITORING_PASSWORD "$1" \
+        psql -XAtqw -U "$admin" -d "${POSTGRES_DB:-main}" -v ON_ERROR_STOP=1 -v admin_user="$admin" -v replace_lookup="$replace" \
+        < pgbouncer/credentials.psql
+    if [[ "$replace" == true ]]; then
+        mv "$credential" "$lookup"
+    fi
+}
 
 if [[ ${1:-} == --credentials-only ]]; then
     prepare_credentials "${2:?Specify the running PostgreSQL container}"
-    log_info "Recreate PgBouncer to mount the new lookup credential."
+    log_info "If the lookup file changed, recreate PgBouncer to mount it."
     exit 0
 fi
 
@@ -140,8 +159,13 @@ docker compose exec -T postgres psql -X -U "${POSTGRES_USER:-postgres}" -d "${PO
     -v ON_ERROR_STOP=1 -c "SELECT name, current_setting(name) FROM pg_settings
         WHERE name IN ('shared_buffers', 'max_connections', 'random_page_cost') ORDER BY name"
 
-# A running pooler still has the old file mounted after the atomic rename.
-docker compose up -d --no-deps --force-recreate --wait pgbouncer
+# A bind mount can retain the old file across a rotation, even on a retry after setup was interrupted.
+docker compose up -d --no-deps pgbouncer
+mounted=$(docker compose exec -T pgbouncer cat /etc/pgbouncer/lookup.txt)
+if [[ "$mounted" != "$(< pgbouncer/lookup.txt)" ]]; then
+    docker compose up -d --no-deps --force-recreate pgbouncer
+fi
+
 log_info "Starting the remaining services..."
 docker compose up --wait
 log_info "Waiting for Prometheus to scrape every monitoring target..."

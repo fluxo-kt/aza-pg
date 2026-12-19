@@ -419,7 +419,9 @@ docker exec postgres psql -U postgres -c "SHOW random_page_cost;"
 
 **6.1 Monitoring access**
 
-Setup provisions the monitoring login and grants `pg_monitor`. Only the configured administrator and monitoring login can use the pool. Recreate PgBouncer after credential setup rotates its private lookup password. Drain clients first. For upgrades from a static user list, review any custom logins before switching and remove the obsolete `pgbouncer/userlist.txt` after verification.
+Setup creates the monitoring login with `pg_monitor` if absent. For an existing login, match `MONITORING_PASSWORD` to PostgreSQL. Setup never resets that login. Only the configured administrator and monitoring login can use the pool. Review custom logins before migrating from a static user list and remove the obsolete `pgbouncer/userlist.txt` after verification.
+
+Keep `pgbouncer/lookup.txt` across reruns. To rotate a lost or compromised lookup password, drain pooled clients, move the old file aside securely if present, and run `sudo ./scripts/setup.sh --credentials-only postgres` with the actual container name. Recreate PgBouncer to mount the replacement. If setup is interrupted, rerun it before admitting clients.
 
 **6.2 Configure Grafana Domain (Optional)**
 

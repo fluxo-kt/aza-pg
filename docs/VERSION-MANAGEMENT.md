@@ -122,6 +122,8 @@ CI (`.github/workflows/ci.yml`) runs `validate:all`, the image build and every r
 
 Require a stable server packaged at the locked nixpkgs revision. Check every enabled extension and tool against the target major on both release architectures, including preload order, versioned libraries, pgrx features and Rust requirements. Verify the pinned sources and actual builds. A newer tag alone proves none of these.
 
+Check generated settings and retained overrides against the target server before first start. [PostgreSQL 19 removed `io_workers`](https://www.postgresql.org/docs/19/release-19.html). Keep the fixed count on 18 only. For 19 use [automatic worker scaling](https://www.postgresql.org/docs/19/runtime-config-resource.html#GUC-IO-METHOD). A fixed count defines neither a minimum nor a maximum. Flag obsolete operator overrides instead of guessing which limit they meant. Sources read 2026-12-19.
+
 Test first start from the published predecessor digest with real data, compressed hypertables and operator settings. A synthetic transfer tests mechanics only. If the target lacks libraries referenced by that cluster, a matching old-major release must precede the transition. Verify refusal and recovery on failure, restart after success and [rollback from backup](UPGRADING.md).
 
 ---

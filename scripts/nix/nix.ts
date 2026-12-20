@@ -62,6 +62,36 @@ const NIX_IMAGE =
   "nixos/nix:2.36.0@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470";
 const NIX_VERSION = NIX_IMAGE.match(/:([^@]+)@/)![1];
 
+let emulatedImage: string | undefined;
+function builderImage(arch: string): string {
+  // Classic Docker binds the index to the first pulled architecture. Give the
+  // emulated builder its own immutable reference without maintaining a second pin.
+  if (arch === (process.arch === "arm64" ? "arm64" : "amd64")) return NIX_IMAGE;
+  if (emulatedImage) return emulatedImage;
+  const index = Bun.spawnSync(["docker", "buildx", "imagetools", "inspect", "--raw", NIX_IMAGE], {
+    timeout: 30_000,
+  });
+  if (
+    !index.success ||
+    !NIX_IMAGE.endsWith(new Bun.CryptoHasher("sha256").update(index.stdout).digest("hex"))
+  )
+    throw new Error(
+      `Cannot verify the pinned Nix builder index for ${nixPlatform}. Check Docker Buildx and registry access.`
+    );
+  const {
+    manifests,
+  }: { manifests: { platform: { os: string; architecture: string }; digest: string }[] } =
+    JSON.parse(index.stdout.toString());
+  const matches = manifests.filter(
+    ({ platform }) => platform.os === "linux" && platform.architecture === arch
+  );
+  const digest = matches[0]?.digest;
+  if (matches.length !== 1 || !digest || !/^sha256:[a-f0-9]{64}$/.test(digest))
+    throw new Error(`Expected one pinned Linux Nix builder for ${arch}. Inspect ${NIX_IMAGE}.`);
+  emulatedImage = `nixos/nix@${digest}`;
+  return emulatedImage;
+}
+
 /**
  * The store volume carries the Nix version because Docker copies the image's /nix into a named volume only while the
  * volume is empty: a volume filled by an older image keeps that image's Nix on PATH, so bumping NIX_IMAGE alone would
@@ -127,7 +157,7 @@ export function nixCommand(
     "-v",
     `${path.resolve(import.meta.dir, "container.gitconfig")}:/etc/gitconfig:ro`,
     ...dockerArgs,
-    NIX_IMAGE,
+    builderImage(arch),
     ...command,
   ];
 }

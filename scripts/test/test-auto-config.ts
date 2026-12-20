@@ -281,14 +281,24 @@ const ROWS: Row[] = [
     settings: { shared_buffers: "128MB", random_page_cost: "4.0", max_connections: "14" },
   },
   {
-    name: "6 GB + oltp + san + 4 CPU",
+    name: "ZFS WAL on SAN retains device tuning and durability",
     docker: [...memory("6g"), ...cpus(4)],
-    env: { POSTGRES_WORKLOAD_TYPE: "oltp", POSTGRES_STORAGE_TYPE: "san" },
+    env: {
+      POSTGRES_WORKLOAD_TYPE: "oltp",
+      POSTGRES_STORAGE_TYPE: "san",
+      POSTGRES_WAL_PROFILE: "zfs",
+    },
     // oltp 300×85% = 255; effective_io_concurrency is the value only san sets
     settings: {
       shared_buffers: "1536MB",
       max_connections: "255",
       effective_io_concurrency: "300",
+      wal_init_zero: "off",
+      wal_recycle: "off",
+      wal_compression: "zstd",
+      full_page_writes: "on",
+      synchronous_commit: "on",
+      fsync: "on",
       max_parallel_workers: "4",
     },
   },

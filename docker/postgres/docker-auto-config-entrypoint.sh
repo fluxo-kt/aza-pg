@@ -968,9 +968,23 @@ AUTO_CONFIG_FILE="${AUTO_CONFIG_DIR}/aza-auto-config.conf"
     echo "# Written at every start by docker-auto-config-entrypoint.sh; edits here are lost."
     echo "# Override a value with ALTER SYSTEM or -c name=value; postgresql.conf values below are replaced."
     # Later lines win, so the order is the precedence: aza-pg's base settings (logging, telemetry off, …) for every
-    # container, then the operator's file, then auto-tuning. A plain include, not include_if_exists: the image ships
+    # container, then WAL defaults, the operator's file and auto-tuning. A plain include, not include_if_exists: the image ships
     # the file, and a missing one should stop the server rather than silently drop the base settings.
     echo "include '/etc/postgresql/postgresql-base.conf'"
+    # WAL can live on another device. CoW can make zero filling and reuse costly,
+    # but write savings do not predict latency. Opt in per deployment, never in PGDATA.
+    case "${POSTGRES_WAL_PROFILE:-default}" in
+        default) ;;
+        zfs)
+            echo "wal_init_zero = off"
+            echo "wal_recycle = off"
+            echo "wal_compression = zstd"
+            ;;
+        *)
+            echo "[POSTGRES] ERROR: Set POSTGRES_WAL_PROFILE to default or zfs for the WAL filesystem." >&2
+            exit 1
+            ;;
+    esac
     conf_line include "$OPERATOR_CONFIG"
     for setting in "${AUTO_SETTINGS[@]}"; do
         conf_line "${setting%%=*} =" "${setting#*=}"

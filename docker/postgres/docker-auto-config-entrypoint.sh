@@ -976,9 +976,9 @@ AUTO_CONFIG_FILE="${AUTO_CONFIG_DIR}/aza-auto-config.conf"
     case "${POSTGRES_WAL_PROFILE:-default}" in
         default) ;;
         zfs)
-            echo "wal_init_zero = off"
-            echo "wal_recycle = off"
-            echo "wal_compression = zstd"
+            conf_line "wal_init_zero =" off
+            conf_line "wal_recycle =" off
+            conf_line "wal_compression =" zstd
             ;;
         *)
             echo "[POSTGRES] ERROR: Set POSTGRES_WAL_PROFILE to default or zfs for the WAL filesystem." >&2

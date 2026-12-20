@@ -281,24 +281,14 @@ const ROWS: Row[] = [
     settings: { shared_buffers: "128MB", random_page_cost: "4.0", max_connections: "14" },
   },
   {
-    name: "ZFS WAL on SAN retains device tuning and durability",
+    name: "6 GB + oltp + san + 4 CPU",
     docker: [...memory("6g"), ...cpus(4)],
-    env: {
-      POSTGRES_WORKLOAD_TYPE: "oltp",
-      POSTGRES_STORAGE_TYPE: "san",
-      POSTGRES_WAL_PROFILE: "zfs",
-    },
+    env: { POSTGRES_WORKLOAD_TYPE: "oltp", POSTGRES_STORAGE_TYPE: "san" },
     // oltp 300×85% = 255; effective_io_concurrency is the value only san sets
     settings: {
       shared_buffers: "1536MB",
       max_connections: "255",
       effective_io_concurrency: "300",
-      wal_init_zero: "off",
-      wal_recycle: "off",
-      wal_compression: "zstd",
-      full_page_writes: "on",
-      synchronous_commit: "on",
-      fsync: "on",
       max_parallel_workers: "4",
     },
   },
@@ -515,10 +505,20 @@ async function main(): Promise<void> {
             ...memory("512m"),
             ...cpus(1),
             "-e",
+            "POSTGRES_WAL_PROFILE=zfs",
+            "-e",
             `POSTGRES_SHARED_PRELOAD_LIBRARIES=${defaultPreload},set_user`,
           ],
           async (container) => {
             await assertGeneratedSettingsApplied(container);
+            // Durability defaults need never appear in a file. Ask the serving process.
+            const wal = await sqlOk(
+              container,
+              `SELECT current_setting('wal_init_zero'), current_setting('wal_recycle'),
+              current_setting('wal_compression'), current_setting('fsync'), current_setting('full_page_writes'), current_setting('synchronous_commit')`
+            );
+            if (wal !== "off|off|zstd|on|on|on")
+              throw new Error(`Unexpected ZFS WAL or durability settings: ${wal}`);
             // Base settings reach a plain container, and the operator's file still beats them: initdb writes
             // log_timezone into the data directory's postgresql.conf, which the base file also sets. pg_settings
             // spells timezone TimeZone, so that name would match no row.

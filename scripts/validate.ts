@@ -4,7 +4,7 @@
  * Runs all linting, formatting, and type checking in one command
  *
  * Usage:
- *   bun scripts/validate.ts                       # Fast validation (oxlint, prettier, tsc, unit tests)
+ *   bun scripts/validate.ts                       # Fast validation (oxlint, prettier, bun check, unit tests)
  *   bun scripts/validate.ts --fast                # Same as above (explicit)
  *   bun scripts/validate.ts --all                 # Full validation (includes shellcheck, yaml, secret scan)
  *   bun scripts/validate.ts --fix                 # Auto-fix: prettier --write, oxlint --fix, SQL formatting
@@ -370,7 +370,7 @@ async function validate(
     },
     {
       name: "TypeScript",
-      command: ["bun", "run", "tsc", "--noEmit"],
+      command: ["bun", "run", "typecheck"],
       description: "Type checking (requires full project context)",
       required: true,
       affects: TYPESCRIPT_INPUT,

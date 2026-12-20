@@ -21,7 +21,7 @@ export const MANIFEST_METADATA = {
    * packages. Check the tag against .tool-versions and the running binary against the tag in the suite.
    */
   bunImage:
-    "oven/bun:1.4.5-distroless@sha256:3a210956422ad81cf7532e1fc1f2eb9275d6ef4c2337a9d25d530f798e80726a",
+    "oven/bun:1.5.0-distroless@sha256:68cb4fac8a13b70a8f4921ef471fef7978959debf5b7381210665a873b354df2",
   /**
    * Ship the major-upgrade machinery (previous-release symlinks, curl, tar, the upgrade step) in the released image.
    * Off while every data directory it can meet is this major's (minor releases): off, those parts have no consumer in

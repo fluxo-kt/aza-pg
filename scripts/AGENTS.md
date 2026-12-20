@@ -2,6 +2,8 @@
 
 Rules for code under `scripts/`. Root `AGENTS.md` applies too.
 
+When switching local build architectures, preserve the native image and store. Classic Docker can bind an index digest to one platform. Resolve the other platform from that exact index and verify the loaded architecture before running its tests. Emulation cannot qualify native performance.
+
 **Before changing a suite or fixture:**
 
 - Treat generated expectations as writes. Reject failed or empty executions before replacing any reference. Prove a late failure preserves earlier files. Compare deterministic results directly so cosmetic source edits cannot change the verdict.

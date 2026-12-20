@@ -44,6 +44,11 @@ async function generateEntrypoint(): Promise<void> {
 
   const templateFile = Bun.file(TEMPLATE_PATH);
   let entrypoint = await templateFile.text();
+  // Inline config assembly so all startup paths share precedence without a runtime helper.
+  const config = await Bun.file(
+    join(REPO_ROOT, "docker/postgres/postgresql-config.sh.template")
+  ).text();
+  entrypoint = entrypoint.replace("{{POSTGRESQL_CONFIG}}", () => config.trimEnd());
 
   // Generate DEFAULT_SHARED_PRELOAD_LIBRARIES
   info("Generating DEFAULT_SHARED_PRELOAD_LIBRARIES...");

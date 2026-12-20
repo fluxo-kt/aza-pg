@@ -1,0 +1,23 @@
+# A config-file string literal doubles single quotes and treats backslash as an escape character.
+conf_line() {
+    local q="'" text="${2//\\/\\\\}"
+    printf "%s '%s'\n" "$1" "${text//$q/$q$q}"
+}
+
+# /var/run/postgresql is PostgreSQL's socket directory, writable even on read-only root filesystems.
+AUTO_CONFIG_DIR=/var/run/postgresql
+[ -w "$AUTO_CONFIG_DIR" ] || AUTO_CONFIG_DIR="${TMPDIR:-/tmp}"
+AUTO_CONFIG_FILE="${AUTO_CONFIG_DIR}/aza-auto-config.conf"
+{
+    echo "# Written at every start by docker-auto-config-entrypoint.sh; edits here are lost."
+    echo "# Override a value with ALTER SYSTEM or -c name=value; postgresql.conf values below are replaced."
+    # Later lines win, so the order is the precedence: aza-pg's base settings (logging, telemetry off, …) for every
+    # container, then the operator's file, then auto-tuning. A plain include, not include_if_exists: the image ships
+    # the file, and a missing one should stop the server rather than silently drop the base settings.
+    echo "include '/etc/postgresql/postgresql-base.conf'"
+    conf_line include "$OPERATOR_CONFIG"
+    for setting in "${AUTO_SETTINGS[@]}"; do
+        conf_line "${setting%%=*} =" "${setting#*=}"
+    done
+} > "$AUTO_CONFIG_FILE"
+chmod 0644 "$AUTO_CONFIG_FILE"

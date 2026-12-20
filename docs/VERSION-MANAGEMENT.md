@@ -95,12 +95,12 @@ Check `flake.lock`, Bun packages, the Bun runtime and Actions pins separately. R
 
 ## Validation & Testing
 
-| Command                | Runs                                                                        | Use for                                               |
-| ---------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------- |
-| `bun run validate`     | Manifest and generated-files checks, oxlint, prettier, tsc, SQL, unit tests | Every change (the pre-commit hook runs it)            |
-| `bun run validate:all` | The above plus ShellCheck, yamllint, workflow expressions, links, secrets   | Any change touching a `.sh` or YAML file (CI runs it) |
-| `bun run build`        | The Nix image, tagged `aza-pg:pg<major>`                                    | Proving a version change still compiles               |
-| `bun run test`         | Every suite group of `scripts/test-all.ts` against the built image          | Proving extensions load and work                      |
+| Command                | Runs                                                                               | Use for                                               |
+| ---------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `bun run validate`     | Manifest and generated-files checks, bun lint, bun fmt, bun check, SQL, unit tests | Every change (the pre-commit hook runs it)            |
+| `bun run validate:all` | The above plus ShellCheck, yamllint, workflow expressions, links, secrets          | Any change touching a `.sh` or YAML file (CI runs it) |
+| `bun run build`        | The Nix image, tagged `aza-pg:pg<major>`                                           | Proving a version change still compiles               |
+| `bun run test`         | Every suite group of `scripts/test-all.ts` against the built image                 | Proving extensions load and work                      |
 
 CI (`.github/workflows/ci.yml`) runs `validate:all`, the image build and every routine suite group on each PR and on pushes to `main`, `dev` and `release`. `publish.yml` runs after CI succeeds on `release`: a native build per architecture, the suites against the testing image, Trivy, Cosign signing, SBOM and provenance attestation, then promotion to `ghcr.io/fluxo-kt/aza-pg` and the git tag `v<pg>-<timestamp>` ([BUILD.md](BUILD.md)).
 

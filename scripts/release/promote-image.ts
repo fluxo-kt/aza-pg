@@ -594,7 +594,7 @@ async function executeWithRetry(
 
     try {
       // Capture stderr to detect rate limiting errors
-      const result = await Bun.spawn(cmdArray, {
+      const result = Bun.spawn(cmdArray, {
         stdout: "inherit",
         stderr: "pipe",
       });
@@ -875,4 +875,4 @@ async function main(): Promise<void> {
   }
 }
 
-main();
+await main();

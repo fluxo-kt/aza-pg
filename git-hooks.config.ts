@@ -10,7 +10,7 @@ import type { GitHooksConfig } from "bun-git-hooks";
  */
 const config: GitHooksConfig = {
   /**
-   * Pre-commit: auto-fix and stage the fixes (oxlint --fix, prettier --write, regenerate when manifest-data.ts
+   * Pre-commit: auto-fix and stage the fixes (bun lint --fix, bun fmt, regenerate when manifest-data.ts
    * changed), then run `bun run validate`, so a failing fast check stops the commit instead of reaching CI.
    */
   "pre-commit": "bun scripts/pre-commit.ts",

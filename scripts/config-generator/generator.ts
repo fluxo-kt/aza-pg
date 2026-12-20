@@ -391,4 +391,4 @@ async function generateConfigs() {
   console.log("");
 }
 
-generateConfigs();
+await generateConfigs();

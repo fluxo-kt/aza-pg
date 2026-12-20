@@ -29,7 +29,7 @@ async function check(copy: string): Promise<number> {
       if (await source.exists()) await Bun.write(join(copy, file), source);
     })
   );
-  // Generators run prettier and other dev tools from node_modules; linking avoids copying it.
+  // Generators run dev tools from node_modules; linking avoids copying it.
   await symlink(join(root, "node_modules"), join(copy, "node_modules"));
 
   const proc = Bun.spawn(["bun", "run", "generate"], { cwd: copy, stdout: "pipe", stderr: "pipe" });

@@ -23,6 +23,7 @@ import { TIMEOUTS } from "../config/test-timeouts";
 import { TEST_SERVER, generateUniqueContainerName, waitForPostgres } from "../utils/docker";
 import { resolveImageTag, parseContainerName } from "./image-resolver";
 import { psql, sqlOk } from "../utils/psql";
+import { getErrorMessage } from "../utils/errors";
 
 const existing = parseContainerName();
 const container = existing ?? generateUniqueContainerName("aza-pg-pgmq");
@@ -56,7 +57,7 @@ async function test(name: string, fn: () => Promise<void>): Promise<void> {
     const duration = Date.now() - start;
     results.push({ name, passed: false, duration, error: String(error) });
     console.log(`❌ ${name} (${duration}ms)`);
-    console.log(`   Error: ${error}`);
+    console.log(`   Error: ${getErrorMessage(error)}`);
   }
 }
 

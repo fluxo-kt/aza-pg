@@ -64,7 +64,7 @@ stacks/{primary,replica,single}  # Compose deployments
 # Validation & Fixing
 bun run validate            # Fast: static checks + unit tests
 bun run validate:all        # Full: + shellcheck, yamllint
-bun run validate:fix        # Auto-fix: prettier, oxlint, SQL formatting
+bun run validate:fix        # Auto-fix: bun fmt, bun lint --fix, SQL formatting
 
 # Aliases (conventional names)
 bun run format              # Alias for validate:fix
@@ -126,7 +126,7 @@ Enable/disable: Edit `scripts/extensions/manifest-data.ts` → `bun run generate
 
 **Writing any TS script or test check: read `scripts/AGENTS.md` first** (Bun API and `Bun.spawn` deadlock rules, test-container isolation rules); it auto-loads only when a file under `scripts/` is opened.
 
-**Linting**: oxlint (fast) + prettier + shellcheck + yamllint | TS strict mode
+**Linting**: `bun lint` (type-aware, `bunfig.toml` `[lint]`, rules in `.oxlintrc.json`) + `bun fmt` (`.prettierrc.json`) + shellcheck + yamllint | TS strict mode
 
 **Hooks**: bun-git-hooks — pre-commit auto-fixes + regenerates if manifest changed, then runs `validate.ts --staged`: lint/format take the staged files, and a check declaring `affects` runs only when a staged path can change its verdict (declare it for every check whose inputs are listable). A failing check blocks the commit; success is silent
 

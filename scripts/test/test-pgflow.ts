@@ -13,6 +13,7 @@
 
 import { resolveImageTag } from "./image-resolver";
 import { TEST_SERVER, generateUniqueProjectName, waitForPostgres } from "../utils/docker";
+import { getErrorMessage } from "../utils/errors";
 
 const IMAGE = resolveImageTag();
 const CONTAINER = generateUniqueProjectName("aza-pg-pgflow");
@@ -195,7 +196,9 @@ async function main(): Promise<void> {
       "\n"
     );
     if (!jobs.includes("pgflow_requeue_stalled_tasks")) {
-      throw new Error(`control job pgflow_requeue_stalled_tasks missing; cron.job holds: ${jobs}`);
+      throw new Error(
+        `control job pgflow_requeue_stalled_tasks missing; cron.job holds: ${jobs.join(", ")}`
+      );
     }
     const telemetry = jobs.filter((job) => job.startsWith("pgflow_telemetry"));
     expectEqual(telemetry.join(","), "", "telemetry jobs scheduled at initdb");
@@ -474,5 +477,5 @@ console.log(
     `${Math.round((performance.now() - started) / 1000)}s`
 );
 for (const r of failed) console.log(`  FAILED ${r.name}: ${r.error}`);
-if (fatal) console.error(`Setup failed: ${fatal instanceof Error ? fatal.message : String(fatal)}`);
+if (fatal) console.error(`Setup failed: ${getErrorMessage(fatal)}`);
 process.exit(failed.length > 0 || fatal ? 1 : 0);

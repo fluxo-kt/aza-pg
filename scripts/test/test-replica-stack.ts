@@ -159,7 +159,7 @@ try {
     .quiet()
     .nothrow();
   if (partial.exitCode !== 1 || !partial.stderr.toString().includes("incomplete clone"))
-    throw new Error(`Interrupted backup was not fenced: ${partial.stderr}`);
+    throw new Error(`Interrupted backup was not fenced: ${partial.stderr.toString()}`);
   // Keep the marker to exercise retry with an empty target. Verify the planted file survived the refusal.
   await volumeShell(
     'test "$(cat "$PGDATA/PG_VERSION")" = "$PG_MAJOR" && test -d "$1" && rm "$PGDATA/PG_VERSION"'
@@ -206,13 +206,17 @@ try {
       }
       // Without a raise this step proves nothing: the shipped defaults must keep the replica smaller than the primary.
       const logs = await $`docker logs ${replicaDb}`.quiet().nothrow();
-      if (!`${logs.stdout}${logs.stderr}`.includes("max_connections: raised from")) {
+      if (
+        !`${logs.stdout.toString()}${logs.stderr.toString()}`.includes(
+          "max_connections: raised from"
+        )
+      ) {
         throw new Error(
           "no max_connections raise logged; the replica's defaults no longer exercise it"
         );
       }
       // work_mem is sized for the summary's max_connections: a raise after the fit leaves it sized for fewer.
-      const fitted = `${logs.stdout}`.match(/→ .*\bmax_connections=(\d+)/)?.[1];
+      const fitted = logs.stdout.toString().match(/→ .*\bmax_connections=(\d+)/)?.[1];
       if (fitted !== onPrimary.get("max_connections")) {
         throw new Error(
           `auto-config fitted work_mem to max_connections=${fitted}, the primary runs ${onPrimary.get("max_connections")}`

@@ -109,7 +109,7 @@ export async function inspectRetainedVersions(
         const reference = `${registryPackage}@${name}`;
         try {
           if (!digest.allows(name))
-            throw new Error(`Expected a SHA-256 package version, got ${name}`);
+            throw new Error(`Expected a SHA-256 package version, got ${String(name)}`);
           const child = Bun.spawn(
             ["docker", "buildx", "imagetools", "inspect", "--raw", reference],
             {

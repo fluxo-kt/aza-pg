@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { spawn } from "bun";
 import type { Manifest, ResolvedEntry, ResolvedSource } from "../config-generator/manifest-loader";
 import { MANIFEST_ENTRIES, MANIFEST_METADATA, type SourceSpec } from "./manifest-data";
+import { getErrorMessage } from "../utils/errors";
 
 async function resolveGitCommit(repo: string, tag: string): Promise<string> {
   const maxAttempts = 3;
@@ -69,7 +70,7 @@ async function readLockedCommits(): Promise<Map<string, string>> {
     previous = await file.json();
   } catch (err) {
     throw new Error(
-      `${outputPath} is not valid JSON (${err}); delete it and rerun \`bun run generate\` to resolve every tag again`
+      `${outputPath} is not valid JSON (${getErrorMessage(err)}); delete it and rerun \`bun run generate\` to resolve every tag again`
     );
   }
   return new Map(

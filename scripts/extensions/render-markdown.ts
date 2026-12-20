@@ -128,15 +128,15 @@ const next = `${before}${replacement}${after}`;
 await Bun.write(DOC_PATH, next);
 info("Updated docs/EXTENSIONS.md tables.");
 
-// Format with Prettier for consistent output across platforms
-info("Formatting generated Markdown with Prettier...");
-const prettierProcess = Bun.spawn(["prettier", "--write", DOC_PATH], {
+// Format with bun fmt (reads .prettierrc.json) for consistent output across platforms
+info("Formatting generated Markdown with bun fmt...");
+const fmtProcess = Bun.spawn(["bun", "fmt", "--no-script", DOC_PATH], {
   cwd: PROJECT_ROOT,
 });
 
-const prettierExit = await prettierProcess.exited;
-if (prettierExit !== 0) {
-  error(`Prettier formatting failed with exit code ${prettierExit}`);
+const fmtExit = await fmtProcess.exited;
+if (fmtExit !== 0) {
+  error(`bun fmt failed with exit code ${fmtExit}`);
   process.exit(1);
 }
 

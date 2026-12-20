@@ -4,10 +4,10 @@
  * Runs all linting, formatting, and type checking in one command
  *
  * Usage:
- *   bun scripts/validate.ts                       # Fast validation (oxlint, prettier, bun check, unit tests)
+ *   bun scripts/validate.ts                       # Fast validation (bun lint, bun fmt, bun check, unit tests)
  *   bun scripts/validate.ts --fast                # Same as above (explicit)
  *   bun scripts/validate.ts --all                 # Full validation (includes shellcheck, yaml, secret scan)
- *   bun scripts/validate.ts --fix                 # Auto-fix: prettier --write, oxlint --fix, SQL formatting
+ *   bun scripts/validate.ts --fix                 # Auto-fix: bun fmt, bun lint --fix, SQL formatting
  *   bun scripts/validate.ts --staged              # Run only on staged files (for pre-commit hooks)
  *   bun scripts/validate.ts --parallel            # Run checks concurrently, output buffered per check (default except --fix)
  *   bun scripts/validate.ts --sequential          # Run checks one by one with live output (default with --fix)
@@ -349,19 +349,21 @@ async function validate(
       required: true,
     },
     {
-      name: "Oxlint",
-      command: ["bun", "run", fixMode ? "oxlint:fix" : "oxlint", ...scripts],
+      name: "Lint",
+      command: ["bun", "run", fixMode ? "lint:ts:fix" : "lint:ts", ...scripts],
       description: fixMode ? "Auto-fixing linting issues" : "JavaScript/TypeScript linting",
       affects: () => scripts.length > 0,
       required: true,
     },
     {
-      name: "Prettier",
+      name: "Format",
       command: [
         "bun",
         "run",
-        fixMode ? "prettier:write" : "prettier:check",
-        ...(candidate ? ["--ignore-unknown"] : []),
+        fixMode ? "fmt:write" : "fmt:check",
+        // Staged paths can be files bun fmt has no parser for, or all inside .prettierignore; bun fmt exits 2 on
+        // either, which would refuse a commit that has nothing to format.
+        ...(candidate ? ["--ignore-unknown", "--no-error-on-unmatched-pattern"] : []),
         ...files,
       ],
       description: fixMode ? "Auto-formatting code" : "Code formatting check",
@@ -492,8 +494,8 @@ async function validate(
 
   // Checks run concurrently by default: they are independent, and one by one they sum to more than the time
   // budget (--all is dominated by two network lookups that overlap everything else). No check writes the tree
-  // (verify-generated regenerates in a temporary copy), so none races Prettier reading it. --fix stays sequential
-  // because every fixer writes. A new check that writes into the tree must go after Prettier or outside the tree.
+  // (verify-generated regenerates in a temporary copy), so none races bun fmt reading it. --fix stays sequential
+  // because every fixer writes. A new check that writes into the tree must go after the Format step or outside the tree.
   const results = concurrent ? await runChecksParallel(checks) : await runChecksSequential(checks);
 
   // Summary

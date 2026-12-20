@@ -3,8 +3,8 @@
  * Pre-commit hook: auto-fix and stage the fixes, then run the fast checks.
  *
  * 1. Auto-regenerate if manifest-data.ts changed
- * 2. Auto-fix linting issues (oxlint --fix)
- * 3. Auto-format code (prettier --write)
+ * 2. Auto-fix linting issues (bun lint --fix, type-aware via bunfig.toml)
+ * 3. Auto-format code (bun fmt)
  * 4. Auto-format SQL files (sql-formatter)
  * 5. Auto-stage all fixes
  * 6. Run `bun run validate`; fail the commit if it fails
@@ -97,10 +97,10 @@ async function preCommit(): Promise<void> {
 
   if (lintableFiles.length > 0) {
     try {
-      await $`bun run oxlint:fix ${lintableFiles}`.quiet();
+      await $`bun run lint:ts:fix ${lintableFiles}`.quiet();
       filesToRestage.push(...lintableFiles);
     } catch (err) {
-      // Oxlint --fix doesn't fail on unfixable issues, so this is a real error.
+      // bun lint --fix doesn't fail on unfixable issues, so this is a real error.
       warning("⚠️  Some linting issues couldn't be auto-fixed", err);
     }
   }
@@ -113,7 +113,7 @@ async function preCommit(): Promise<void> {
 
   if (formattableFiles.length > 0) {
     try {
-      await $`bun run prettier:write ${formattableFiles}`.quiet();
+      await $`bun run fmt:write --no-error-on-unmatched-pattern ${formattableFiles}`.quiet();
       filesToRestage.push(...formattableFiles);
     } catch (err) {
       error("❌ Failed to format code", err);

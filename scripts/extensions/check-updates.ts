@@ -25,6 +25,7 @@ import { inspectDigest } from "../utils/oci-metadata";
 import { TOOLS, TOOL_NAMES, toolVersions } from "../nix/tools";
 
 import { summarizeUpdates, type UpdateInfo } from "./update-report";
+import { getErrorMessage } from "../utils/errors";
 export type { UpdateInfo } from "./update-report";
 
 // ANSI colors
@@ -253,7 +254,9 @@ export async function gitTags(repository: string): Promise<string[]> {
           .flatMap((chunk) => chunk.map((tag) => tag.name));
       }
       if (!response.ok)
-        throw new Error(`${gitError}. GitHub tags page ${page}: HTTP ${response.status}`);
+        throw new Error(
+          `${getErrorMessage(gitError)}. GitHub tags page ${page}: HTTP ${response.status}`
+        );
       for (const tag of GitHubTags.assert(await response.json())) tags.push(tag.name);
       if (!response.headers.get("link")?.includes('rel="next"')) return tags;
       signal.throwIfAborted();
@@ -612,7 +615,12 @@ async function checkImage({ repo, host, tag, ref, files }: PinnedImage): Promise
     return await checkImagePin(row, ref, files);
   } catch (error) {
     return {
-      ...unavailable(repo, tag || "(no tag)", repo, `${error} (pinned in ${files.join(", ")})`),
+      ...unavailable(
+        repo,
+        tag || "(no tag)",
+        repo,
+        `${getErrorMessage(error)} (pinned in ${files.join(", ")})`
+      ),
       files,
     };
   }

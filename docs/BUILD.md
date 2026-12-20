@@ -432,7 +432,7 @@ All builds follow the Bun-first philosophy:
 
 **Quality Checks:**
 
-- Pre-commit (`scripts/pre-commit.ts`): oxlint --fix, prettier --write, regenerate if `manifest-data.ts` changed, then `bun run validate`
+- Pre-commit (`scripts/pre-commit.ts`): bun lint --fix, bun fmt, regenerate if `manifest-data.ts` changed, then `bun run validate`
 - No pre-push hook; CI runs `bun run validate:all` on every push and PR
 
 See [TOOLING.md](TOOLING.md) for complete tooling decisions.

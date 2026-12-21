@@ -18,18 +18,29 @@ export PGUSER="${PGUSER:-postgres}"
 PGDATABASE="$(env_or_file POSTGRES_DB)"
 export PGDATABASE="${PGDATABASE:-$PGUSER}"
 
-# On a new data directory the official entrypoint runs initdb and the init scripts against a temporary server that
-# accepts socket connections and queries, then stops it and starts the final one by replacing itself with it (exec).
-# The auto-config shell sources upstream; tini retains the wrapper's name even after exec postgres.
-# Inspect shell processes only, so the supervisor's arguments cannot keep a ready server unhealthy.
-for command in /proc/[0-9]*/cmdline; do
-    IFS= read -r -d "" interpreter < "$command" || continue
-    case "$interpreter" in bash|*/bash|sh|*/sh) ;; *) continue ;; esac
-    if grep -qsaE '/docker-(auto-config-)?entrypoint[.]sh' "$command"; then
-        echo "FAIL: initialization still running (entrypoint has not started the final server)" >&2
-        exit 1
+# The temporary server answers SQL and can itself be adopted by tini. Only after
+# exec is postgres the sole child. Avoid scanning every backend on each check.
+initializing() {
+    local children=/proc/1/task/1/children command interpreter
+    if [[ -r $children && $(</proc/1/comm) == tini && $(<"$children") =~ ^([0-9]+)[[:space:]]*$ ]] &&
+       IFS= read -r -d '' interpreter < "/proc/${BASH_REMATCH[1]}/cmdline" &&
+       [[ $interpreter == postgres ]]; then
+        return 1
     fi
-done
+
+    # Other supervisors and kernels may not expose that layout. Only shells
+    # count here because tini retains the entrypoint path even after exec.
+    for command in /proc/[0-9]*/cmdline; do
+        IFS= read -r -d '' interpreter < "$command" || continue
+        case "$interpreter" in bash|*/bash|sh|*/sh) ;; *) continue ;; esac
+        if grep -qsaE '/docker-(auto-config-)?entrypoint[.]sh' "$command"; then return 0; fi
+    done
+    return 1
+}
+if initializing; then
+    echo "FAIL: initialization still running (entrypoint has not started the final server)" >&2
+    exit 1
+fi
 
 # The catalog query proves connectivity and execution in one administrator session.
 export PGCONNECT_TIMEOUT="${PGCONNECT_TIMEOUT:-3}"

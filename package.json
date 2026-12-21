@@ -36,7 +36,7 @@
     "@pgflow/client": "0.18.0",
     "@pgflow/dsl": "0.18.0",
     "@types/bun": "^1.5.0",
-    "arktype": "^3.0.10",
+    "arktype": "^3.0.11",
     "bun-git-hooks": "^0.3.3",
     "bun-osv-scanner-extended": "^1.0.0",
     "sql-formatter": "^15.10.1",

@@ -37,11 +37,13 @@ Runs `bun run validate:all`, builds an amd64 image, then runs one job per routin
 
 #### Waiting for hosted checks
 
-Run `gh` from the checkout so its remote selects the repository. Resolve the pushed commit's full SHA and use `gh run list --commit <full-sha>` without an event filter. Filtering to `push` excludes GitHub's `dynamic` CodeQL runs. Check the triggers for this branch before waiting for a missing workflow. An empty list means registration is pending. Bound discovery and inspect workflow triggers if registration does not resolve.
+From the checkout, identify the full SHA, branch and applicable workflow triggers. A green run cannot cover a sibling that has yet to register. A check seen on another branch need not apply here. For a release, distinguish the two push runs by branch even though they share a SHA.
 
 For a matching PR head on GitHub.com, use [`gh event listen`](https://cli.github.com/manual/gh_event_listen) with `--resource <PR-URL> --event com.github.pull_request.check_suite.status.changed.v1 --follow`. Reconcile outstanding checks on attachment and reconnect because missed events are lost. Use each matching suite's conclusion once. Fetch only missing facts. One suite cannot settle the others.
 
-For runs outside that stream, including downstream publication, keep discovery and backoff in one quiet local process. Query only pending IDs with `gh run view <id> --json status,conclusion`. Fetch job details on failure. Each shell tool invocation still appears in the transcript even inside a single agent loop. Resume the same session after interruption. Return actionable failures promptly. Only completed checks supply verdicts. A watcher exit or API error leaves outstanding checks unverified.
+When the stream cannot cover a required run, keep discovery and backoff in one quiet local process. Discover by `gh run list --commit <full-sha>` without an event filter so dynamic CodeQL runs remain visible. Retain each matching ID. Stop discovery once the expected set is accounted for. Bound missing registrations and report the missing trigger. Read only pending IDs with `gh run view <id> --json status,conclusion`. Fetch job details on failure.
+
+Prefer a completion notification. Otherwise block for the longest supported wait. Resume the same handle after interruption or a forced yield. Each shell invocation in an agent loop is visible. Return actionable failures promptly. Accept success only when every required result is complete and successful. A watcher exit or API error leaves outstanding checks unverified.
 
 #### Production Releases (publish.yml)
 

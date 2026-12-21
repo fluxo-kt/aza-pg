@@ -360,10 +360,10 @@ If stopping, preserve the index and working tree. Inspect staged, unstaged and u
 
 ## Watching publish, and when it fails after the push
 
-`publish.yml` runs from the default branch when CI on `release` succeeds. Use [Waiting for hosted checks](../../docs/BUILD.md#waiting-for-hosted-checks) for each known run ID.
+`publish.yml` runs from the default branch when CI on `release` succeeds. Keep [discovery and waiting](../../docs/BUILD.md#waiting-for-hosted-checks) for both stages in one process.
 
 1. Select the `release` push CI run by branch and full SHA. The simultaneous `main` push shares that SHA but cannot trigger publication. Retain `databaseId,attempt` from the successful verdict.
-2. List `gh run list --workflow publish.yml --event workflow_run --json databaseId,displayTitle`. Select the exact title `Publish from CI <ci-id> attempt <attempt>`. Wait for registration if it is absent. If multiple runs match, stop and resolve the ambiguity before accepting a verdict. The publish run's `headSha` belongs to the default branch and does not identify its release input.
+2. Find `Publish from CI <ci-id> attempt <attempt>` by exact title in `gh run list --workflow publish.yml --event workflow_run --json databaseId,displayTitle`. Bound registration retries. Report missing or ambiguous matches. Follow only the matched ID. Its `headSha` identifies the default branch, not the release input.
 
 If a transient failure clears and the same commit can ship, rerun the whole publish workflow with `gh run rerun <id>`. Cleanup runs after failures and can delete the testing images from successful jobs. A failed-jobs rerun can reuse their digest files after those images are gone.
 

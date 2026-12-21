@@ -43,12 +43,15 @@ if initializing; then
     exit 1
 fi
 
-# The catalog query proves connectivity and execution in one administrator session.
+# A client service or numeric address can redirect even an explicit socket
+# to a healthy peer. Keep the container's PGHOST and PGPORT authoritative.
+unset PGSERVICE PGHOSTADDR
 export PGCONNECT_TIMEOUT="${PGCONNECT_TIMEOUT:-3}"
 # Killing psql can leave its backend waiting for a maintenance lock in an admin
 # slot. Bound that wait on the server within the five-second container check,
 # allowing three seconds to connect and one for scheduling and query execution.
-export PGOPTIONS="${PGOPTIONS:+$PGOPTIONS }-c lock_timeout=1s"
+# An application schema ahead of pg_catalog can supply its own pg_extension.
+export PGOPTIONS="${PGOPTIONS:+$PGOPTIONS }-c lock_timeout=1s -c search_path=pg_catalog"
 if ! result=$(psql -XqAt -v ON_ERROR_STOP=1 -v role="${POSTGRES_ROLE:-primary}" <<'SQL'
 -- Restores may lack history. A changed search path must never hide a failed
 -- initialization or substitute an application table with the same name.

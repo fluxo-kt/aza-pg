@@ -26,6 +26,8 @@ When diagnosing a missing extension, run `SELECT file_name FROM pg_get_loaded_mo
 
 ## PostgreSQL Connection
 
+Point container-wide `PGHOST` and `PGPORT` at this server. Set remote destinations on individual client commands. The health check ignores `PGSERVICE` and `PGHOSTADDR` because they can redirect a socket check to a healthy peer. It uses `search_path=pg_catalog` so application tables cannot mask missing extensions.
+
 Diagnose initialization in `POSTGRES_DB` with `SELECT status, failed_extensions FROM public.pg_aza_status ORDER BY init_timestamp DESC LIMIT 1`. The schema matters even for administrators. A changed `search_path` can hide the row or select an unrelated table. Restores without this table still undergo extension and recovery checks.
 
 If a health check reports a lock timeout, inspect blockers before restarting. The probe limits its own lock waits to one second because a container timeout can leave a disconnected backend occupying an administrator slot. A maintenance lock can fail the check while ordinary queries still work.

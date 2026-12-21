@@ -50,15 +50,16 @@ export PGCONNECT_TIMEOUT="${PGCONNECT_TIMEOUT:-3}"
 # allowing three seconds to connect and one for scheduling and query execution.
 export PGOPTIONS="${PGOPTIONS:+$PGOPTIONS }-c lock_timeout=1s"
 if ! result=$(psql -XqAt -v ON_ERROR_STOP=1 -v role="${POSTGRES_ROLE:-primary}" <<'SQL'
-SELECT to_regclass('pg_aza_status') IS NOT NULL AS has_status \gset
--- Restores may lack the status table or any rows. Only reference it when present.
+-- Restores may lack history. A changed search path must never hide a failed
+-- initialization or substitute an application table with the same name.
+SELECT to_regclass('public.pg_aza_status') IS NOT NULL AS has_status \gset
 \set state unknown
 \set failed none
 \if :has_status
   -- Aggregate the latest row so an empty history still supplies one row to gset.
   SELECT coalesce(max(status), 'unknown') AS state,
          coalesce(max(array_to_string(failed_extensions, ', ')), 'none') AS failed
-  FROM (SELECT status, failed_extensions FROM pg_aza_status ORDER BY init_timestamp DESC LIMIT 1) latest
+  FROM (SELECT status, failed_extensions FROM public.pg_aza_status ORDER BY init_timestamp DESC LIMIT 1) latest
   \gset
 \endif
 

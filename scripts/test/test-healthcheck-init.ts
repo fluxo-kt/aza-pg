@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * The health check must never pass while first-start initialization runs.
+ * The health check must reject both unfinished and failed first-start initialization.
  *
  * On a fresh data directory the entrypoint runs initdb and the init scripts against a temporary server that accepts
  * connections, then stops it and starts the final one. A health check that passes against the temporary server lets
@@ -26,8 +26,10 @@ import { resolveImageTag } from "./image-resolver";
 
 const container = generateUniqueContainerName("aza-pg-healthcheck-init");
 const scratch = await mkdtemp(path.join(tmpdir(), "aza-pg-healthcheck-init-"));
-const exec = async (...cmd: string[]) =>
-  (await $`docker exec ${container} ${cmd}`.quiet().nothrow()).exitCode === 0;
+const check = () =>
+  $`docker exec -e PGOPTIONS="-c search_path=pg_catalog" ${container} /usr/local/bin/healthcheck.sh`
+    .quiet()
+    .nothrow();
 
 // Runs as an init script, i.e. while the temporary server serves: signals the hold, then waits for release. The loop
 // bound only stops a hang if the test dies; readiness is the files, never a delay.
@@ -59,10 +61,23 @@ async function run(): Promise<void> {
 
   await $`docker exec ${container} touch /tmp/release`.quiet();
   await waitForPostgres({ container, timeout: TIMEOUTS.startup });
-  if (!(await exec("/usr/local/bin/healthcheck.sh")))
-    throw new Error("the health check fails against the final server");
+  const ready = await check();
+  if (ready.exitCode !== 0)
+    throw new Error(`Final server failed its health check: ${ready.stderr.toString()}`);
+
+  // A restricted search path must not make failed initialization look like a
+  // restore without history. This disposable server has finished its startup checks.
+  const failInit =
+    "UPDATE public.pg_aza_status SET status = 'failed' WHERE id = (SELECT max(id) FROM public.pg_aza_status) RETURNING status";
+  const changed = await $`docker exec ${container} psql -XqAt -U postgres -c ${failInit}`.text();
+  if (changed.trim() !== "failed") throw new Error("Could not mark the initialization row failed");
+  const failed = await check();
+  if (failed.exitCode !== 1)
+    throw new Error(
+      `Health check exited ${failed.exitCode} after initialization failed. Check public.pg_aza_status even when public is off the search path. ${failed.stderr.toString()}`
+    );
   console.log(
-    "PASS: health check failed against the temporary server, then passed on the final server"
+    "PASS: health check distinguished temporary startup, readiness and failed initialization"
   );
 }
 

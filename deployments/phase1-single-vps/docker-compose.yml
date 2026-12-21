@@ -135,7 +135,7 @@ services:
   # PgBouncer Exporter
   pgbouncer-exporter:
     image: >-
-      prometheuscommunity/pgbouncer-exporter:master@sha256:0fa735e4d6d134cc85d891a777ac6bf8068a8b81cd5d6671921cc053190ee084
+      prometheuscommunity/pgbouncer-exporter:master@sha256:2ba5b8306ddb7e5172db91387fe7b96f963534ff1d886a6feb54be5c6881d6af
     container_name: pgbouncer-exporter
     restart: unless-stopped
     environment:

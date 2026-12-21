@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Compose deployments
 
+- The primary and single-VPS stacks pin a newer upstream PgBouncer exporter build. The collector code is unchanged.
 - **PgBouncer 1.26.1 → 1.26.2** in the primary stack and single-VPS example prevents transaction pooling from forwarding part of a query to another user's connection. The [security release](https://www.pgbouncer.org/changelog) also rejects empty SCRAM credentials and null password lookups, fixes crashes during login and database removal, and handles malformed SCRAM replies and memory exhaustion during prepared statement parsing safely.
 - **Primary and single-VPS deployments** check PostgreSQL password expiry (`VALID UNTIL`) for each new pooled client. Renew expired passwords before rollout.
 - **Single-VPS verification** requires fresh scrapes and connected exporters during setup. Run `scripts/verify.sh --benchmark` to include the read-only throughput benchmark. The default still checks 50 pooled clients.

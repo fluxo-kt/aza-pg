@@ -352,7 +352,7 @@ const IMAGE_SOURCES: Record<
     repository: "https://github.com/icoretech/pgbouncer-docker",
     tags: "registry",
   },
-  // v0.12.1's Go dependencies carry fixable HIGH CVEs; master differs from it only in dependency and Go bumps.
+  // v0.12.1's Go dependencies carry fixable HIGH CVEs. Review the branch diff for runtime changes before repinning.
   "prometheuscommunity/pgbouncer-exporter": {
     repository: "https://github.com/prometheus-community/pgbouncer_exporter",
     branch: { tag: "master", base: "v0.12.1" },

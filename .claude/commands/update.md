@@ -681,6 +681,8 @@ never raising a limit.
 Phase 10 combines full validation and every routine suite against this candidate. This exercises the
 running PostgreSQL server and its extensions after the build succeeds.
 
+When repinning the predecessor, verify that it initializes its own cluster before attributing an upgrade failure to the candidate.
+
 ### Build Failure Troubleshooting
 
 **Build errors name the failing extension and error type.**

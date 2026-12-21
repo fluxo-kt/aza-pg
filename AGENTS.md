@@ -11,7 +11,7 @@ For updates, close the full [.claude/commands/update.md](.claude/commands/update
 
 ## CRITICAL RULES
 
-- **Before recommending backups, replicas or failover**, apply [recovery design](docs/ARCHITECTURE.md#backup-strategy). Distinguish what ships, what the deployment enables and what a restore proved. Never turn examples into required services, budgets or loss guarantees. Check setup output and runbooks as well as Compose.
+- **Before recommending, changing or reviewing backups, restores, replicas or failover**, apply [recovery design](docs/ARCHITECTURE.md#backup-strategy). Distinguish what ships, what the deployment enables and what a restore proved. Never turn examples into required services, budgets or loss guarantees. Check setup output and runbooks as well as Compose.
 
 - **Run affected local checks before each focused commit; commit before long verification, then repair any failure in a follow-up commit. Finish every edit a long run reads (build inputs, entrypoint, suites) BEFORE starting it: an edit landing after the start voids that run and costs another full round. A defect found while a run is going is fixed now anyway: the run is then void, and keeping a known defect to save a run is never an option. Complete the full update procedure's committed-code gate before presenting the update.**
 - **Prioritize data safety and broken behavior, then unreliable evidence, then measured cost.** Before each probe name the result that changes the decision. Reuse valid evidence on unchanged inputs. A known-broken check cannot clear a gate. Repair it before relying on it or remove it when stronger coverage makes it redundant. Keep uncovered release risks blocking.

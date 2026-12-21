@@ -1,12 +1,28 @@
 /**
  * SQL Generator
- * Generates PostgreSQL initialization SQL scripts from manifest data
+ * Generates PostgreSQL initialization and health check SQL from the same manifest.
  */
 
 import { createHash } from "crypto";
 import { format } from "sql-formatter";
 import { MANIFEST_METADATA, type ManifestEntry } from "../extensions/manifest-data";
 import { resolveExtensionDependencies } from "./extension-dependencies";
+import { preloadLibraryName } from "./manifest-loader";
+
+export function healthcheckExtensions(extensions: readonly ManifestEntry[]): string {
+  // Keep each literal on one line inside the quoted shell heredoc. E strings
+  // interpret backslashes consistently across PostgreSQL session settings.
+  const literal = (name: string) =>
+    `E'${name.replaceAll("\\", "\\\\").replaceAll("'", "''").replaceAll("\n", "\\n").replaceAll("\r", "\\r")}'`;
+  const rows = extensions.map((entry) => {
+    // A preload library can have a different name from its extension.
+    const library = entry.runtime?.sharedPreload ? literal(preloadLibraryName(entry)) : "NULL";
+    return `(${literal(entry.name)}, ${library})`;
+  });
+  return rows.length
+    ? `VALUES\n    ${rows.join(",\n    ")}`
+    : "SELECT NULL::text, NULL::text WHERE false";
+}
 
 /**
  * Generate 01-extensions.sql initialization script with state tracking

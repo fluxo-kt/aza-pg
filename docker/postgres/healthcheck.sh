@@ -1,11 +1,7 @@
 #!/bin/bash
-# Enhanced PostgreSQL healthcheck with functional validation
-# AUTO-GENERATED from extensions manifest
-#
-# Design: Verifies actual database state matches THIS version's expectations
-# - Works correctly after database restores (verifies actual extensions)
-# - Works correctly on replicas (inherited state is validated)
-# - Uses status table for diagnostic context when available
+# Edit healthcheck.sh.template and the extensions manifest, then run bun run generate.
+# Restored and replicated databases must satisfy this image's extension requirements
+# even when the original initialization history is absent.
 
 set -euo pipefail
 
@@ -22,9 +18,6 @@ export PGUSER="${PGUSER:-postgres}"
 PGDATABASE="$(env_or_file POSTGRES_DB)"
 export PGDATABASE="${PGDATABASE:-$PGUSER}"
 
-# Extensions this aza-pg version precreates (from manifest), each as name:preload-library (empty: needs none)
-EXPECTED_EXTENSIONS=("pg_cron:pg_cron" "pg_net:pg_net" "pg_stat_monitor:pg_stat_monitor" "pg_stat_statements:pg_stat_statements" "pg_trgm:" "pgaudit:pgaudit" "pgmq:" "pgsodium:pgsodium" "plpgsql:" "supabase_vault:supabase_vault" "timescaledb:timescaledb" "vector:" "vectorscale:")
-
 # On a new data directory the official entrypoint runs initdb and the init scripts against a temporary server that
 # accepts socket connections and queries, then stops it and starts the final one by replacing itself with it (exec).
 # The auto-config shell sources upstream; tini retains the wrapper's name even after exec postgres.
@@ -38,8 +31,9 @@ for command in /proc/[0-9]*/cmdline; do
     fi
 done
 
+# The catalog query proves connectivity and execution in one administrator session.
 export PGCONNECT_TIMEOUT="${PGCONNECT_TIMEOUT:-3}"
-if ! result=$(psql -XqAt -v ON_ERROR_STOP=1 -v expected="${EXPECTED_EXTENSIONS[*]}" -v role="${POSTGRES_ROLE:-primary}" <<'SQL'
+if ! result=$(psql -XqAt -v ON_ERROR_STOP=1 -v role="${POSTGRES_ROLE:-primary}" <<'SQL'
 SELECT to_regclass('pg_aza_status') IS NOT NULL AS has_status \gset
 -- Restores may lack the status table or any rows. Only reference it when present.
 \set state unknown
@@ -53,12 +47,24 @@ SELECT to_regclass('pg_aza_status') IS NOT NULL AS has_status \gset
 \endif
 
 -- Init skips extensions whose required library the operator omitted.
-WITH expected AS (
-  SELECT split_part(pair, ':', 1) AS name, split_part(pair, ':', 2) AS library
-  FROM unnest(string_to_array(:'expected', ' ')) AS pair
+WITH expected(name, library) AS (
+  VALUES
+    (E'pg_cron', E'pg_cron'),
+    (E'pg_net', E'pg_net'),
+    (E'pg_stat_monitor', E'pg_stat_monitor'),
+    (E'pg_stat_statements', E'pg_stat_statements'),
+    (E'pg_trgm', NULL),
+    (E'pgaudit', E'pgaudit'),
+    (E'pgmq', NULL),
+    (E'pgsodium', E'pgsodium'),
+    (E'plpgsql', NULL),
+    (E'supabase_vault', E'supabase_vault'),
+    (E'timescaledb', E'timescaledb'),
+    (E'vector', NULL),
+    (E'vectorscale', NULL)
 ), checked AS (
   SELECT name FROM expected
-  WHERE library = '' OR library = ANY(string_to_array(replace(current_setting('shared_preload_libraries'), ' ', ''), ','))
+  WHERE library IS NULL OR library = ANY(string_to_array(replace(current_setting('shared_preload_libraries'), ' ', ''), ','))
 )
 SELECT CASE
   WHEN count(*) > count(extname) THEN

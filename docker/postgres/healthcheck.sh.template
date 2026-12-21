@@ -7,8 +7,7 @@ set -euo pipefail
 
 # Check as the superuser, in the database initdb created and the init scripts filled, resolved like the official
 # entrypoint's file_env: each variable, else its *_FILE's content; POSTGRES_USER defaults to postgres, POSTGRES_DB to
-# the user. An operator's own PGUSER/PGDATABASE is overridden: the extensions live only in POSTGRES_DB, and
-# shared_preload_libraries is superuser-only.
+# the user. Override PGUSER/PGDATABASE because the extensions live in POSTGRES_DB.
 PGUSER=${POSTGRES_USER:-}
 if [[ -z $PGUSER && -n ${POSTGRES_USER_FILE:-} ]]; then
     PGUSER=$(cat -- "$POSTGRES_USER_FILE")
@@ -59,12 +58,13 @@ SELECT to_regclass('pg_aza_status') IS NOT NULL AS has_status \gset
   \gset
 \endif
 
--- Init skips extensions whose required library the operator omitted.
+-- PostgreSQL resolves quoted names and paths. Match the loaded file because
+-- module_name can be absent (pg_cron) or different (timescaledb-loader).
 WITH expected(name, library) AS (
   {{EXPECTED_EXTENSIONS}}
 ), checked AS (
   SELECT name FROM expected
-  WHERE library IS NULL OR library = ANY(string_to_array(replace(current_setting('shared_preload_libraries'), ' ', ''), ','))
+  WHERE library IS NULL OR library || '.so' IN (SELECT file_name FROM pg_catalog.pg_get_loaded_modules())
 )
 SELECT CASE
   WHEN count(*) > count(extname) THEN

@@ -22,6 +22,8 @@ Set `POSTGRES_WAL_PROFILE=zfs` only for WAL on ZFS. Leave it unset or use `defau
 
 **Optional preload**: `supautils`, `set_user`, `pg_partman_bgw`, `plan_filter` (pg_plan_filter)
 
+When diagnosing a missing extension, run `SELECT file_name FROM pg_get_loaded_modules()` in the health check’s database as its user. The check requires baseline extensions with no preload dependency and those whose library is loaded in that session. Compare filenames because [module names are optional](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-INFO-SESSION) and can differ from library names. Quoting a library in the preload list must not disable its check.
+
 ## PostgreSQL Connection
 
 | Variable            | Default         | Description                                                                                                                                                                                                                                                                                    |

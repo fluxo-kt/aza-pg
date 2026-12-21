@@ -508,8 +508,8 @@
       "source": {
         "type": "git",
         "repository": "https://github.com/pgbackrest/pgbackrest.git",
-        "tag": "release/2.60.1",
-        "commit": "7aeba299c49abd768ca741506569007a5cab0870"
+        "tag": "release/2.60.2",
+        "commit": "82d723fd00c246b7339e1d51285785d907a404cc"
       },
       "runtime": {
         "sharedPreload": false,
@@ -604,8 +604,8 @@
       "source": {
         "type": "git",
         "repository": "https://github.com/pgq/pgq.git",
-        "tag": "v3.5.2",
-        "commit": "be3d2cee3fc7279d9e1480b19cfddb8a62c1450d"
+        "tag": "v3.5.3",
+        "commit": "77055f8267b86f0443e4257425d52bf1c3595a5c"
       },
       "build": {
         "type": "pgxs"
@@ -659,8 +659,8 @@
       "source": {
         "type": "git",
         "repository": "https://github.com/pgRouting/pgrouting.git",
-        "tag": "v4.0.2",
-        "commit": "b3fd9ef1d81661af0b1084a2646fb87fda12b8c4"
+        "tag": "v4.0.3",
+        "commit": "557fbb0785ff292a12d6509a0e251c9573b5a840"
       },
       "build": {
         "type": "cmake"
@@ -1100,9 +1100,9 @@
   ],
   "metadata": {
     "pgVersion": "18.7",
-    "bunImage": "oven/bun:1.4.5-distroless@sha256:3a210956422ad81cf7532e1fc1f2eb9275d6ef4c2337a9d25d530f798e80726a",
+    "bunImage": "oven/bun:1.5.0-distroless@sha256:68cb4fac8a13b70a8f4921ef471fef7978959debf5b7381210665a873b354df2",
     "shipMajorUpgrade": false,
-    "previousImage": "ghcr.io/fluxo-kt/aza-pg:18.7-202611261839-single-node@sha256:4f9649bf84a00cfb586ae0bdd2bb648ba962bc717d714abf5e57fe94c4f2b8d3",
+    "previousImage": "ghcr.io/fluxo-kt/aza-pg:18.7-202612122123-single-node@sha256:99042d031fe05801bdc0ac2f02852b0285e86cf9e13fe3a41c71eb8abd51cf20",
     "locales": [
       "en_US",
       "en_GB",

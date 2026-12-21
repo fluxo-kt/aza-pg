@@ -9,7 +9,8 @@ auth_type = scram-sha-256
 auth_file = /tmp/userlist.txt
 auth_dbname = postgres
 auth_user = pgbouncer_auth
-auth_query = SELECT * FROM pgbouncer_lookup($1)
+; Existing clusters return expired hashes. Keep the row so a failed lookup cannot delay logins after renewal.
+auth_query = SELECT username, CASE WHEN rolvaliduntil < now() THEN NULL ELSE password END FROM pgbouncer_lookup($1) JOIN pg_catalog.pg_roles ON rolname = username
 ignore_startup_parameters = extra_float_digits
 server_tls_sslmode = PGBOUNCER_SERVER_SSLMODE_PLACEHOLDER
 

@@ -37,7 +37,9 @@ Runs `bun run validate:all`, builds an amd64 image, then runs one job per routin
 
 #### Waiting for hosted checks
 
-Resolve the pushed commit's full SHA and use `gh run list --commit <full-sha>` to find the expected runs. An empty list leaves registration pending. Bound discovery and check workflow triggers if registration does not resolve. Once the IDs are known, let one background waiter query `gh run view <id> --json status,conclusion` at a spaced interval. Read each verdict only when `status` is `completed`. A watcher exit or API error leaves the run unverified. Report actionable failures and completion without making separate status calls while the waiter is active.
+Run `gh` from the checkout so its remote selects the repository. Resolve the pushed commit's full SHA and use `gh run list --commit <full-sha>` without an event filter. Filtering to `push` excludes GitHub's `dynamic` CodeQL runs. An empty list means registration is pending. Bound discovery and inspect workflow triggers if registration does not resolve.
+
+Give one waiter the run IDs. Have it query `gh run view <id> --json status,conclusion` at spaced intervals, backing off while the same long build runs. Remove completed IDs and return failures promptly. While it runs, finish independent work, then use a blocking wait long enough for the job. Repeated short waits spend agent turns without advancing CI. Only a completed run supplies a verdict. A watcher exit or API error leaves the run unverified.
 
 #### Production Releases (publish.yml)
 
@@ -69,6 +71,8 @@ Because `workflow_run` uses workflow definitions from the default branch, releas
 - `18`
 
 #### Automated GitHub Releases
+
+Image Details compares layer digests and compressed blob sizes separately for each platform with the preceding dated release in CHANGELOG.md. Uncompressed size uses amd64 `du` byte measurements preserved in the notes. When older notes lack bytes, pull and measure that image; if that measurement fails or the current byte count is absent, label the difference between rounded sizes approximate. Keep independent layer and compressed-size comparisons when the filesystem measurement fails. A missing comparison is reported as unavailable, never as zero reuse or zero size change.
 
 The publish workflow automatically creates GitHub Releases to showcase image contents and extension catalog. This provides:
 
@@ -430,7 +434,7 @@ All builds follow the Bun-first philosophy:
 
 **Quality Checks:**
 
-- Pre-commit (`scripts/pre-commit.ts`): oxlint --fix, prettier --write, regenerate if `manifest-data.ts` changed, then `bun run validate`
+- Pre-commit (`scripts/pre-commit.ts`): bun lint --fix, bun fmt, regenerate if `manifest-data.ts` changed, then `bun run validate`
 - No pre-push hook; CI runs `bun run validate:all` on every push and PR
 
 See [TOOLING.md](TOOLING.md) for complete tooling decisions.

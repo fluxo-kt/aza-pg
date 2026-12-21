@@ -821,9 +821,11 @@ env_or_file() {
     local file_var="${1}_FILE"
     if [ -n "${!1:-}" ]; then printf '%s' "${!1}"; elif [ -n "${!file_var:-}" ]; then cat "${!file_var}"; fi
 }
+# The OS account stays postgres even when initdb created a differently named database administrator.
+cluster_admin="$(env_or_file POSTGRES_USER)"
+cluster_admin="${cluster_admin:-postgres}"
 CRON_DATABASE="$(env_or_file POSTGRES_DB)"
-CRON_DATABASE="${CRON_DATABASE:-$(env_or_file POSTGRES_USER)}"
-CRON_DATABASE="${CRON_DATABASE:-postgres}"
+CRON_DATABASE="${CRON_DATABASE:-$cluster_admin}"
 
 AUTO_SETTINGS=(
     "shared_buffers=${SHARED_BUFFERS_MB}MB"
@@ -966,9 +968,23 @@ AUTO_CONFIG_FILE="${AUTO_CONFIG_DIR}/aza-auto-config.conf"
     echo "# Written at every start by docker-auto-config-entrypoint.sh; edits here are lost."
     echo "# Override a value with ALTER SYSTEM or -c name=value; postgresql.conf values below are replaced."
     # Later lines win, so the order is the precedence: aza-pg's base settings (logging, telemetry off, …) for every
-    # container, then the operator's file, then auto-tuning. A plain include, not include_if_exists: the image ships
+    # container, then WAL defaults, the operator's file and auto-tuning. A plain include, not include_if_exists: the image ships
     # the file, and a missing one should stop the server rather than silently drop the base settings.
     echo "include '/etc/postgresql/postgresql-base.conf'"
+    # WAL can live on another device. CoW can make zero filling and reuse costly,
+    # but write savings do not predict latency. Opt in per deployment, never in PGDATA.
+    case "${POSTGRES_WAL_PROFILE:-default}" in
+        default) ;;
+        zfs)
+            conf_line "wal_init_zero =" off
+            conf_line "wal_recycle =" off
+            conf_line "wal_compression =" zstd
+            ;;
+        *)
+            echo "[POSTGRES] ERROR: Set POSTGRES_WAL_PROFILE to default or zfs for the WAL filesystem." >&2
+            exit 1
+            ;;
+    esac
     conf_line include "$OPERATOR_CONFIG"
     for setting in "${AUTO_SETTINGS[@]}"; do
         conf_line "${setting%%=*} =" "${setting#*=}"
@@ -1046,7 +1062,7 @@ if [ -f "${DATA_DIR}/standby.signal" ] || [ -f "${DATA_DIR}/recovery.signal" ]; 
 fi
 
 if [ -n "$upgrade_from" ]; then
-    as_postgres env SHARED_PRELOAD_LIBRARIES="$SHARED_PRELOAD_LIBRARIES" PGSODIUM_GETKEY_PATH="$PGSODIUM_GETKEY_PATH" \
+    as_postgres env POSTGRES_USER="$cluster_admin" SHARED_PRELOAD_LIBRARIES="$SHARED_PRELOAD_LIBRARIES" PGSODIUM_GETKEY_PATH="$PGSODIUM_GETKEY_PATH" \
         aza-pg-major-upgrade "$upgrade_from" "$DATA_DIR" "$upgrade_pending" || exit 1
 fi
 # The first start on a different image fixes, before the server serves clients, what an image change breaks in an
@@ -1193,7 +1209,7 @@ fi
 migrate_sql() { # database, then psql arguments; failures are collected, the container stops after the server does
     local db="$1" out
     shift
-    out=$(PGOPTIONS="-c client_min_messages=error" as_postgres psql -X -q -h "$update_dir" -d "$db" -v ON_ERROR_STOP=1 "$@" 2>&1) ||
+    out=$(PGOPTIONS="-c client_min_messages=error" as_postgres psql -X -q -U "$cluster_admin" -h "$update_dir" -d "$db" -v ON_ERROR_STOP=1 "$@" 2>&1) ||
         { [ "${out##*$'\n'}" = "ERROR:  42704" ] && return; update_failed+="${db}: ${out}"$'\n'; return; }
     [ -z "$out" ] || printf '%s\n' "${out//NOTICE:  /}" >&2 # REBUILD_FOR_GLIBC's report
 }
@@ -1255,7 +1271,7 @@ if [ -f "${DATA_DIR}/PG_VERSION" ] && [ ! -f "${DATA_DIR}/standby.signal" ] &&
             AND datcollversion <> pg_database_collation_actual_version(oid) LOOP
             EXECUTE format('ALTER DATABASE %I REFRESH COLLATION VERSION', d);
         END LOOP; END\$\$"
-    databases=$(PGOPTIONS="-c client_min_messages=error" as_postgres psql -X -h "$update_dir" -d postgres -tA \
+    databases=$(PGOPTIONS="-c client_min_messages=error" as_postgres psql -X -U "$cluster_admin" -h "$update_dir" -d postgres -tA \
         -c "SELECT datname FROM pg_database WHERE datallowconn AND datname <> 'postgres'")
     while IFS= read -r db; do
         [ -z "$db" ] || migrate_database "$db"
@@ -1263,7 +1279,7 @@ if [ -f "${DATA_DIR}/PG_VERSION" ] && [ ! -f "${DATA_DIR}/standby.signal" ] &&
     # pg_upgrade carries planner statistics since PostgreSQL 18 but not extended ones (CREATE STATISTICS), so after a
     # major upgrade the first queries would plan blind. --missing-stats-only makes it a no-op otherwise, so like
     # stanza-upgrade above it runs on every image change.
-    as_postgres vacuumdb -h "$update_dir" --all --analyze-in-stages --missing-stats-only -q ||
+    as_postgres vacuumdb -U "$cluster_admin" -h "$update_dir" --all --analyze-in-stages --missing-stats-only -q ||
         update_failed+="vacuumdb --analyze-in-stages failed"$'\n'
     as_postgres pg_ctl -D "$DATA_DIR" -w -m fast stop >/dev/null
     if [ -n "$update_failed" ]; then

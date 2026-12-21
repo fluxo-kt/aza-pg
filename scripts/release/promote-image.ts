@@ -594,7 +594,7 @@ async function executeWithRetry(
 
     try {
       // Capture stderr to detect rate limiting errors
-      const result = await Bun.spawn(cmdArray, {
+      const result = Bun.spawn(cmdArray, {
         stdout: "inherit",
         stderr: "pipe",
       });
@@ -768,6 +768,7 @@ async function promoteImage(options: Options): Promise<void> {
             const outputs = [
               `compressed_size=${metrics.compressedFormatted}`,
               `uncompressed_size=${metrics.uncompressedFormatted}`,
+              `uncompressed_bytes=${metrics.uncompressedBytes}`,
               `layer_count=${metrics.layerCount}`,
             ].join("\n");
 
@@ -874,4 +875,4 @@ async function main(): Promise<void> {
   }
 }
 
-main();
+await main();

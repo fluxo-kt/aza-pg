@@ -80,7 +80,7 @@ Check:
 
 ### Decide the PostgreSQL line before selecting dependent tags
 
-Apply [major compatibility](../../docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility). Check server availability, each enabled dependency and the predecessor's versioned libraries first. Distinguish unsupported, unverified and ready. Keep updating the supported line while resolving blockers. Never drop an extension to make a major pass.
+Apply [major compatibility](../../docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility). Check server availability, generated and retained settings, each enabled dependency and the predecessor's versioned libraries first. Distinguish unsupported, unverified and ready. Keep updating the supported line while resolving blockers. Never drop an extension to make a major pass.
 
 ## Pre-Flight: Additional Checks (MANDATORY)
 
@@ -144,7 +144,7 @@ bun pm untrusted
 bun run validate
 ```
 
-**⚠️ Linter version jumps**: If oxlint/squawk jumps multiple minor versions, new lint rules may flag
+**⚠️ Linter version jumps**: If Bun (bun lint) or squawk jumps multiple minor versions, new lint rules may flag
 existing code. Run `bun run validate` immediately and fix issues before proceeding. Do NOT blindly
 disable new rules — evaluate each one. If a rule is a false positive, suppress only that specific
 rule with a comment; if legitimate, fix the code.
@@ -186,7 +186,7 @@ to the latest verified commit for each action's current tag.
 
 ```bash
 # Update all GitHub Actions SHA pins to latest
-actions-up --yes --include-branches --prefer-tags
+actions-up --yes --prefer-tags
 ```
 
 This updates the `uses:` SHA in every workflow and composite action. It will report how many
@@ -670,7 +670,7 @@ diff "$t/ghcr.io_fluxo-kt_aza-pg_18" "$t/aza-pg_pg18"   # $t from mktemp -d
 ```
 
 When PostgreSQL, nixpkgs or any extension moved, run `bun scripts/test/test-memory-fit.ts --all` after
-the Phase 10 suite. Per-session memory may have grown, and the routine lane checks only 1 GB. Require
+the Phase 10 suite. Per-session memory may have grown, and the routine lane covers 512 MB mixed and 1 GB. Require
 cgroup samples through the end of the load. A failed client, maintenance job or sampler invalidates the
 measurement. Diagnose that failure before changing the tuning. An overrun
 means re-measuring the memory constants in the entrypoint (`SESSION_BASE_MB`, `SHARED_OVERHEAD_MB`, …),
@@ -680,6 +680,8 @@ never raising a limit.
 
 Phase 10 combines full validation and every routine suite against this candidate. This exercises the
 running PostgreSQL server and its extensions after the build succeeds.
+
+When repinning the predecessor, verify that it initializes its own cluster before attributing an upgrade failure to the candidate.
 
 ### Build Failure Troubleshooting
 

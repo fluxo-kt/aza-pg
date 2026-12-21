@@ -453,7 +453,7 @@ docker exec postgres psql -U postgres -c \
     "ALTER USER postgres WITH PASSWORD '$NEWPASS';"
 
 # Update .env with new password
-# Restart PgBouncer after updating userlist.txt
+# Recreate PgBouncer and the pooler exporter to refresh their environment. Drain existing clients first.
 
 # 6. Review audit logs (pgaudit)
 # pgaudit writes to the server log (stderr), not a table; the image leaves pgaudit.log at 'none', so these lines
@@ -809,8 +809,11 @@ Consult official PostgreSQL documentation.
 # Health check
 ./scripts/health-check.sh
 
-# Comprehensive verification
+# Verify the stack, including 50 pooled clients
 ./scripts/verify.sh
+
+# Optionally include a 10-second read-only PostgreSQL throughput benchmark
+./scripts/verify.sh --benchmark
 
 # PostgreSQL shell
 docker exec -it postgres psql -U postgres

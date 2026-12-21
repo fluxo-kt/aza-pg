@@ -2,7 +2,12 @@ import { type } from "arktype";
 import { getErrorMessage } from "../utils/errors";
 
 const digest = type(/^sha256:[a-f0-9]{64}$/);
-const descriptor = type({ digest, "annotations?": "Record<string, string>" });
+const descriptor = type({
+  digest,
+  "size?": "number >= 0",
+  "annotations?": "Record<string, string>",
+  "platform?": { os: "string", architecture: "string", "variant?": "string" },
+});
 const index = type({
   schemaVersion: "2",
   "mediaType?":
@@ -104,7 +109,7 @@ export async function inspectRetainedVersions(
         const reference = `${registryPackage}@${name}`;
         try {
           if (!digest.allows(name))
-            throw new Error(`Expected a SHA-256 package version, got ${name}`);
+            throw new Error(`Expected a SHA-256 package version, got ${String(name)}`);
           const child = Bun.spawn(
             ["docker", "buildx", "imagetools", "inspect", "--raw", reference],
             {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
  * Auto-config's tuning must survive the load it was sized for, at the memory deployments really give PostgreSQL:
- * 1 and 1.5 GB (a 2 GB VPS, the common case) and 3 GB (a 4 GB VPS), with no swap (VPS images ship none). Without it,
+ * 512 MB to 1.5 GB on a shared 2 GB VPS and 3 GB on a 4 GB VPS, with no swap. Without it,
  * a formula that overruns its own container passes every other suite and OOM-kills backends in production, as the
  * fixed connection tiers did (oltp at 1 GB).
  *
@@ -11,7 +11,7 @@
  * and any backend killed by a signal. PGDATA is on a volume: tmpfs would charge the WAL to the limit, which a disk
  * never does. The memory model these cases judge sits in docker-auto-config-entrypoint.sh(.template).
  *
- * Routine runs (test-all) cover 1 GB only: the floor, where every formula error overruns first, in one parallel batch.
+ * Routine runs cover mixed at 512 MB and all workloads at 1 GB in one parallel batch.
  * --all adds 1.5 and 3 GB; /update runs it whenever per-backend memory can change (PostgreSQL, nixpkgs or an extension).
  *
  * Usage: bun scripts/test-all.ts scripts/test/test-memory-fit.ts
@@ -47,6 +47,8 @@ const label = (c: Case) =>
   `${c.limitMb} MB ${c.workload}${c.activePercent ? ` ${c.activePercent}% active` : ""}`;
 
 const CASES: Case[] = [
+  // Fixed backend costs take a larger share here, even with fewer connections.
+  { limitMb: 512, workload: "mixed" },
   ...(Bun.argv.includes("--all") ? [1024, 1536, 3072] : [1024]).flatMap((limitMb) =>
     (["mixed", "web", "oltp", "dw"] as const).map((workload) => ({ limitMb, workload }))
   ),

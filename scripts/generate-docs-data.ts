@@ -154,15 +154,15 @@ async function main() {
 
   await Bun.write(OUTPUT_PATH, JSON.stringify(docsData, null, 2) + "\n");
 
-  // Format with Prettier for consistent output across platforms
-  info("Formatting generated JSON with Prettier...");
-  const prettierProcess = Bun.spawn(["prettier", "--write", OUTPUT_PATH], {
+  // Format with bun fmt (reads .prettierrc.json) for consistent output across platforms
+  info("Formatting generated JSON with bun fmt...");
+  const fmtProcess = Bun.spawn(["bun", "fmt", "--no-script", OUTPUT_PATH], {
     cwd: PROJECT_ROOT,
   });
 
-  const prettierExit = await prettierProcess.exited;
-  if (prettierExit !== 0) {
-    error(`Prettier formatting failed with exit code ${prettierExit}`);
+  const fmtExit = await fmtProcess.exited;
+  if (fmtExit !== 0) {
+    error(`bun fmt failed with exit code ${fmtExit}`);
     process.exit(1);
   }
 

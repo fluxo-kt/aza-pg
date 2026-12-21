@@ -4,14 +4,14 @@
 
 **Before edits, retries or tuning**, identify the operator outcome, data at risk and what would disprove success. Correct missing or misleading instructions in the nearest auto-loaded guide and the durable contract first, then reorder dependent work in the procedure, then change code. Remove superseded directions from every entry point. Keep open tasks in the roadmap and lasting constraints at the decision they govern.
 
-For updates, close the full [.claude/commands/update.md](.claude/commands/update.md) matrix. Check [major compatibility](docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility) before changing pins.
+For updates, close the full [.claude/commands/update.md](.claude/commands/update.md) matrix. Check [major compatibility](docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility) before changing pins or declaring a target major compatible. Include generated settings. Check startup under the target runtime policy before claiming a mode works.
 
 • **Bun-First**: All scripts use Bun TypeScript. Prefer Bun APIs to usuals from Node.js when possible and reasonable. See Development Standards below. **But NO Bun in the final images**. And DO NOT USE bunx, `bun x`, npm, npx, pnpm, pnpx, yarn or corepack — NEVER!! (`.claude/settings.json` denies each; run a `package.json` script or `./node_modules/.bin/<tool>` instead)
 • **TS-First**: YAML workflows are orchestration only — all logic, verification, and diagnostics belong in TypeScript scripts that can be tested locally. Nix files (`flake.nix`, `nix/`) build what the manifest declares and stay as simple as possible — logic and nuances belong in TypeScript scripts.
 
 ## CRITICAL RULES
 
-- **Before recommending backups, replicas or failover**, apply [recovery design](docs/ARCHITECTURE.md#backup-strategy). Distinguish what ships, what the deployment enables and what a restore proved. Never turn examples into required services, budgets or loss guarantees. Check setup output and runbooks as well as Compose.
+- **Before recommending, changing or reviewing backups, restores, replicas or failover**, apply [recovery design](docs/ARCHITECTURE.md#backup-strategy). Distinguish what ships, what the deployment enables and what a restore proved. Never turn examples into required services, budgets or loss guarantees. Check setup output and runbooks as well as Compose.
 
 - **Run affected local checks before each focused commit; commit before long verification, then repair any failure in a follow-up commit. Finish every edit a long run reads (build inputs, entrypoint, suites) BEFORE starting it: an edit landing after the start voids that run and costs another full round. A defect found while a run is going is fixed now anyway: the run is then void, and keeping a known defect to save a run is never an option. Complete the full update procedure's committed-code gate before presenting the update.**
 - **Prioritize data safety and broken behavior, then unreliable evidence, then measured cost.** Before each probe name the result that changes the decision. Reuse valid evidence on unchanged inputs. A known-broken check cannot clear a gate. Repair it before relying on it or remove it when stronger coverage makes it redundant. Keep uncovered release risks blocking.
@@ -19,7 +19,7 @@ For updates, close the full [.claude/commands/update.md](.claude/commands/update
 - **A warning on the release candidate is this round's defect.** Fix the code or the check that raises it, never let it repeat: a check that warns on every run (e.g. one measuring a loader stub instead of the library) teaches readers to skip it, so the run where it means something goes unread.
 - **A sentence saying how a tool, shell, kernel or service behaves (comment, doc, ROADMAP, commit body) is written only after a probe showed it, on both sides when the code chooses between them.** A reason reads as explanation, not claim, so it escapes the checks claims get; a wrong one keeps bad code alive or files a fake defect. A number proves an effect; prove its cause by changing it. No probe yet: run it, or open the sentence with `Unmeasured:`.
 - **Report the revision or artifact tested, copied from `git rev-parse`/`docker inspect` output run for it: a hash typed from memory is invented.** Distinguish completed checks, failed checks and gaps. A tool failure leaves the underlying state unknown.
-- **After pushing, follow the exact revision to completion with one waiter.** Use [Waiting for hosted checks](docs/BUILD.md#waiting-for-hosted-checks) when observing CI, including when you never touch a workflow file.
+- **After every push and whenever watching CI, follow the exact revision to completion with [one waiter](docs/BUILD.md#waiting-for-hosted-checks).** Do independent work, then block on its result. Never poll the waiter or issue separate status calls.
 - **DOUBLE CHECK & CONFIRM ALL TESTS AND VERIFICATIONS ARE COMPLETE AND SUCCESSFUL BEFORE PUSHING**
 
 ## Invariants
@@ -64,7 +64,7 @@ stacks/{primary,replica,single}  # Compose deployments
 # Validation & Fixing
 bun run validate            # Fast: static checks + unit tests
 bun run validate:all        # Full: + shellcheck, yamllint
-bun run validate:fix        # Auto-fix: prettier, oxlint, SQL formatting
+bun run validate:fix        # Auto-fix: bun fmt, bun lint --fix, SQL formatting
 
 # Aliases (conventional names)
 bun run format              # Alias for validate:fix
@@ -112,13 +112,13 @@ Enable/disable: Edit `scripts/extensions/manifest-data.ts` → `bun run generate
 
 ## Auto-Config
 
-**Detection**: POSTGRES_MEMORY → cgroup v2 → /proc/meminfo | CPU via `nproc`
+**Detection**: POSTGRES_MEMORY → cgroup v2 → /proc/meminfo | CPU via cgroup v2 `cpu.max` → `nproc`
 
 **Workload**: `POSTGRES_WORKLOAD_TYPE` selects a profile. The entrypoint sizes connections for the memory available. See README “Auto-Config”.
 
 **Storage** (`POSTGRES_STORAGE_TYPE`): `ssd` (default) | `hdd` | `san`
 
-**Memory**: the tuned settings must work at 1–1.5 GB without swap, what PostgreSQL gets on the 2 GB VPS most deployments run on; an overrun there OOM-kills backends. Prove a formula change with real concurrent load under `--memory X --memory-swap X`, read from the container's cgroup (`oom_kill` in `memory.events`, `anon` + `shmem` in `memory.stat`), never by arithmetic on the formula alone: `bun scripts/test/test-memory-fit.ts` (`--all` for 1.5 and 3 GB). The default fits every connection busy at once; `POSTGRES_ACTIVE_CONNECTIONS_PERCENT` trades that for `work_mem`.
+**Memory**: the tuned settings must work without swap at 512 MB for mixed workloads on shared hosts and at 1–1.5 GB for typical 2 GB VPS deployments; an overrun there OOM-kills backends. Prove a formula change with real concurrent load under `--memory X --memory-swap X`, read from the container's cgroup (`oom_kill` in `memory.events`, `anon` + `shmem` in `memory.stat`), never by arithmetic on the formula alone: `bun scripts/test/test-memory-fit.ts` (`--all` for 1.5 and 3 GB). The default fits every connection busy at once; `POSTGRES_ACTIVE_CONNECTIONS_PERCENT` trades that for `work_mem`.
 
 **Caps**: shared_buffers ≤32GB; work_mem ≤32MB for web/oltp, mixed/dw up to 64/128/256MB from 2/8/32GB RAM; connections RAM-scaled by tier. Formulas: `calculate_*` in the entrypoint (rules in README "Auto-Config")
 
@@ -126,7 +126,7 @@ Enable/disable: Edit `scripts/extensions/manifest-data.ts` → `bun run generate
 
 **Writing any TS script or test check: read `scripts/AGENTS.md` first** (Bun API and `Bun.spawn` deadlock rules, test-container isolation rules); it auto-loads only when a file under `scripts/` is opened.
 
-**Linting**: oxlint (fast) + prettier + shellcheck + yamllint | TS strict mode
+**Linting**: `bun lint` (type-aware, `bunfig.toml` `[lint]`, rules in `.oxlintrc.json`) + `bun fmt` (`.prettierrc.json`) + shellcheck + yamllint | TS strict mode
 
 **Hooks**: bun-git-hooks — pre-commit auto-fixes + regenerates if manifest changed, then runs `validate.ts --staged`: lint/format take the staged files, and a check declaring `affects` runs only when a staged path can change its verdict (declare it for every check whose inputs are listable). A failing check blocks the commit; success is silent
 
@@ -155,7 +155,8 @@ Enable/disable: Edit `scripts/extensions/manifest-data.ts` → `bun run generate
 - **NEVER use --no-verify or bypass hooks/checks**: Fix the actual root issue instead
 - **If SSH fail, ask user start SSH agent** — NEVER touch git config! NEVER skip commit signing!
 - Commit granularly, after every finished/verified phase or work part
-- **Commit only on the checked-out branch; never create, switch, merge, rebase or delete branches or worktrees unless Art asks for that exact operation**. Work parked on a side branch or worktree is invisible to Art and needs a later merge that is itself a branch operation. A long test reading the working tree is no exception: wait, or edit only files it does not read. Branches: `dev` = daily work (usually checked out), `dev` = GitHub default branch (scheduled and `workflow_run` workflows run its definitions), `main` = release mirror, `release` = triggers `publish.yml`; name one only after `git rev-parse --abbrev-ref HEAD`. `.claude/settings.json` makes Claude ask Art before each such command, and Art's global hook refuses `git checkout` outright: plan any branch switch as Art's `! git checkout <branch>`, never as your own step
+- **Commit on the checked-out branch. Only Art switches this shared checkout.** Ask him to run `! git switch <branch>` in aza-pg and verify the branch. The hook blocks agent switches even through scripts because every writer shares the checkout.
+- **Never create, merge, rebase or delete branches or worktrees unless Art asks for that exact operation.** Work parked on a side branch or worktree is invisible to Art and needs a later merge that is itself a branch operation. A long test reading the working tree is no exception: wait, or edit only files it does not read. Branches: `dev` = daily work (usually checked out), `dev` = GitHub default branch (scheduled and `workflow_run` workflows run its definitions), `main` = release mirror, `release` = triggers `publish.yml`; name one only after `git rev-parse --abbrev-ref HEAD`. `.claude/settings.json` makes Claude ask Art before each such command.
 - Should NEVER lose anything, be super careful with git reset/revert/rebase!
 - **Commit with `git commit --only -m "…" -- <files>`, naming every file of the change (both paths of a rename)**: a plain `git commit`, even right after `git add <files>`, takes the WHOLE index — including whatever `git mv`, `git rm` or an earlier `git add` already staged. A new file needs `git add -- <file>` first: `--only` rejects a path git does not track yet. Then check `git show --stat HEAD` lists exactly those files.
 

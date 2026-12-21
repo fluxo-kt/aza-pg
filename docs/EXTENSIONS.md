@@ -63,7 +63,7 @@ The tables below are generated from `extensions.manifest.json`. Columns indicate
 
 | Extension                                             | Version                                                              | Enabled by Default | Shared Preload | Documentation                             | Notes                                                            |
 | ----------------------------------------------------- | -------------------------------------------------------------------- | ------------------ | -------------- | ----------------------------------------- | ---------------------------------------------------------------- |
-| [`pgrouting`](https://github.com/pgRouting/pgrouting) | [v4.0.2](https://github.com/pgRouting/pgrouting/releases/tag/v4.0.2) | No                 | No             | [Docs](https://docs.pgrouting.org)        | Routing algorithms (Dijkstra, A*, TSP) on top of PostGIS graphs. |
+| [`pgrouting`](https://github.com/pgRouting/pgrouting) | [v4.0.3](https://github.com/pgRouting/pgrouting/releases/tag/v4.0.3) | No                 | No             | [Docs](https://docs.pgrouting.org)        | Routing algorithms (Dijkstra, A*, TSP) on top of PostGIS graphs. |
 | [`postgis`](https://github.com/postgis/postgis)       | [3.7.0](https://github.com/postgis/postgis/releases/tag/3.7.0)       | No                 | No             | [Docs](https://postgis.net/documentation) | Spatial types, functions, raster, and topology for PostgreSQL.   |
 
 ### integration
@@ -92,7 +92,7 @@ The tables below are generated from `extensions.manifest.json`. Columns indicate
 | Extension                                                | Version                                                                                | Enabled by Default | Shared Preload | Documentation                                       | Notes                                                |
 | -------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------ | -------------- | --------------------------------------------------- | ---------------------------------------------------- |
 | [`pg_cron`](https://github.com/citusdata/pg_cron)        | [v1.6.8](https://github.com/citusdata/pg_cron/releases/tag/v1.6.8)                     | Yes                | Yes            | [Docs](https://github.com/citusdata/pg_cron#readme) | Lightweight cron-based job runner inside PostgreSQL. |
-| [`pgbackrest`](https://github.com/pgbackrest/pgbackrest) | [release/2.60.1](https://github.com/pgbackrest/pgbackrest/releases/tag/release/2.60.1) | No                 | No             | [Docs](https://pgbackrest.org/user-guide.html)      | Parallel, incremental backup and restore CLI.        |
+| [`pgbackrest`](https://github.com/pgbackrest/pgbackrest) | [release/2.60.2](https://github.com/pgbackrest/pgbackrest/releases/tag/release/2.60.2) | No                 | No             | [Docs](https://pgbackrest.org/user-guide.html)      | Parallel, incremental backup and restore CLI.        |
 
 ### performance
 
@@ -112,7 +112,7 @@ The tables below are generated from `extensions.manifest.json`. Columns indicate
 | Extension                                 | Version                                                          | Enabled by Default | Shared Preload | Documentation                                         | Notes                                                                                             |
 | ----------------------------------------- | ---------------------------------------------------------------- | ------------------ | -------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | [`pgmq`](https://github.com/pgmq/pgmq)    | [v1.13.2](https://github.com/tembo-io/pgmq/releases/tag/v1.13.2) | Yes                | No             | [Docs](https://github.com/pgmq/pgmq#readme)           | Lightweight message queue for Postgres leveraging LISTEN/NOTIFY.                                  |
-| [`pgq (PgQ)`](https://github.com/pgq/pgq) | [v3.5.2](https://github.com/pgq/pgq/releases/tag/v3.5.2)         | No                 | No             | [Docs](https://wiki.postgresql.org/wiki/PGQ_Tutorial) | Generic high-performance lockless queue with simple SQL function API (supports PostgreSQL 10-18). |
+| [`pgq (PgQ)`](https://github.com/pgq/pgq) | [v3.5.3](https://github.com/pgq/pgq/releases/tag/v3.5.3)         | No                 | No             | [Docs](https://wiki.postgresql.org/wiki/PGQ_Tutorial) | Generic high-performance lockless queue with simple SQL function API (supports PostgreSQL 10-18). |
 
 ### safety
 

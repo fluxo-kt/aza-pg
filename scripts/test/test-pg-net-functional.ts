@@ -87,7 +87,7 @@ try {
       (await $`docker inspect --format "{{.State.Running}}" ${echo}`.quiet()).text().trim() !==
       "true"
     )
-      throw new Error(`echo server exited: ${logs.stderr}`);
+      throw new Error(`echo server exited: ${logs.stderr.toString()}`);
     if (Date.now() > echoDeadline) throw new Error("echo server did not start");
     await Bun.sleep(100);
   }

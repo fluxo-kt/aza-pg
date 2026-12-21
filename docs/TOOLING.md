@@ -51,48 +51,18 @@ A newly-published `warn`-level CVE in a transitive (even dev) dep makes the non-
 
 ## 🔍 Code Quality & Linting
 
-### Oxlint
+### Bun lint and Bun fmt
 
-**Version**: See `package.json` (`devDependencies.oxlint`)
-**Why**: Extremely fast TypeScript/JavaScript linter (50-100x faster than ESLint), Rust-based
-**Status**: ✅ LOCKED - Do NOT replace with ESLint
-**Configuration**: `.oxlintrc.json`
-**Usage**: `bun run lint` (alias for `validate`), `bun run validate:fix` (for auto-fix)
-
-**Decision Rationale**:
-
-- Oxlint is 50-100x faster than ESLint
-- Native Rust implementation provides superior performance
-- Sufficient rule coverage for infrastructure project
-- Better CI/CD performance
-
-### Prettier (temporary - migrate to Oxfmt when stable)
-
-**Version**: See `package.json` (`devDependencies.prettier`)
-**Why**: Industry-standard code formatter, zero-config philosophy
-**Status**: ✅ CURRENT - **Planned migration to Oxfmt when stable**
-**Configuration**: `.prettierrc.json`, `.prettierignore`
-**Usage**: `bun run format` (alias for `validate:fix`)
+**Version**: Bun's own (`.tool-versions`); no lint or format package is installed
+**Why**: Bun's built-in linter runs oxlint's rules natively and its formatter is Prettier-compatible, so one pinned runtime replaces the oxlint and prettier packages; the same setup is used across the owner's projects
+**Configuration**: `.oxlintrc.json` (rules), `bunfig.toml` `[lint] typeAware = true` (type-aware rules such as no-floating-promises, kept in config so every caller applies them), `.prettierrc.json` and `.prettierignore` (formatting)
+**Usage**: `bun run lint` (alias for `validate`), `bun run validate:fix` (auto-fix); tools and hooks call `bun lint --no-script` / `bun fmt --no-script` so a same-named package script never shadows the built-in
 
 **Decision Rationale**:
 
-- Prettier is battle-tested and production-ready
-- Oxfmt is preferred but **NOT YET STABLE** (pre-alpha as of Nov 2025, npm package marked "DO NOT USE")
-- When Oxfmt reaches stable (planned: 99.99% Prettier-compatible):
-  - Performance: ~45x faster than Prettier, 2-3x faster than Biome
-  - Migration: Minimal diffs due to high Prettier compatibility
-  - Config: Just rename `.prettierrc.json` → `.oxfmtrc.jsonc`
-
-**Migration Checklist (when Oxfmt stable)**:
-
-1. ✅ Verify Oxfmt npm package is stable (not pre-alpha)
-2. ✅ Add Oxfmt as a dev dependency, then test formatting on the codebase
-3. ✅ Compare diff size (should be minimal due to 99.99% compat)
-4. ✅ Rename config file: `.prettierrc.json` → `.oxfmtrc.jsonc`
-5. ✅ Update package.json: Replace `prettier` with `oxfmt`
-6. ✅ Update scripts: `oxfmt` instead of `prettier`
-7. ✅ Update git hooks to use `oxfmt`
-8. ✅ Document migration in CHANGELOG.md
+- Native Rust implementation; `bun lint --doctor` and `bun fmt --doctor` report which rules and files run natively
+- `.oxlintrc.json` keeps oxlint's format; ESLint stays rejected
+- `bun fmt --ignore-unknown --no-error-on-unmatched-pattern` on staged paths: without them, a file with no parser or a selection that is all in `.prettierignore` exits 2 and refuses a commit with nothing to format
 
 ### sql-formatter + Squawk + Custom PostgreSQL Linting
 
@@ -186,7 +156,7 @@ A newly-published `warn`-level CVE in a transitive (even dev) dep makes the non-
 **Configuration**: `git-hooks.config.ts`
 **Hooks Configured**:
 
-- `pre-commit`: Bun script `scripts/pre-commit.ts` (oxlint --fix, Prettier --write, regenerate manifest-driven artifacts when `manifest-data.ts` changes, auto-stage fixes, then `bun run validate`, which blocks the commit on failure)
+- `pre-commit`: Bun script `scripts/pre-commit.ts` (bun lint --fix, bun fmt, regenerate manifest-driven artifacts when `manifest-data.ts` changes, auto-stage fixes, then `bun run validate`, which blocks the commit on failure)
 - `pre-push`: Disabled – rely on CI (`ci.yml`) for full validation
 
 ---
@@ -278,13 +248,11 @@ Use `bun run security:scan [REF]` to scan the released image and pinned tools ag
    - If you see Zod in code, replace it with ArkType
 
 2. **ESLint** ❌
-   - Reason: Replaced by Oxlint (50-100x faster)
+   - Reason: Replaced by bun lint (oxlint rules, native)
    - Infrastructure project doesn't need ESLint's plugin ecosystem
 
-3. **Oxfmt** ❌ (temporarily)
-   - Reason: Pre-alpha, npm package marked "DO NOT USE" (as of Nov 2025)
-   - Status: Will migrate when stable (planned 99.99% Prettier compat, 45x faster)
-   - Current: Using Prettier until Oxfmt reaches production-ready state
+3. **Prettier, oxlint and oxfmt packages** ❌
+   - Reason: Replaced by Bun's built-in `bun fmt` and `bun lint`, which read the same `.prettierrc.json` and `.oxlintrc.json`
 
 4. **Husky** ❌
    - Reason: Replaced by bun-git-hooks (Bun-native, lighter)
@@ -315,7 +283,7 @@ Use `bun run security:scan [REF]` to scan the released image and pinned tools ag
 These choices are **LOCKED** and must not be changed without explicit approval:
 
 - ✅ Bun as runtime (not Node.js)
-- ✅ Oxlint for linting (not ESLint)
+- ✅ bun lint for linting, type-aware (not ESLint); bun fmt for formatting
 - ✅ ArkType for validation (not Zod)
 - ✅ bun-git-hooks (not Husky)
 - ✅ PostgreSQL 18
@@ -358,14 +326,14 @@ The codebase uses two different approaches for executing shell commands:
 
 ## 📋 Quick Reference
 
-| Category   | Choice        | Alternative Rejected | Why                            |
-| ---------- | ------------- | -------------------- | ------------------------------ |
-| Runtime    | Bun           | Node.js              | Faster, native TS              |
-| Linting    | Oxlint        | ESLint               | 50-100x faster                 |
-| Formatting | Prettier      | Oxfmt (pre-alpha)    | Prettier stable, Oxfmt pending |
-| Validation | **ArkType**   | **Zod**              | **Faster, more efficient**     |
-| Git Hooks  | bun-git-hooks | Husky                | Bun-native                     |
-| Testing    | Bun native    | Jest/Vitest          | Simpler for infra              |
+| Category   | Choice        | Alternative Rejected | Why                           |
+| ---------- | ------------- | -------------------- | ----------------------------- |
+| Runtime    | Bun           | Node.js              | Faster, native TS             |
+| Linting    | bun lint      | ESLint, oxlint pkg   | Native, in the pinned runtime |
+| Formatting | bun fmt       | Prettier, oxfmt pkg  | Native, Prettier-compatible   |
+| Validation | **ArkType**   | **Zod**              | **Faster, more efficient**    |
+| Git Hooks  | bun-git-hooks | Husky                | Bun-native                    |
+| Testing    | Bun native    | Jest/Vitest          | Simpler for infra             |
 
 ---
 
@@ -388,8 +356,8 @@ Before adding ANY new dependency:
 | `package.json`        | Root dependencies & scripts | Bun/npm       |
 | `bunfig.toml`         | Bun configuration           | Bun           |
 | `tsconfig.json`       | TypeScript compiler options | TypeScript    |
-| `.oxlintrc.json`      | Linting rules               | Oxlint        |
-| `.prettierrc.json`    | Formatting rules            | Prettier      |
+| `.oxlintrc.json`      | Linting rules               | bun lint      |
+| `.prettierrc.json`    | Formatting rules            | bun fmt       |
 | `git-hooks.config.ts` | Git hooks configuration     | bun-git-hooks |
 | `.tool-versions`      | Runtime versions (asdf)     | asdf          |
 
@@ -416,13 +384,12 @@ Comprehensive list of all tools used in this project with links to their documen
 
 ### Code Quality & Linting
 
-| Tool                                        | Repository                                        | Documentation                                          | Purpose                                                                  |
-| ------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------ |
-| [Oxlint](https://oxc.rs)                    | [GitHub](https://github.com/oxc-project/oxc)      | [Docs](https://oxc.rs/docs/guide/usage/linter)         | Rust-based fast linter (50-100x faster than ESLint)                      |
-| [Prettier](https://prettier.io)             | [GitHub](https://github.com/prettier/prettier)    | [Docs](https://prettier.io/docs/)                      | Industry-standard opinionated code formatter                             |
-| [Oxfmt](https://oxc.rs)                     | [GitHub](https://github.com/oxc-project/oxc)      | [Docs](https://oxc.rs/docs/guide/usage/formatter.html) | Fast formatter (planned migration when stable, 45x faster than Prettier) |
-| [shellcheck](https://www.shellcheck.net)    | [GitHub](https://github.com/koalaman/shellcheck)  | [Wiki](https://github.com/koalaman/shellcheck/wiki)    | Static analysis tool for shell scripts                                   |
-| [yamllint](https://yamllint.readthedocs.io) | [GitHub](https://github.com/adrienverge/yamllint) | [Docs](https://yamllint.readthedocs.io)                | YAML linter for syntax and cosmetic checking                             |
+| Tool                                        | Repository                                        | Documentation                                       | Purpose                                                   |
+| ------------------------------------------- | ------------------------------------------------- | --------------------------------------------------- | --------------------------------------------------------- |
+| [Bun lint](https://bun.com/docs/lint)       | [GitHub](https://github.com/oven-sh/bun)          | [Docs](https://bun.com/docs/lint)                   | Built-in linter running oxlint rules natively, type-aware |
+| [Bun fmt](https://bun.com/docs/format)      | [GitHub](https://github.com/oven-sh/bun)          | [Docs](https://bun.com/docs/format)                 | Built-in Prettier-compatible formatter                    |
+| [shellcheck](https://www.shellcheck.net)    | [GitHub](https://github.com/koalaman/shellcheck)  | [Wiki](https://github.com/koalaman/shellcheck/wiki) | Static analysis tool for shell scripts                    |
+| [yamllint](https://yamllint.readthedocs.io) | [GitHub](https://github.com/adrienverge/yamllint) | [Docs](https://yamllint.readthedocs.io)             | YAML linter for syntax and cosmetic checking              |
 
 ### Validation & Schema
 

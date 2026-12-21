@@ -10,6 +10,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sqlScript } from "../../utils/psql";
+import { getErrorMessage } from "../../utils/errors";
 
 /**
  * Result of running a single regression test
@@ -217,7 +218,7 @@ async function generateDiff(
     return result.stdout.toString();
   } catch (error) {
     // diff command not available or other error
-    console.warn(`Warning: Could not generate diff for ${testName}: ${error}`);
+    console.warn(`Warning: Could not generate diff for ${testName}: ${getErrorMessage(error)}`);
     return null;
   } finally {
     await rm(tmpDir, { recursive: true, force: true });

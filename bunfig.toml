@@ -48,3 +48,8 @@ target = "bun"
 
 # Source maps for debugging
 sourcemap = "external"
+
+[lint]
+# `bun lint` reads .oxlintrc.json. Type-aware rules (floating promises, template expressions and others that need types)
+# are on here rather than as a flag, so the lint scripts, the pre-commit hook and ad-hoc runs all apply them.
+typeAware = true

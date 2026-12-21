@@ -186,10 +186,10 @@ In Coolify UI:
 2. Click: Create Network
 3. Network Name: `aza-pg-network`
 4. Driver: `bridge`
-5. Subnet: `172.20.0.0/16`
+5. Use `172.20.0.0/16` with IPv6 disabled. If the UI cannot select IPv4 only, use the host command below.
 6. Click: Create
 
-**Why:** Allows microservices in different Coolify stacks to connect to the same database without UUID-mangled hostnames.
+The dedicated network gives services in different Coolify stacks stable database names. PostgreSQL listens on IPv4. On dual-stack networks PgBouncer can try an unreachable IPv6 address and delay new connections until it retries. Do not remove a live network to change this setting. Plan a network cutover with all attached services.
 
 **How services connect to this network:**
 
@@ -204,6 +204,7 @@ In Coolify UI:
 ```bash
 docker network create \
   --driver bridge \
+  --ipv6=false \
   --subnet 172.20.0.0/16 \
   aza-pg-network
 
@@ -329,7 +330,7 @@ The compose file bind-mounts configuration files from paths next to it, and crea
 
 - `prometheus/prometheus.yml` and `prometheus/postgres_exporter_queries.yaml`
 - `grafana/provisioning/`
-- `pgbouncer/userlist.txt`: generated from PostgreSQL after the first start (see `pgbouncer/userlist.txt.example`); PgBouncer runs as uid 70, so `chown 70:70` it before `chmod 600`
+- `pgbouncer/lookup.txt` holds the generated service password. Keep it private to uid 70. Never add clients here because they would bypass PostgreSQL password expiry.
 
 **Method 1: Via Coolify File Manager (Recommended)**
 
@@ -354,9 +355,9 @@ cd /opt/aza-pg-stack
 
 In Coolify UI:
 
-1. Review all configurations
-2. Click: Deploy
-3. Monitor deployment logs in real-time
+1. Start PostgreSQL first. Keep the deployment files and matching `.env` together on the host.
+2. From that directory run `sudo ./scripts/setup.sh --credentials-only postgres` with the actual PostgreSQL container name. Mount the resulting `pgbouncer/lookup.txt` read-only as shown in Compose.
+3. Deploy the other services, including both PgBouncer configs. Check the logs and health before admitting clients.
 
 **Verify all services started:**
 Check the Services tab - all containers should show "Running" status.
@@ -371,7 +372,7 @@ sudo ./scripts/setup.sh
 docker compose ps
 ```
 
-Setup starts PostgreSQL first and prepares the monitoring login and PgBouncer credentials before starting the rest of the stack. It requires curl on the host. It waits for Compose health checks and a fresh successful Prometheus scrape of each target before reporting success.
+Setup starts PostgreSQL first and prepares the monitoring login and PgBouncer credentials before starting the rest of the stack. It requires curl on the host. Setup waits for Compose health checks and a fresh successful Prometheus scrape of each target. Both exporters must report working connections (`pg_up` and `pgbouncer_up` equal to 1).
 
 **Expected services:**
 
@@ -416,25 +417,11 @@ docker exec postgres psql -U postgres -c "SHOW random_page_cost;"
 
 ### Step 6: Configure Monitoring
 
-**6.1 Create monitoring database user**
+**6.1 Monitoring access**
 
-The password must equal `MONITORING_PASSWORD`: the postgres-exporter logs in with it. In Coolify UI, execute in postgres container:
+Setup creates the monitoring login with `pg_monitor` if absent. For an existing login, match `MONITORING_PASSWORD` to PostgreSQL. Setup never resets that login. Only the configured administrator and monitoring login can use the pool. Review custom logins before migrating from a static user list and remove the obsolete `pgbouncer/userlist.txt` after verification.
 
-```bash
-psql -U postgres -c "
-CREATE USER monitoring WITH PASSWORD 'YOUR_MONITORING_PASSWORD';
-GRANT pg_monitor TO monitoring;
-"
-```
-
-**Bare VPS Alternative:**
-
-```bash
-docker exec postgres psql -U postgres -c "
-CREATE USER monitoring WITH PASSWORD 'YOUR_MONITORING_PASSWORD';
-GRANT pg_monitor TO monitoring;
-"
-```
+Keep `pgbouncer/lookup.txt` across reruns. To rotate a lost or compromised lookup password, drain pooled clients, move the old file aside securely if present, and run `sudo ./scripts/setup.sh --credentials-only postgres` with the actual container name. Recreate PgBouncer to mount the replacement. If setup is interrupted, rerun it before admitting clients.
 
 **6.2 Configure Grafana Domain (Optional)**
 
@@ -1409,7 +1396,7 @@ All configuration files are in:
 
 - `docker-compose.yml` - Main stack definition
 - `prometheus/` - Metrics collection config and the exporter's queries
-- `pgbouncer/userlist.txt` - Connection pooler logins, generated after the first start
+- `pgbouncer/lookup.txt` - Private PgBouncer lookup password. Regenerate through setup after restoring PostgreSQL.
 - `grafana/` - Dashboard configurations
 - `scripts/` - Helper scripts
 

@@ -2,6 +2,10 @@
 
 Rules for the shell that runs inside the image. Root `AGENTS.md` applies too; the entrypoint is generated from its `.template` (`bun run generate`), so edit the template.
 
+Before changing generated settings, apply [major compatibility](../../docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility). A helper can compute the expected value for a setting the server removed.
+
+Keep [WAL storage defaults](../../docs/ENVIRONMENT-VARIABLES.md#postgresql-auto-configuration) independent of device speed and below operator configuration. Check the running server with and without overrides. A filesystem name cannot predict workload latency.
+
 Before changing a shell helper, search its name from the repository root. Tests extract functions from the generated script by name. Run the matching unit files against regenerated output before building an image.
 
 - **Branch on a tool's exit code, not its messages**: text matched from the one message you saw misses the tool's other messages for the same outcome. When only text carries the answer, read every message shape from the tool's source or a probe of each case, and treat an unknown shape as failure (`scripts/AGENTS.md` "Subprocess verdicts").

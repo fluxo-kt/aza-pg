@@ -505,10 +505,20 @@ async function main(): Promise<void> {
             ...memory("512m"),
             ...cpus(1),
             "-e",
+            "POSTGRES_WAL_PROFILE=zfs",
+            "-e",
             `POSTGRES_SHARED_PRELOAD_LIBRARIES=${defaultPreload},set_user`,
           ],
           async (container) => {
             await assertGeneratedSettingsApplied(container);
+            // Durability defaults need never appear in a file. Ask the serving process.
+            const wal = await sqlOk(
+              container,
+              `SELECT current_setting('wal_init_zero'), current_setting('wal_recycle'),
+              current_setting('wal_compression'), current_setting('fsync'), current_setting('full_page_writes'), current_setting('synchronous_commit')`
+            );
+            if (wal !== "off|off|zstd|on|on|on")
+              throw new Error(`Unexpected ZFS WAL or durability settings: ${wal}`);
             // Base settings reach a plain container, and the operator's file still beats them: initdb writes
             // log_timezone into the data directory's postgresql.conf, which the base file also sets. pg_settings
             // spells timezone TimeZone, so that name would match no row.

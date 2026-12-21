@@ -72,74 +72,100 @@ for var in "${required_vars[@]}"; do
     fi
 done
 
-if [ "${MONITORING_USER:-monitoring}" = "${POSTGRES_USER:-postgres}" ]; then
-    log_error "MONITORING_USER must differ from POSTGRES_USER to protect the administrator password"
+admin=${POSTGRES_USER:-postgres}
+monitor=${MONITORING_USER:-monitoring}
+if [[ "$admin" == "$monitor" || "$admin" == aza_pool_lookup || "$monitor" == aza_pool_lookup ]]; then
+    log_error "POSTGRES_USER, MONITORING_USER and aza_pool_lookup must be distinct"
+    exit 1
+fi
+if [[ $# != 0 && ( $# != 2 || $1 != --credentials-only || $2 == -* ) ]]; then
+    log_error "Usage: setup.sh [--credentials-only POSTGRES_CONTAINER]"
     exit 1
 fi
 
 log_info "All required variables are set"
 
+cd "$DEPLOY_DIR"
+
+create_lookup_file() (
+    # Concurrent setups must agree on one secret before either commits it.
+    umask 077
+    credential=$(mktemp pgbouncer/.lookup.XXXXXXXX)
+    trap 'rm -f "$credential"' EXIT
+    password=$(openssl rand -hex 32)
+    printf '"aza_pool_lookup" "%s"\n' "$password" > "$credential"
+    chown 70:70 "$credential"
+    ln "$credential" "$1"
+)
+
+prepare_credentials() {
+    local lookup=pgbouncer/lookup.txt replace=false
+    local credential=$lookup
+    if [[ ! -e "$lookup" && ! -L "$lookup" ]]; then
+        # A failed or interrupted rotation must retry the same password, even after a database commit.
+        credential=pgbouncer/.lookup.pending
+        if [[ ! -e "$credential" && ! -L "$credential" ]]; then
+            create_lookup_file "$credential"
+        fi
+        replace=true
+    fi
+    # Reject extra entries: each one bypasses live authentication. Accept older generated UUIDs too.
+    local entry='^"aza_pool_lookup" "([0-9a-f]{64}|[0-9a-f-]{36})"$'
+    if [[ -L "$credential" || ! -f "$credential" || ! $(< "$credential") =~ $entry ]]; then
+        log_error "Expected one generated credential in $credential. See docs/DEPLOYMENT.md §6.1 for recovery."
+        exit 1
+    fi
+    local secret=${BASH_REMATCH[1]}
+    LOOKUP_PASSWORD="$secret" MONITORING_USER="$monitor" MONITORING_PASSWORD="$MONITORING_PASSWORD" \
+        docker exec -i -e LOOKUP_PASSWORD -e MONITORING_USER -e MONITORING_PASSWORD "$1" \
+        psql -XAtqw -U "$admin" -d "${POSTGRES_DB:-main}" -v ON_ERROR_STOP=1 -v admin_user="$admin" -v replace_lookup="$replace" \
+        < pgbouncer/credentials.psql
+    if [[ "$replace" == true ]]; then
+        mv "$credential" "$lookup"
+    fi
+}
+
+if [[ ${1:-} == --credentials-only ]]; then
+    prepare_credentials "${2:?Specify the running PostgreSQL container}"
+    log_info "If the lookup file changed, recreate PgBouncer to mount it."
+    exit 0
+fi
+
 # Step 4: Create Docker network
 log_info "Creating Docker network 'aza-pg-network'..."
-if docker network inspect aza-pg-network &>/dev/null; then
+if ipv6=$(docker network inspect aza-pg-network --format '{{.EnableIPv6}}' 2>/dev/null); then
     log_info "Network already exists"
+    if [[ "$ipv6" == true ]]; then
+        log_warn "PgBouncer may try IPv6 for IPv4-only PostgreSQL. See docs/DEPLOYMENT.md §3.1 before changing a shared network."
+    fi
 else
-    docker network create --driver bridge --subnet 172.20.0.0/16 aza-pg-network
+    docker network create --driver bridge --ipv6=false --subnet 172.20.0.0/16 aza-pg-network
     log_info "Network created successfully"
 fi
 
-# Recover the empty directory Docker creates if someone starts PgBouncer before its credentials exist.
-USERLIST="$DEPLOY_DIR/pgbouncer/userlist.txt"
-if [ -d "$USERLIST" ]; then
-    log_warn "Removing the directory an earlier 'docker compose up' created at pgbouncer/userlist.txt"
-    rmdir "$USERLIST" # refuses a non-empty directory, so nothing an operator put there is lost
-fi
 # Pull images
 log_info "Pulling Docker images..."
-cd "$DEPLOY_DIR"
 docker compose pull
 
 # Let the configured health check reject the temporary initdb server before preparing dependent services.
 log_info "Starting PostgreSQL..."
 docker compose up --wait postgres
 
-# Use one session to prepare the login and read both SCRAM entries. Keep the password out of argv and SQL text.
 log_info "Preparing monitoring and PgBouncer credentials..."
-USERLIST_ROWS=$(MONITORING_USER="${MONITORING_USER:-monitoring}" MONITORING_PASSWORD="$MONITORING_PASSWORD" \
-    docker compose exec -T -e MONITORING_USER -e MONITORING_PASSWORD postgres \
-    psql -XAtq -U "${POSTGRES_USER:-postgres}" -d postgres -v ON_ERROR_STOP=1 -v admin_user="${POSTGRES_USER:-postgres}" <<'EOF'
-\getenv mon_user MONITORING_USER
-\getenv mon_pass MONITORING_PASSWORD
-SELECT format('CREATE ROLE %I LOGIN', :'mon_user')
-WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'mon_user') \gexec
-ALTER ROLE :"mon_user" WITH LOGIN PASSWORD :'mon_pass';
-GRANT pg_monitor TO :"mon_user";
-SELECT '"' || usename || '" "' || passwd || '"'
-FROM pg_shadow WHERE usename IN (:'admin_user', :'mon_user') AND passwd LIKE 'SCRAM-SHA-256$%';
-EOF
-)
-
-# Write only after the query succeeds. PgBouncer runs as uid 70 and the file contains password hashes.
-if [[ "$USERLIST_ROWS" != *$'\n'* ]]; then
-    log_error "PostgreSQL must have distinct administrator and monitoring logins with SCRAM passwords"
-    exit 1
-fi
-(umask 077; printf '%s\n' "$USERLIST_ROWS" > "$USERLIST")
-if ! chown 70:70 "$USERLIST"; then
-    log_error "chown 70:70 pgbouncer/userlist.txt failed (needs root); PgBouncer could not read it"
-    exit 1
-fi
-chmod 600 "$USERLIST"
+prepare_credentials "$(docker compose ps -q postgres)"
 
 log_info "PostgreSQL auto-configuration:"
 docker compose exec -T postgres psql -X -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-main}" \
     -v ON_ERROR_STOP=1 -c "SELECT name, current_setting(name) FROM pg_settings
         WHERE name IN ('shared_buffers', 'max_connections', 'random_page_cost') ORDER BY name"
 
-# On a rerun an already running pooler must reload the credentials from disk.
-if [ -n "$(docker compose ps --status running -q pgbouncer)" ]; then
-    docker compose restart pgbouncer
+# A bind mount can retain the old file across a rotation, even on a retry after setup was interrupted.
+docker compose up -d --no-deps pgbouncer
+mounted=$(docker compose exec -T pgbouncer cat /etc/pgbouncer/lookup.txt)
+if [[ "$mounted" != "$(< pgbouncer/lookup.txt)" ]]; then
+    docker compose up -d --no-deps --force-recreate pgbouncer
 fi
+
 log_info "Starting the remaining services..."
 docker compose up --wait
 log_info "Waiting for Prometheus to scrape every monitoring target..."

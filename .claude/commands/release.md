@@ -47,7 +47,7 @@ It refuses (exit 1, naming the fix) unless HEAD is `release` with a clean tree, 
 
 Use the printed `ANCHOR` and `DEV_SQUASH_TIP` as shell variables for the commands below. Copy only those assignments. Never evaluate commit text as shell input.
 
-If the checked-out branch differs, stop until Art explicitly requests the switch or changes branches.
+If another branch is checked out, ask Art to run `! git switch release` in aza-pg. The shared-checkout hook reserves switches for him. Resume when preflight sees the clean release branch.
 
 ### 0.8 — Everything the image ships is current
 
@@ -175,7 +175,7 @@ echo "$STAGED_STAT"
 bun install
 ```
 
-This syncs `node_modules` to dev's `bun.lock` (dev may have updated oxlint, prettier, etc.).
+This syncs `node_modules` to dev's `bun.lock` (dev may have updated squawk, sql-formatter, etc.).
 The `postinstall` script also installs bun-git-hooks.
 
 Re-stage `bun.lock` in case `bun install` reformatted it (bun may canonicalise JSONC format):
@@ -265,7 +265,7 @@ Then `git diff --cached --quiet` must succeed: a path missing from the list stay
 **Pre-commit hook interaction** (expected behaviour):
 - Hook detects `manifest-data.ts` in staged files → runs `bun run generate`
 - Auto-stages regenerated files
-- Runs `oxlint --fix` and `prettier --write` on staged files
+- Runs `bun lint --fix` and `bun fmt` on staged files
 - Auto-stages fixes, then runs `bun run validate`; a failing check blocks the commit
 - This is HELPFUL — provides additional safety. Requires `bun install` (Phase 4.2) to have run first.
 
@@ -334,6 +334,8 @@ The anchor commit has:
 
 The anchor merge's tree = release tree = dev's next starting point. Clean slate.
 
+After verifying the anchor's parents, tree and pushed checks, ask Art to run `! git switch dev` in aza-pg and verify the resulting branch. The anchor script moves the ref without switching this checkout.
+
 ---
 
 ## Appendix B: main/release Branch Sync
@@ -382,5 +384,5 @@ If publish failed before tagging and needs a code or workflow fix, add a fix com
 - Since anchor merge makes dev's tree match main's, `main..dev` = exactly the new work
 
 **Why `bun install` is mandatory after squash**:
-The squash brings dev's code (including updated `bun.lock`) into the index/working tree, but `node_modules` still reflects release branch's packages. Dev may have updated oxlint, prettier, etc. Without `bun install`, validation uses stale binaries and the pre-commit hook's `bun run generate` uses wrong packages.
+The squash brings dev's code (including updated `bun.lock`) into the index/working tree, but `node_modules` still reflects release branch's packages. Dev may have updated squawk, sql-formatter, etc. Without `bun install`, validation uses stale binaries and the pre-commit hook's `bun run generate` uses wrong packages.
 

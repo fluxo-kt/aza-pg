@@ -138,19 +138,18 @@ test("the previous release's cluster is upgraded at start, refused where it must
   const newData = `/var/lib/postgresql/${major}/docker`;
   const pending = "/var/lib/postgresql/.aza-upgrade-pending";
 
-  // A cluster of a major this image cannot upgrade from stops at once, naming the major it needs; left in place, it is
-  // the older decoy the upgrade below must pass over for the newest cluster.
-  await onVolume(
-    "mkdir -p /var/lib/postgresql/16/docker && echo 16 > /var/lib/postgresql/16/docker/PG_VERSION"
-  );
+  // The candidate must refuse an unsupported cluster when it is the only one.
+  const decoy = "/var/lib/postgresql/16/docker/PG_VERSION";
+  await onVolume(`mkdir -p ${dirname(decoy)} && echo 16 > ${decoy}`);
   const unsupported = await stopped(await start(upgradeImage));
   expect(unsupported.code).toBe(1);
   expect(unsupported.log).toContain(`upgrades only from PostgreSQL ${oldMajor}`);
 
   // The previous release makes the cluster; regproc is a type pg_upgrade refuses in user tables (a real failure).
-  // The previous release has no PGBACKREST_PG1_PATH of its own, so its containers get the one an operator would write.
+  // Keep the repository bound to the source even when the test places it under a synthetic major.
   const oldEnv = [`PGDATA=${oldData}`, `PGBACKREST_PG1_PATH=${oldData}`, ...BACKREST];
-  const old = await start(PREVIOUS, oldEnv);
+  // Only the candidate should see the unsupported sibling during initialization.
+  const old = await start(PREVIOUS, oldEnv, ["--tmpfs", dirname(decoy)]);
   await waitForPostgres({ container: old, timeout: 120 });
   const oldTimescaleVersion = await sqlOk(
     old,
@@ -352,7 +351,10 @@ SH
       "pg_upgrade --link: the kept cluster is no rollback, so the rollback guard is not exercised"
     );
   } else {
-    const back = await start(PREVIOUS, oldEnv);
+    // In a same-major rehearsal the predecessor sees the destination as its own major, so it
+    // mistakes it for an older source. Hide it for this mount only. Real cross-major rollback
+    // and the candidate's stale-copy check below must see both clusters.
+    const back = await start(PREVIOUS, oldEnv, oldMajor === major ? ["--tmpfs", newData] : []);
     await waitForPostgres({ container: back, timeout: 120 });
     await $`docker stop ${back}`.quiet();
     await onVolume(

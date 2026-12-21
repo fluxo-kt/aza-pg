@@ -58,7 +58,12 @@ async function main(): Promise<void> {
     for (const result of results) if (result.status === "rejected") throw result.reason;
   }
 
-  await run("Generated JSON formatting", ["prettier", "--write", ...GENERATED_JSON_TO_FORMAT]);
+  await run("Generated JSON formatting", [
+    "bun",
+    "fmt",
+    "--no-script",
+    ...GENERATED_JSON_TO_FORMAT,
+  ]);
 
   logger.separator();
   logger.success("All files generated successfully");

@@ -555,7 +555,7 @@ jobs:
         run: bun scripts/security/trivy.ts "$REGISTRY/$SCAN_REF" --publish-sarif trivy-results.sarif
 
       - name: Upload Trivy results to GitHub Security tab
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: always() && hashFiles('trivy-results.sarif') != ''
         continue-on-error: true
         with:
@@ -603,6 +603,7 @@ jobs:
     outputs:
       compressed_size: ${{ steps.promote.outputs.compressed_size }}
       uncompressed_size: ${{ steps.promote.outputs.uncompressed_size }}
+      uncompressed_bytes: ${{ steps.promote.outputs.uncompressed_bytes }}
       layer_count: ${{ steps.promote.outputs.layer_count }}
 
     steps:
@@ -982,6 +983,8 @@ jobs:
           echo "   Layers: ${{ needs.release.outputs.layer_count }}"
 
       - name: Generate release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           bun scripts/generate-release-notes.ts \
@@ -992,6 +995,7 @@ jobs:
             --package-version-id="${{ steps.package_version.outputs.package_version_id }}" \
             --compressed-size="${{ steps.metrics.outputs.compressed_size }}" \
             --uncompressed-size="${{ steps.metrics.outputs.uncompressed_size }}" \
+            --uncompressed-bytes="${{ needs.release.outputs.uncompressed_bytes }}" \
             --layer-count="${{ steps.metrics.outputs.layer_count }}" \
             --output=release-notes.md
 

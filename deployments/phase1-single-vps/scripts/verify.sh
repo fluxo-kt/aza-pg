@@ -10,23 +10,32 @@ DEPLOY_DIR="$(dirname "$SCRIPT_DIR")"
 # Compose can report running before Grafana is ready. A reused Prometheus volume may still
 # report success from the previous deployment, so require a new sample from each job at setup.
 targets_up() {
-    local query='timestamp(up{job=~"postgres|pgbouncer|prometheus|grafana"} == 1)'
-    curl -fsS --max-time 10 -G --data-urlencode "query=count(count by(job)($query >= $1))" \
+    # timestamp(up == 1) dates the comparison. Filter the original scrape time instead.
+    # Exporters can respond successfully even when their database login fails.
+    local connected='up{job=~"prometheus|grafana"}
+        or pg_up{job="postgres"} == 1
+        or pgbouncer_up{job="pgbouncer"} == 1'
+    local ready="timestamp(up) >= $1 and up == 1 and ($connected)"
+    curl -fsS --max-time 10 -G --data-urlencode "query=count(count by(job)($ready))" \
         http://127.0.0.1:9090/api/v1/query | grep -E '"value":\[[0-9.]+,"4"\]' >/dev/null
 }
 
-if [ "${1:-}" = --wait-for-monitoring ]; then
+case "$#:${1:-}" in
+0:|1:--benchmark) ;;
+1:--wait-for-monitoring)
     # Prometheus timestamps include fractions. Exclude samples from earlier in this same second.
     started=$(( $(date +%s) + 1 ))
     until targets_up "$started"; do
         if (( SECONDS >= 300 )); then
-            echo "Monitoring startup stalled. Check Prometheus targets and docker compose logs." >&2
+            echo "Check Prometheus targets, pg_up and pgbouncer_up. For login errors run docker compose logs postgres-exporter pgbouncer-exporter." >&2
             exit 1
         fi
         sleep 1
     done
     exit 0
-fi
+    ;;
+*) echo "Usage: $0 [--benchmark | --wait-for-monitoring]" >&2; exit 2 ;;
+esac
 
 GREEN='\033[0;32m'
 RED='\033[0;31m'
@@ -67,11 +76,8 @@ pool() { docker exec pgbouncer psql -X -v ON_ERROR_STOP=1 -h localhost -p 6432 -
 
 test_section "1. Docker Environment"
 
-# Test 1.1: Docker running
-if docker info &>/dev/null; then
-    test_pass "Docker daemon running"
-else
-    test_fail "Docker daemon not running"
+if ! running=$(docker ps --filter status=running --format '{{.Names}}'); then
+    test_fail "Cannot list running containers. Check Docker access."
     exit 1
 fi
 
@@ -91,10 +97,8 @@ fi
 
 test_section "2. Container Status"
 
-CONTAINERS=(postgres pgbouncer postgres-exporter pgbouncer-exporter prometheus grafana)
-
-for container in "${CONTAINERS[@]}"; do
-    if docker ps --format "{{.Names}}" | grep "^${container}$" >/dev/null; then
+for container in postgres pgbouncer postgres-exporter pgbouncer-exporter prometheus grafana; do
+    if grep -Fxq "$container" <<< "$running"; then
         test_pass "Container '$container' running"
     else
         test_fail "Container '$container' not running"
@@ -118,13 +122,8 @@ else
     test_fail "PostgreSQL version unexpected: $PG_VERSION"
 fi
 
-# Test 3.3: Auto-config
 SHARED_BUFFERS=$(sql "SHOW shared_buffers;")
-if [[ "$SHARED_BUFFERS" =~ ^[0-9]+(kB|MB|GB)$ ]]; then
-    test_pass "shared_buffers configured: $SHARED_BUFFERS"
-else
-    test_warn "shared_buffers value unexpected: $SHARED_BUFFERS"
-fi
+echo "shared_buffers: $SHARED_BUFFERS"
 
 # Test 3.4: Extensions
 if sql "SHOW shared_preload_libraries" | tr ',' '\n' | grep -Fx auto_explain >/dev/null; then
@@ -132,14 +131,14 @@ if sql "SHOW shared_preload_libraries" | tr ',' '\n' | grep -Fx auto_explain >/d
 else
     test_fail "auto_explain not preloaded"
 fi
-EXTENSIONS=(pg_stat_statements vector timescaledb pgaudit pgsodium)
-for ext in "${EXTENSIONS[@]}"; do
-    if [ "$(sql "SELECT 1 FROM pg_available_extensions WHERE name='$ext'")" = 1 ]; then
-        test_pass "Extension '$ext' available"
-    else
-        test_fail "Extension '$ext' not available"
-    fi
-done
+missing=$(sql "SELECT string_agg(ext, ', ') FROM unnest(ARRAY[
+    'pg_stat_statements', 'vector', 'timescaledb', 'pgaudit', 'pgsodium'
+]) ext WHERE NOT EXISTS (SELECT FROM pg_available_extensions WHERE name = ext)")
+if [ -n "$missing" ]; then
+    test_fail "Missing PostgreSQL extensions: $missing"
+else
+    test_pass "Required PostgreSQL extensions available"
+fi
 
 # Test 3.5: Create test table
 # -i: without it psql gets no stdin, runs nothing and exits 0. ON_ERROR_STOP: otherwise a failed statement still exits 0.
@@ -204,9 +203,9 @@ fi
 
 # Test 5.4: Prometheus targets
 if targets_up 0; then
-    test_pass "Prometheus scrapes all four targets"
+    test_pass "Prometheus scrapes all four targets and both exporters are connected"
 else
-    test_fail "Check the four scrape targets in Prometheus"
+    test_fail "Check Prometheus targets, pg_up and pgbouncer_up"
 fi
 
 # Test 5.5: Grafana
@@ -218,31 +217,30 @@ fi
 
 test_section "6. Performance Tests"
 
-# Test 6.1: Simple pgbench
-test_warn "Running pgbench (10 second test)..."
-# Use a read-only workload. Initializing pgbench replaces tables in the application database.
-if PGBENCH_RESULT=$(docker exec -i postgres pgbench -n -f - -U "$admin" -c 4 -j 2 -T 10 "$db" <<< 'SELECT 1;') &&
-    grep -F 'number of failed transactions: 0 ' <<< "$PGBENCH_RESULT" >/dev/null; then
-    test_pass "Read-only pgbench completed: $(grep '^tps =' <<< "$PGBENCH_RESULT")"
-else
-    test_fail "Read-only pgbench failed"
+if [[ ${1:-} == --benchmark ]]; then
+    echo "Running pgbench (10 second test)..."
+    # Initializing pgbench replaces tables in the application database.
+    if result=$(docker exec -i -e LC_ALL=C postgres pgbench --exit-on-abort -n -f - -U "$admin" -c 4 -j 2 -T 10 "$db" <<< 'SELECT 1;') &&
+        grep -Eq '^number of transactions actually processed: [1-9]' <<< "$result" &&
+        grep -Fq 'number of failed transactions: 0 ' <<< "$result"; then
+        test_pass "Read-only pgbench completed: $(grep '^tps =' <<< "$result")"
+    else
+        test_fail "Read-only pgbench failed"
+        printf '%s\n' "$result"
+    fi
 fi
 
 # Test 6.2: Connection pool stress test
-test_warn "Testing connection pooling (50 concurrent connections)..."
-clients=()
-for _ in {1..50}; do
-    docker exec pgbouncer psql -h localhost -p 6432 -U "$admin" -d "$db" -c "SELECT pg_sleep(0.1);" &>/dev/null &
-    clients+=("$!")
-done
-failed=0
-for client in "${clients[@]}"; do
-    wait "$client" || ((++failed))
-done
-if [ "$failed" = 0 ] && pool "SHOW POOLS" | awk -F'|' -v db="$db" '$1 == db {found=1} END {exit !found}'; then
-    test_pass "All 50 clients completed through the application pool"
+clients=50
+# Hold a backend briefly per client to exercise queuing. Serialization failures can exit 0 even with no completions.
+if result=$(PGPASSWORD="$POSTGRES_PASSWORD" docker exec -i -e PGPASSWORD -e LC_ALL=C postgres \
+    pgbench --exit-on-abort -n -f - -h pgbouncer -p 6432 -U "$admin" -c "$clients" -t 1 "$db" <<< 'SELECT pg_sleep(0.1);') &&
+    grep -Fxq "number of transactions actually processed: $clients/$clients" <<< "$result" &&
+    pool "SHOW POOLS" | awk -F'|' -v db="$db" '$1 == db {found=1} END {exit !found}'; then
+    test_pass "All $clients clients completed through the application pool"
 else
-    test_fail "Pool test failed ($failed client errors)"
+    test_fail "Expected $clients successful transactions through the $db pool"
+    printf '%s\n' "$result"
 fi
 
 test_section "7. Local configuration"
@@ -254,17 +252,14 @@ if [ -f "$backup_config" ] && grep -q "CHANGE_ME\|YOUR_" "$backup_config"; then
 fi
 echo "Backups not tested. Verify the selected job and an isolated restore (docs/RUNBOOKS.md)."
 
-# PgBouncer userlist
-if [ -f "$DEPLOY_DIR/pgbouncer/userlist.txt" ]; then
-    test_pass "PgBouncer userlist.txt exists"
-
-    if grep -q "SCRAM-SHA-256" "$DEPLOY_DIR/pgbouncer/userlist.txt"; then
-        test_pass "PgBouncer using SCRAM-SHA-256 authentication"
-    else
-        test_warn "PgBouncer userlist format unexpected"
-    fi
+# A forced backend login can make SELECT 1 pass while granting a monitoring client administrator access.
+monitor=${MONITORING_USER:-monitoring}
+if identity=$(PGPASSWORD="$MONITORING_PASSWORD" docker exec -e PGPASSWORD postgres \
+    psql -XAtq -h pgbouncer -p 6432 -U "$monitor" -d "$db" -c 'SELECT current_user') &&
+    [ "$identity" = "$monitor" ]; then
+    test_pass "PgBouncer preserves the monitoring role"
 else
-    test_fail "PgBouncer userlist.txt not found"
+    test_fail "Monitoring login through PgBouncer failed or used a different role"
 fi
 
 test_section "8. Security Tests"
@@ -293,71 +288,39 @@ if [ -f "$DEPLOY_DIR/.env" ]; then
 fi
 
 # Test 8.3: File permissions
-# PgBouncer runs as uid 70: at mode 600 it reads the file only if it owns it
-USERLIST_PERMS=$(docker exec pgbouncer stat -c "%a %u" /etc/pgbouncer/userlist.txt)
-if [ "$USERLIST_PERMS" = "600 70" ]; then
-    test_pass "userlist.txt permissions correct (600, owner uid 70)"
-elif [ "${USERLIST_PERMS#600 }" != "$USERLIST_PERMS" ]; then
-    test_fail "userlist.txt is mode 600 but owned by uid ${USERLIST_PERMS#600 }: PgBouncer (uid 70) cannot read it; chown 70:70"
+if [ "$(docker exec pgbouncer stat -c "%a %u" /etc/pgbouncer/lookup.txt)" = "600 70" ]; then
+    test_pass "Lookup password is private to PgBouncer"
 else
-    test_warn "userlist.txt mode/owner: $USERLIST_PERMS (should be 600 70)"
+    test_fail "Set pgbouncer/lookup.txt to mode 600 and owner 70:70"
 fi
 
 test_section "9. Resource Usage"
 
-# Test 9.1: CPU usage
-CPU_USAGE=$(docker stats --no-stream --format "{{.Name}}\t{{.CPUPerc}}" postgres | awk '{print $2}' | sed 's/%//')
-if [ "${CPU_USAGE%.*}" -lt 80 ]; then
-    test_pass "PostgreSQL CPU usage: ${CPU_USAGE}%"
-else
-    test_warn "PostgreSQL CPU usage high: ${CPU_USAGE}%"
+usage=$(docker stats --no-stream --format '{{.CPUPerc}} {{.MemUsage}}' postgres)
+read -r cpu memory <<< "$usage"
+echo "PostgreSQL CPU $cpu, memory $memory"
+if (( ${cpu%%[.%]*} >= 80 )); then
+    test_warn "PostgreSQL CPU usage high: $cpu"
 fi
-
-# Test 9.2: Memory usage
-MEM_USAGE=$(docker stats --no-stream --format "{{.Name}}\t{{.MemUsage}}" postgres | awk '{print $2}')
-test_pass "PostgreSQL memory usage: $MEM_USAGE"
 
 test_section "10. Disk I/O"
 
 # Test 10.1: WAL directory size
-WAL_SIZE=$(sql "SELECT pg_size_pretty(sum(size)) FROM pg_ls_waldir()")
-test_pass "WAL directory size: $WAL_SIZE"
+sql "SELECT 'WAL directory size: ' || pg_size_pretty(sum(size)) FROM pg_ls_waldir()"
 
 # One deletion on an empty table also trips this ratio. Show the estimates and vacuum history
 # so the operator can judge whether the table needs attention.
 DEAD_ROWS=$(sql "SELECT format('%I.%I', schemaname, relname), n_live_tup, n_dead_tup,
     greatest(last_vacuum, last_autovacuum) FROM pg_stat_user_tables
     WHERE n_dead_tup > n_live_tup ORDER BY n_dead_tup DESC, schemaname, relname;")
-if [ -z "$DEAD_ROWS" ]; then
-    test_pass "No table has more estimated dead rows than live rows"
-else
-    test_warn "More estimated dead rows than live rows. Review table | live | dead | last vacuum"
+if [ -n "$DEAD_ROWS" ]; then
+    echo "More estimated dead rows than live rows. Review table | live | dead | last vacuum"
     printf '%s\n' "$DEAD_ROWS"
 fi
 
 test_section "Summary"
 
-TOTAL_TESTS=$((TESTS_PASSED + TESTS_FAILED))
-PASS_RATE=$((TESTS_PASSED * 100 / TOTAL_TESTS))
-
-echo ""
-echo "========================================="
-echo "Verification Complete"
-echo "========================================="
-echo ""
-echo "Total Tests: $TOTAL_TESTS"
 echo -e "${GREEN}Passed: $TESTS_PASSED${NC}"
 echo -e "${RED}Failed: $TESTS_FAILED${NC}"
-echo "Pass Rate: ${PASS_RATE}%"
-echo ""
-
-if [ "$TESTS_FAILED" -eq 0 ]; then
-    echo -e "${GREEN}✓ All counted tests passed. Review warnings separately. Recovery was not tested.${NC}"
-    exit 0
-elif [ "$PASS_RATE" -ge 90 ]; then
-    echo -e "${YELLOW}⚠ Most tests passed. Review failures above.${NC}"
-    exit 1
-else
-    echo -e "${RED}✗ Multiple failures detected. System needs attention.${NC}"
-    exit 1
-fi
+echo "Review warnings separately. Recovery was not tested."
+[ "$TESTS_FAILED" -eq 0 ]

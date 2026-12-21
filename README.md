@@ -120,7 +120,7 @@ Detects RAM (`POSTGRES_MEMORY` → cgroup v2 limit → /proc/meminfo) and CPU at
 
 For example, with 2 CPUs the default `mixed` workload gets `max_connections` 36 at a 1 GB limit and 82 at 2 GB, both with `work_mem` about 1 MB, and 84 with 2.4 MB at 3 GB. An operator's `max_connections` or `work_mem` (`-c` or `ALTER SYSTEM`) is used as given and the other is fitted around it; the startup log warns when the two cannot fit the budget.
 
-**Choosing a configuration.** Give the container a hard memory limit without swap (`--memory X --memory-swap X`, Compose `mem_limit`): the tuning follows it. On a 2 GB VPS that is 1–1.5 GB, leaving the rest to the OS and companion containers.
+**Choosing a configuration.** Budget for the OS, filesystem cache and other services at peak load first. Give PostgreSQL a hard limit without swap (`--memory X --memory-swap X`, Compose `mem_limit`). Tuning follows that limit. On a shared 2 GB VPS, test the mixed workload at 512 MB before allocating 1–1.5 GB.
 
 | Situation                               | Setting                                  | Gain                                                                          | Cost                                                                                                                                                 |
 | --------------------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |

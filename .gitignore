@@ -63,6 +63,9 @@ build/
 .ai/
 /tmp/fake-config.js
 deployments/*/.env
+deployments/*/pgbouncer/lookup.txt
+deployments/*/pgbouncer/.lookup.*
+deployments/*/pgbouncer/userlist.txt
 .env.secrets
 
 # OMC state

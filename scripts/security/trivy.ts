@@ -18,6 +18,7 @@
  */
 import { nixSystem, spawnNix } from "../nix/nix";
 import { runTool } from "../nix/tools";
+import { getErrorMessage } from "../utils/errors";
 
 /**
  * The release gate blocks CRITICAL/HIGH secrets and vulnerabilities with a fix.
@@ -106,7 +107,7 @@ async function scanForPublish(image: string, sarif: string) {
     try {
       await Bun.write(sarif, report);
     } catch (error) {
-      console.error(`Could not write Trivy SARIF to ${sarif}: ${error}`);
+      console.error(`Could not write Trivy SARIF to ${sarif}: ${getErrorMessage(error)}`);
     }
   }
   return trivyGateStatus(code);

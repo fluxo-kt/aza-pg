@@ -8,6 +8,7 @@ import { preloadLibraryName, type Manifest } from "../config-generator/manifest-
 import { join } from "node:path";
 import { validateManifest } from "./manifest-schema";
 import * as logger from "../utils/logger";
+import { getErrorMessage } from "../utils/errors";
 
 // Counts are auto-derived from manifest (no hardcoding - manifest is source of truth)
 interface ManifestCounts {
@@ -359,9 +360,9 @@ async function main(): Promise<void> {
       process.exit(1);
     }
   } catch (err) {
-    logger.error(`FATAL ERROR: ${err}`);
+    logger.error(`FATAL ERROR: ${getErrorMessage(err)}`);
     process.exit(1);
   }
 }
 
-main();
+await main();

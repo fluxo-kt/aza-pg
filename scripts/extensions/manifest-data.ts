@@ -21,7 +21,7 @@ export const MANIFEST_METADATA = {
    * packages. Check the tag against .tool-versions and the running binary against the tag in the suite.
    */
   bunImage:
-    "oven/bun:1.4.5-distroless@sha256:3a210956422ad81cf7532e1fc1f2eb9275d6ef4c2337a9d25d530f798e80726a",
+    "oven/bun:1.5.0-distroless@sha256:68cb4fac8a13b70a8f4921ef471fef7978959debf5b7381210665a873b354df2",
   /**
    * Ship the major-upgrade machinery (previous-release symlinks, curl, tar, the upgrade step) in the released image.
    * Off while every data directory it can meet is this major's (minor releases): off, those parts have no consumer in
@@ -39,7 +39,7 @@ export const MANIFEST_METADATA = {
    * upgrade suite proves it on every change either way.
    */
   previousImage:
-    "ghcr.io/fluxo-kt/aza-pg:18.7-202611261839-single-node@sha256:4f9649bf84a00cfb586ae0bdd2bb648ba962bc717d714abf5e57fe94c4f2b8d3",
+    "ghcr.io/fluxo-kt/aza-pg:18.7-202612122123-single-node@sha256:99042d031fe05801bdc0ac2f02852b0285e86cf9e13fe3a41c71eb8abd51cf20",
   /**
    * glibc locales the image ships (UTF-8), so a session can `SET lc_monetary|lc_numeric|lc_time = '<name>.utf8'`.
    * PostgreSQL reads these from glibc, never from ICU, for to_char's L/D/G/TM patterns and the money type. New
@@ -655,7 +655,7 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     source: {
       type: "git",
       repository: "https://github.com/pgRouting/pgrouting.git",
-      tag: "v4.0.2",
+      tag: "v4.0.3",
     },
     build: { type: "cmake" },
     dependencies: ["postgis"],
@@ -845,7 +845,7 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     source: {
       type: "git",
       repository: "https://github.com/pgq/pgq.git",
-      tag: "v3.5.2",
+      tag: "v3.5.3",
     },
     build: { type: "pgxs" },
     runtime: {
@@ -1116,7 +1116,7 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     source: {
       type: "git",
       repository: "https://github.com/pgbackrest/pgbackrest.git",
-      tag: "release/2.60.1",
+      tag: "release/2.60.2",
     },
     runtime: {
       sharedPreload: false,

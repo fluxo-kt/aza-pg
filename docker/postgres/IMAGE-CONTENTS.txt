@@ -51,7 +51,7 @@ TOOLS (command-line utilities)
 
   pg_plan_filter               v1.0.0
   pg_safeupdate                v1.7
-  pgbackrest                   v2.60.1
+  pgbackrest                   v2.60.2
   wal2json                     v2.7
 
 ═══════════════════════════════════════════════════════════════

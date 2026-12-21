@@ -7,9 +7,9 @@
 cve = ["CVE-2023-4039"]
 comment = "Disputed AArch64 -fstack-protector gap with dynamically sized locals; fixed in GCC 13.3/14 (2023-09-12, NVD range ends there). vulnix matches the product with no version bound."
 
-["glibc-2.44-57"]
+["glibc-2.44-79"]
 cve = ["CVE-2026-5435", "CVE-2026-6238"]
-comment = "Deprecated libresolv debug printers ns_sprintrr/ns_sprintrrf/fp_nquery. No file in the image outside glibc references them or links libresolv; glibc's own libnss_dns links libresolv without calling them, as the advisories (GLIBC-SA-2026-0011/0012) state for the resolver path."
+comment = "The affected DNS debug printers (glibc bugs 34033 and 34069) are outside normal resolution. Only libresolv itself contains ns_sprintrr, ns_printrr or fp_nquery references in the image. Recheck callers when changing the closure."
 
 ["zlib-1.4"]
 cve = ["CVE-2023-6992", "CVE-2026-27820"]
@@ -19,6 +19,6 @@ comment = "Product-name collisions: CVE-2023-6992 is Cloudflare's zlib fork (cpe
 cve = ["CVE-2021-28794"]
 comment = "Product-name collision: NVD's CPE is the VS Code ShellCheck extension (shellcheck_project:shellcheck, target_software visual_studio_code, before 0.13.4). Only the shellcheck binary ships, in actionlint's closure (scripts/nix/tools.ts)."
 
-["sqlite-3.54.0"]
+["sqlite-3.54.1"]
 cve = ["CVE-2026-119586"]
 comment = "The sqlite3 command-line shell's .recover command echoes dot-commands planted in a crafted database. Only the library is in any closure (Python, in yamllint's); nothing runs the shell or .recover."

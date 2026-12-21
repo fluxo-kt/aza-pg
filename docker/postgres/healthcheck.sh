@@ -9,13 +9,15 @@ set -euo pipefail
 # entrypoint's file_env: each variable, else its *_FILE's content; POSTGRES_USER defaults to postgres, POSTGRES_DB to
 # the user. An operator's own PGUSER/PGDATABASE is overridden: the extensions live only in POSTGRES_DB, and
 # shared_preload_libraries is superuser-only.
-env_or_file() {
-    local file_var="${1}_FILE"
-    if [ -n "${!1:-}" ]; then printf '%s' "${!1}"; elif [ -n "${!file_var:-}" ]; then cat "${!file_var}"; fi
-}
-PGUSER="$(env_or_file POSTGRES_USER)"
+PGUSER=${POSTGRES_USER:-}
+if [[ -z $PGUSER && -n ${POSTGRES_USER_FILE:-} ]]; then
+    PGUSER=$(cat -- "$POSTGRES_USER_FILE")
+fi
 export PGUSER="${PGUSER:-postgres}"
-PGDATABASE="$(env_or_file POSTGRES_DB)"
+PGDATABASE=${POSTGRES_DB:-}
+if [[ -z $PGDATABASE && -n ${POSTGRES_DB_FILE:-} ]]; then
+    PGDATABASE=$(cat -- "$POSTGRES_DB_FILE")
+fi
 export PGDATABASE="${PGDATABASE:-$PGUSER}"
 
 # The temporary server answers SQL and can itself be adopted by tini. Only after

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- For WAL on ZFS, set [`POSTGRES_WAL_PROFILE=zfs`](docs/ENVIRONMENT-VARIABLES.md) to disable WAL segment zeroing and recycling and enable Zstd WAL compression. Explicit settings take precedence. Unset the variable and restart to restore ordinary defaults.
+
 ### Fixed
 
 - Fresh clusters start the temporary initialization server with WAL archiving disabled until normal startup. Existing clusters keep their archive settings.

@@ -112,13 +112,13 @@ Enable/disable: Edit `scripts/extensions/manifest-data.ts` → `bun run generate
 
 ## Auto-Config
 
-**Detection**: POSTGRES_MEMORY → cgroup v2 → /proc/meminfo | CPU via `nproc`
+**Detection**: POSTGRES_MEMORY → cgroup v2 → /proc/meminfo | CPU via cgroup v2 `cpu.max` → `nproc`
 
 **Workload**: `POSTGRES_WORKLOAD_TYPE` selects a profile. The entrypoint sizes connections for the memory available. See README “Auto-Config”.
 
 **Storage** (`POSTGRES_STORAGE_TYPE`): `ssd` (default) | `hdd` | `san`
 
-**Memory**: the tuned settings must work at 1–1.5 GB without swap, what PostgreSQL gets on the 2 GB VPS most deployments run on; an overrun there OOM-kills backends. Prove a formula change with real concurrent load under `--memory X --memory-swap X`, read from the container's cgroup (`oom_kill` in `memory.events`, `anon` + `shmem` in `memory.stat`), never by arithmetic on the formula alone: `bun scripts/test/test-memory-fit.ts` (`--all` for 1.5 and 3 GB). The default fits every connection busy at once; `POSTGRES_ACTIVE_CONNECTIONS_PERCENT` trades that for `work_mem`.
+**Memory**: the tuned settings must work without swap at 512 MB for mixed workloads on shared hosts and at 1–1.5 GB for typical 2 GB VPS deployments; an overrun there OOM-kills backends. Prove a formula change with real concurrent load under `--memory X --memory-swap X`, read from the container's cgroup (`oom_kill` in `memory.events`, `anon` + `shmem` in `memory.stat`), never by arithmetic on the formula alone: `bun scripts/test/test-memory-fit.ts` (`--all` for 1.5 and 3 GB). The default fits every connection busy at once; `POSTGRES_ACTIVE_CONNECTIONS_PERCENT` trades that for `work_mem`.
 
 **Caps**: shared_buffers ≤32GB; work_mem ≤32MB for web/oltp, mixed/dw up to 64/128/256MB from 2/8/32GB RAM; connections RAM-scaled by tier. Formulas: `calculate_*` in the entrypoint (rules in README "Auto-Config")
 

@@ -56,15 +56,6 @@ if ! result=$(psql -XqAt -v ON_ERROR_STOP=1 -v role="${POSTGRES_ROLE:-primary}" 
 -- Restores may lack history. A changed search path must never hide a failed
 -- initialization or substitute an application table with the same name.
 SELECT to_regclass('public.pg_aza_status') IS NOT NULL AS has_status \gset
-\set state unknown
-\set failed none
-\if :has_status
-  -- Aggregate the latest row so an empty history still supplies one row to gset.
-  SELECT coalesce(max(status), 'unknown') AS state,
-         coalesce(max(array_to_string(failed_extensions, ', ')), 'none') AS failed
-  FROM (SELECT status, failed_extensions FROM public.pg_aza_status ORDER BY init_timestamp DESC LIMIT 1) latest
-  \gset
-\endif
 
 -- PostgreSQL resolves quoted names and paths. Match the loaded file because
 -- module_name can be absent (pg_cron) or different (timescaledb-loader).
@@ -83,22 +74,32 @@ WITH expected(name, library) AS (
     (E'timescaledb', E'timescaledb'),
     (E'vector', NULL),
     (E'vectorscale', NULL)
-), checked AS (
-  SELECT name FROM expected
+), extensions AS (
+  SELECT count(*) AS total, count(*) - count(extname) AS missing,
+         string_agg(name, ' ') FILTER (WHERE extname IS NULL) AS names
+  FROM expected LEFT JOIN pg_extension ON extname = name
   WHERE library IS NULL OR library || '.so' IN (SELECT file_name FROM pg_catalog.pg_get_loaded_modules())
+), latest AS (
+  -- Read history in the same snapshot as the catalog. Only the existence
+  -- check must run first because PostgreSQL resolves tables before execution.
+  \if :has_status
+    SELECT status, coalesce(array_to_string(failed_extensions, ', '), 'none') AS failed
+    FROM public.pg_aza_status ORDER BY init_timestamp DESC LIMIT 1
+  \else
+    SELECT NULL AS status, NULL AS failed
+  \endif
 )
 SELECT CASE
-  WHEN count(*) > count(extname) THEN
+  WHEN missing > 0 THEN
     format('FAIL: Missing %s/%s expected extensions: %s. Check initialization, restore and version. Init status: %s, Failed: %s',
-           count(*) - count(extname), count(*),
-           string_agg(name, ' ') FILTER (WHERE extname IS NULL), :'state', :'failed')
-  WHEN :'state' = 'in_progress' THEN 'FAIL: Initialization still in progress (not yet complete)'
-  WHEN :'state' = 'failed' THEN 'FAIL: Initialization failed. Failed extensions: ' || :'failed'
+           missing, total, names, coalesce(status, 'unknown'), coalesce(failed, 'none'))
+  WHEN status = 'in_progress' THEN 'FAIL: Initialization still in progress (not yet complete)'
+  WHEN status = 'failed' THEN 'FAIL: Initialization failed. Failed extensions: ' || failed
   WHEN :'role' <> 'replica' AND pg_is_in_recovery() THEN 'FAIL: Database in recovery mode but configured as primary/single-node'
-  WHEN :'state' = 'partial' THEN 'WARNING: Initialization partially failed. Some extensions missing: ' || :'failed'
+  WHEN status = 'partial' THEN 'WARNING: Initialization partially failed. Some extensions missing: ' || failed
   ELSE 'OK'
 END
-FROM checked LEFT JOIN pg_extension ON extname = name;
+FROM extensions LEFT JOIN latest ON true;
 SQL
 ); then
     echo "FAIL: PostgreSQL health query failed" >&2

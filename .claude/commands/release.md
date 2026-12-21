@@ -47,7 +47,7 @@ It refuses (exit 1, naming the fix) unless HEAD is `release` with a clean tree, 
 
 Use the printed `ANCHOR` and `DEV_SQUASH_TIP` as shell variables for the commands below. Copy only those assignments. Never evaluate commit text as shell input.
 
-If the checked-out branch differs, stop until Art explicitly requests the switch or changes branches.
+If another branch is checked out, ask Art to run `! git switch release` in aza-pg. The shared-checkout hook reserves switches for him. Resume when preflight sees the clean release branch.
 
 ### 0.8 — Everything the image ships is current
 
@@ -334,7 +334,7 @@ The anchor commit has:
 
 The anchor merge's tree = release tree = dev's next starting point. Clean slate.
 
-Finish with `dev` checked out after verifying the anchor's parents, tree and pushed checks. The anchor script moves the ref without switching this checkout. When the shared-checkout hook reserves switches for Art, request his `! git checkout dev` and verify the resulting branch before reporting completion.
+After verifying the anchor's parents, tree and pushed checks, ask Art to run `! git switch dev` in aza-pg and verify the resulting branch. The anchor script moves the ref without switching this checkout.
 
 ---
 

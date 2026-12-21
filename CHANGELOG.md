@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v18.7-202612211729] - 2026-12-21
+
 ### Added
 
 - For WAL on ZFS, set [`POSTGRES_WAL_PROFILE=zfs`](docs/ENVIRONMENT-VARIABLES.md) to disable WAL segment zeroing and recycling and enable Zstd WAL compression. Explicit settings take precedence. Unset the variable and restart to restore ordinary defaults.

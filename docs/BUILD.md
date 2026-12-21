@@ -37,7 +37,9 @@ Runs `bun run validate:all`, builds an amd64 image, then runs one job per routin
 
 #### Waiting for hosted checks
 
-Resolve the pushed commit's full SHA and use `gh run list --commit <full-sha>` without an event filter to find runs across workflows. Filtering that shared inventory to `push` excludes GitHub's `dynamic` CodeQL runs. An empty list leaves registration pending. Bound discovery and check workflow triggers if registration does not resolve. Once the IDs are known, let one background waiter query `gh run view <id> --json status,conclusion` at a spaced interval. Read each verdict only when `status` is `completed`. A watcher exit or API error leaves the run unverified. Report actionable failures and completion without making separate status calls while the waiter is active.
+Run `gh` from the checkout so its remote selects the repository. Resolve the pushed commit's full SHA and use `gh run list --commit <full-sha>` without an event filter. Filtering to `push` excludes GitHub's `dynamic` CodeQL runs. An empty list means registration is pending. Bound discovery and inspect workflow triggers if registration does not resolve.
+
+Give one waiter the run IDs. Have it query `gh run view <id> --json status,conclusion` at spaced intervals, backing off while the same long build runs. Remove completed IDs and return failures promptly. While it runs, finish independent work, then use a blocking wait long enough for the job. Repeated short waits spend agent turns without advancing CI. Only a completed run supplies a verdict. A watcher exit or API error leaves the run unverified.
 
 #### Production Releases (publish.yml)
 

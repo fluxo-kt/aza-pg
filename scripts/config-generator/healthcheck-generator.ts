@@ -68,7 +68,6 @@ export function generateHealthcheckScript(extensionsToEnable: ManifestEntry[]): 
   lines.push("");
 
   // Tier 0: the official entrypoint's temporary initdb server answers queries before the final server starts.
-  lines.push("# Tier 0: Initialization Finished");
   lines.push(
     "# On a new data directory the official entrypoint runs initdb and the init scripts against a temporary server that"
   );
@@ -93,141 +92,55 @@ export function generateHealthcheckScript(extensionsToEnable: ManifestEntry[]): 
   lines.push("done");
   lines.push("");
 
-  // Tier 1: Connection Test
-  lines.push("# Tier 1: Connection Test");
-  lines.push("if ! pg_isready --timeout=3 >/dev/null 2>&1; then");
-  lines.push('    echo "FAIL: PostgreSQL not accepting connections" >&2');
-  lines.push("    exit 1");
-  lines.push("fi");
-  lines.push("");
+  // A successful catalog query already proves connectivity and query execution.
+  // Keep the entire check on one backend so every step shares one admin slot.
+  lines.push(
+    'export PGCONNECT_TIMEOUT="${PGCONNECT_TIMEOUT:-3}"',
+    'if ! result=$(psql -XqAt -v ON_ERROR_STOP=1 -v expected="${EXPECTED_EXTENSIONS[*]}" -v role="${POSTGRES_ROLE:-primary}" <<\'SQL\'',
+    String.raw`SELECT to_regclass('pg_aza_status') IS NOT NULL AS has_status \gset
+-- Restores may lack the status table or any rows. Only reference it when present.
+\set state unknown
+\set failed none
+\if :has_status
+  -- Aggregate the latest row so an empty history still supplies one row to gset.
+  SELECT coalesce(max(status), 'unknown') AS state,
+         coalesce(max(array_to_string(failed_extensions, ', ')), 'none') AS failed
+  FROM (SELECT status, failed_extensions FROM pg_aza_status ORDER BY init_timestamp DESC LIMIT 1) latest
+  \gset
+\endif
 
-  // Tier 2: Query Execution
-  lines.push("# Tier 2: Query Execution Test");
-  lines.push("if ! psql -tAc 'SELECT 1' 2>/dev/null | grep '^1$' >/dev/null; then");
-  lines.push('    echo "FAIL: Database query execution failed" >&2');
-  lines.push("    exit 1");
-  lines.push("fi");
-  lines.push("");
-
-  // Tier 3: Extension State Verification (Ground Truth)
-  lines.push("# Tier 3: Extension State Verification (Ground Truth)");
-  lines.push("# Verify all expected extensions actually exist in pg_extension, in one query");
-  lines.push("# This works correctly for: fresh init, restores, replicas, upgrades");
-  lines.push(
-    "# An extension whose preload library is not loaded is skipped: the operator left it out of"
+-- Init skips extensions whose required library the operator omitted.
+WITH expected AS (
+  SELECT split_part(pair, ':', 1) AS name, split_part(pair, ':', 2) AS library
+  FROM unnest(string_to_array(:'expected', ' ')) AS pair
+), checked AS (
+  SELECT name FROM expected
+  WHERE library = '' OR library = ANY(string_to_array(replace(current_setting('shared_preload_libraries'), ' ', ''), ','))
+)
+SELECT CASE
+  WHEN count(*) > count(extname) THEN
+    format('FAIL: Missing %s/%s expected extensions: %s. Check initialization, restore and version. Init status: %s, Failed: %s',
+           count(*) - count(extname), count(*),
+           string_agg(name, ' ') FILTER (WHERE extname IS NULL), :'state', :'failed')
+  WHEN :'state' = 'in_progress' THEN 'FAIL: Initialization still in progress (not yet complete)'
+  WHEN :'state' = 'failed' THEN 'FAIL: Initialization failed. Failed extensions: ' || :'failed'
+  WHEN :'role' <> 'replica' AND pg_is_in_recovery() THEN 'FAIL: Database in recovery mode but configured as primary/single-node'
+  WHEN :'state' = 'partial' THEN 'WARNING: Initialization partially failed. Some extensions missing: ' || :'failed'
+  ELSE 'OK'
+END
+FROM checked LEFT JOIN pg_extension ON extname = name;
+SQL`,
+    "); then",
+    '    echo "FAIL: PostgreSQL health query failed" >&2',
+    "    exit 1",
+    "fi",
+    'case "$result" in',
+    "    OK) ;;",
+    '    WARNING:*) echo "$result" >&2 ;;',
+    '    FAIL:*) echo "$result" >&2; exit 1 ;;',
+    '    *) echo "FAIL: Unexpected PostgreSQL health query result" >&2; exit 1 ;;',
+    "esac"
   );
-  lines.push(
-    "# POSTGRES_SHARED_PRELOAD_LIBRARIES, which is a supported choice, so init could not create it."
-  );
-  lines.push("ACTUAL_PRELOAD=$(psql -tAc 'SHOW shared_preload_libraries' 2>/dev/null) || {");
-  lines.push('    echo "FAIL: cannot read shared_preload_libraries" >&2');
-  lines.push("    exit 1");
-  lines.push("}");
-  lines.push("CHECKED=()");
-  lines.push('for entry in "${EXPECTED_EXTENSIONS[@]}"; do');
-  lines.push('    lib="${entry#*:}"');
-  lines.push('    if [ -z "$lib" ] || [[ ",${ACTUAL_PRELOAD// /}," == *",$lib,"* ]]; then');
-  lines.push('        CHECKED+=("${entry%%:*}")');
-  lines.push("    fi");
-  lines.push("done");
-  lines.push("MISSING_EXTENSIONS=()");
-  lines.push("if [ ${#CHECKED[@]} -gt 0 ]; then");
-  lines.push("    MISSING=$(psql -tAc \\");
-  lines.push(
-    "        \"SELECT coalesce(string_agg(e, ' '), '') FROM unnest(string_to_array('${CHECKED[*]}', ' ')) e WHERE NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = e)\" \\"
-  );
-  lines.push("        2>/dev/null) || {");
-  lines.push('        echo "FAIL: cannot read pg_extension" >&2');
-  lines.push("        exit 1");
-  lines.push("    }");
-  lines.push('    read -ra MISSING_EXTENSIONS <<< "$MISSING"');
-  lines.push("fi");
-  lines.push("");
-  lines.push("if [ ${#MISSING_EXTENSIONS[@]} -gt 0 ]; then");
-  lines.push("    # Check status table for diagnostic context");
-  lines.push('    STATUS_INFO=""');
-  lines.push("    if psql -tAc \\");
-  lines.push(
-    "        \"SELECT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_name = 'pg_aza_status')\" \\"
-  );
-  lines.push('        2>/dev/null | grep "^t$" >/dev/null; then');
-  lines.push("        # Status table exists - get diagnostic info");
-  lines.push("        STATUS_INFO=$(psql -tAc \\");
-  lines.push(
-    "            \"SELECT 'Init status: ' || status || ', Failed: ' || COALESCE(array_to_string(failed_extensions, ', '), 'none') FROM pg_aza_status ORDER BY init_timestamp DESC LIMIT 1\" \\"
-  );
-  lines.push('            2>/dev/null || echo "unknown")');
-  lines.push("    fi");
-  lines.push("");
-  lines.push(
-    '    echo "FAIL: Missing ${#MISSING_EXTENSIONS[@]}/${#CHECKED[@]} expected extensions: ${MISSING_EXTENSIONS[*]}" >&2'
-  );
-  lines.push('    [ -n "$STATUS_INFO" ] && echo "Diagnostic: $STATUS_INFO" >&2');
-  lines.push(
-    '    echo "Note: This could indicate incomplete initialization, failed restore, or version mismatch" >&2'
-  );
-  lines.push("    exit 1");
-  lines.push("fi");
-  lines.push("");
-
-  // Tier 4: Initialization Status Check (Diagnostic Context)
-  lines.push("# Tier 4: Initialization Status Check (Diagnostic Context)");
-  lines.push("# If status table exists, verify initialization completed successfully");
-  lines.push("# This provides rich error context but isn't the primary validation");
-  lines.push("if psql -tAc \\");
-  lines.push(
-    "    \"SELECT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_name = 'pg_aza_status')\" \\"
-  );
-  lines.push('    2>/dev/null | grep "^t$" >/dev/null; then');
-  lines.push("");
-  lines.push("    INIT_STATUS=$(psql -tAc \\");
-  lines.push('        "SELECT status FROM pg_aza_status ORDER BY init_timestamp DESC LIMIT 1" \\');
-  lines.push('        2>/dev/null || echo "unknown")');
-  lines.push("");
-  lines.push('    if [ "$INIT_STATUS" = "in_progress" ]; then');
-  lines.push('        echo "FAIL: Initialization still in progress (not yet complete)" >&2');
-  lines.push("        exit 1");
-  lines.push('    elif [ "$INIT_STATUS" = "failed" ]; then');
-  lines.push("        FAILED_EXTS=$(psql -tAc \\");
-  lines.push(
-    "            \"SELECT array_to_string(failed_extensions, ', ') FROM pg_aza_status ORDER BY init_timestamp DESC LIMIT 1\" \\"
-  );
-  lines.push('            2>/dev/null || echo "unknown")');
-  lines.push('        echo "FAIL: Initialization failed. Failed extensions: $FAILED_EXTS" >&2');
-  lines.push("        exit 1");
-  lines.push('    elif [ "$INIT_STATUS" = "partial" ]; then');
-  lines.push("        FAILED_EXTS=$(psql -tAc \\");
-  lines.push(
-    "            \"SELECT array_to_string(failed_extensions, ', ') FROM pg_aza_status ORDER BY init_timestamp DESC LIMIT 1\" \\"
-  );
-  lines.push('            2>/dev/null || echo "unknown")');
-  lines.push(
-    '        echo "WARNING: Initialization partially failed. Some extensions missing: $FAILED_EXTS" >&2'
-  );
-  lines.push("        # Note: This is already caught by Tier 3, but provides additional context");
-  lines.push("    fi");
-  lines.push("fi");
-  lines.push("");
-
-  // Tier 5: Database Role Verification
-  lines.push("# Tier 5: Database Role Verification");
-  lines.push('POSTGRES_ROLE="${POSTGRES_ROLE:-primary}"');
-  lines.push('if [ "$POSTGRES_ROLE" != "replica" ]; then');
-  lines.push("    IN_RECOVERY=$(psql -tAc \\");
-  lines.push('        "SELECT pg_is_in_recovery()" \\');
-  lines.push('        2>/dev/null || echo "t")');
-  lines.push("");
-  lines.push('    if [ "$IN_RECOVERY" = "t" ]; then');
-  lines.push(
-    '        echo "FAIL: Database in recovery mode but configured as primary/single-node" >&2'
-  );
-  lines.push("        exit 1");
-  lines.push("    fi");
-  lines.push("fi");
-  lines.push("");
-
-  lines.push("# All checks passed");
-  lines.push("exit 0");
 
   return lines.join("\n");
 }

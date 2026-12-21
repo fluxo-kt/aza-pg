@@ -25,7 +25,6 @@ export PGDATABASE="${PGDATABASE:-$PGUSER}"
 # Extensions this aza-pg version precreates (from manifest), each as name:preload-library (empty: needs none)
 EXPECTED_EXTENSIONS=("pg_cron:pg_cron" "pg_net:pg_net" "pg_stat_monitor:pg_stat_monitor" "pg_stat_statements:pg_stat_statements" "pg_trgm:" "pgaudit:pgaudit" "pgmq:" "pgsodium:pgsodium" "plpgsql:" "supabase_vault:supabase_vault" "timescaledb:timescaledb" "vector:" "vectorscale:")
 
-# Tier 0: Initialization Finished
 # On a new data directory the official entrypoint runs initdb and the init scripts against a temporary server that
 # accepts socket connections and queries, then stops it and starts the final one by replacing itself with it (exec).
 # The auto-config shell sources upstream; tini retains the wrapper's name even after exec postgres.
@@ -39,104 +38,48 @@ for command in /proc/[0-9]*/cmdline; do
     fi
 done
 
-# Tier 1: Connection Test
-if ! pg_isready --timeout=3 >/dev/null 2>&1; then
-    echo "FAIL: PostgreSQL not accepting connections" >&2
+export PGCONNECT_TIMEOUT="${PGCONNECT_TIMEOUT:-3}"
+if ! result=$(psql -XqAt -v ON_ERROR_STOP=1 -v expected="${EXPECTED_EXTENSIONS[*]}" -v role="${POSTGRES_ROLE:-primary}" <<'SQL'
+SELECT to_regclass('pg_aza_status') IS NOT NULL AS has_status \gset
+-- Restores may lack the status table or any rows. Only reference it when present.
+\set state unknown
+\set failed none
+\if :has_status
+  -- Aggregate the latest row so an empty history still supplies one row to gset.
+  SELECT coalesce(max(status), 'unknown') AS state,
+         coalesce(max(array_to_string(failed_extensions, ', ')), 'none') AS failed
+  FROM (SELECT status, failed_extensions FROM pg_aza_status ORDER BY init_timestamp DESC LIMIT 1) latest
+  \gset
+\endif
+
+-- Init skips extensions whose required library the operator omitted.
+WITH expected AS (
+  SELECT split_part(pair, ':', 1) AS name, split_part(pair, ':', 2) AS library
+  FROM unnest(string_to_array(:'expected', ' ')) AS pair
+), checked AS (
+  SELECT name FROM expected
+  WHERE library = '' OR library = ANY(string_to_array(replace(current_setting('shared_preload_libraries'), ' ', ''), ','))
+)
+SELECT CASE
+  WHEN count(*) > count(extname) THEN
+    format('FAIL: Missing %s/%s expected extensions: %s. Check initialization, restore and version. Init status: %s, Failed: %s',
+           count(*) - count(extname), count(*),
+           string_agg(name, ' ') FILTER (WHERE extname IS NULL), :'state', :'failed')
+  WHEN :'state' = 'in_progress' THEN 'FAIL: Initialization still in progress (not yet complete)'
+  WHEN :'state' = 'failed' THEN 'FAIL: Initialization failed. Failed extensions: ' || :'failed'
+  WHEN :'role' <> 'replica' AND pg_is_in_recovery() THEN 'FAIL: Database in recovery mode but configured as primary/single-node'
+  WHEN :'state' = 'partial' THEN 'WARNING: Initialization partially failed. Some extensions missing: ' || :'failed'
+  ELSE 'OK'
+END
+FROM checked LEFT JOIN pg_extension ON extname = name;
+SQL
+); then
+    echo "FAIL: PostgreSQL health query failed" >&2
     exit 1
 fi
-
-# Tier 2: Query Execution Test
-if ! psql -tAc 'SELECT 1' 2>/dev/null | grep '^1$' >/dev/null; then
-    echo "FAIL: Database query execution failed" >&2
-    exit 1
-fi
-
-# Tier 3: Extension State Verification (Ground Truth)
-# Verify all expected extensions actually exist in pg_extension, in one query
-# This works correctly for: fresh init, restores, replicas, upgrades
-# An extension whose preload library is not loaded is skipped: the operator left it out of
-# POSTGRES_SHARED_PRELOAD_LIBRARIES, which is a supported choice, so init could not create it.
-ACTUAL_PRELOAD=$(psql -tAc 'SHOW shared_preload_libraries' 2>/dev/null) || {
-    echo "FAIL: cannot read shared_preload_libraries" >&2
-    exit 1
-}
-CHECKED=()
-for entry in "${EXPECTED_EXTENSIONS[@]}"; do
-    lib="${entry#*:}"
-    if [ -z "$lib" ] || [[ ",${ACTUAL_PRELOAD// /}," == *",$lib,"* ]]; then
-        CHECKED+=("${entry%%:*}")
-    fi
-done
-MISSING_EXTENSIONS=()
-if [ ${#CHECKED[@]} -gt 0 ]; then
-    MISSING=$(psql -tAc \
-        "SELECT coalesce(string_agg(e, ' '), '') FROM unnest(string_to_array('${CHECKED[*]}', ' ')) e WHERE NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = e)" \
-        2>/dev/null) || {
-        echo "FAIL: cannot read pg_extension" >&2
-        exit 1
-    }
-    read -ra MISSING_EXTENSIONS <<< "$MISSING"
-fi
-
-if [ ${#MISSING_EXTENSIONS[@]} -gt 0 ]; then
-    # Check status table for diagnostic context
-    STATUS_INFO=""
-    if psql -tAc \
-        "SELECT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_name = 'pg_aza_status')" \
-        2>/dev/null | grep "^t$" >/dev/null; then
-        # Status table exists - get diagnostic info
-        STATUS_INFO=$(psql -tAc \
-            "SELECT 'Init status: ' || status || ', Failed: ' || COALESCE(array_to_string(failed_extensions, ', '), 'none') FROM pg_aza_status ORDER BY init_timestamp DESC LIMIT 1" \
-            2>/dev/null || echo "unknown")
-    fi
-
-    echo "FAIL: Missing ${#MISSING_EXTENSIONS[@]}/${#CHECKED[@]} expected extensions: ${MISSING_EXTENSIONS[*]}" >&2
-    [ -n "$STATUS_INFO" ] && echo "Diagnostic: $STATUS_INFO" >&2
-    echo "Note: This could indicate incomplete initialization, failed restore, or version mismatch" >&2
-    exit 1
-fi
-
-# Tier 4: Initialization Status Check (Diagnostic Context)
-# If status table exists, verify initialization completed successfully
-# This provides rich error context but isn't the primary validation
-if psql -tAc \
-    "SELECT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_name = 'pg_aza_status')" \
-    2>/dev/null | grep "^t$" >/dev/null; then
-
-    INIT_STATUS=$(psql -tAc \
-        "SELECT status FROM pg_aza_status ORDER BY init_timestamp DESC LIMIT 1" \
-        2>/dev/null || echo "unknown")
-
-    if [ "$INIT_STATUS" = "in_progress" ]; then
-        echo "FAIL: Initialization still in progress (not yet complete)" >&2
-        exit 1
-    elif [ "$INIT_STATUS" = "failed" ]; then
-        FAILED_EXTS=$(psql -tAc \
-            "SELECT array_to_string(failed_extensions, ', ') FROM pg_aza_status ORDER BY init_timestamp DESC LIMIT 1" \
-            2>/dev/null || echo "unknown")
-        echo "FAIL: Initialization failed. Failed extensions: $FAILED_EXTS" >&2
-        exit 1
-    elif [ "$INIT_STATUS" = "partial" ]; then
-        FAILED_EXTS=$(psql -tAc \
-            "SELECT array_to_string(failed_extensions, ', ') FROM pg_aza_status ORDER BY init_timestamp DESC LIMIT 1" \
-            2>/dev/null || echo "unknown")
-        echo "WARNING: Initialization partially failed. Some extensions missing: $FAILED_EXTS" >&2
-        # Note: This is already caught by Tier 3, but provides additional context
-    fi
-fi
-
-# Tier 5: Database Role Verification
-POSTGRES_ROLE="${POSTGRES_ROLE:-primary}"
-if [ "$POSTGRES_ROLE" != "replica" ]; then
-    IN_RECOVERY=$(psql -tAc \
-        "SELECT pg_is_in_recovery()" \
-        2>/dev/null || echo "t")
-
-    if [ "$IN_RECOVERY" = "t" ]; then
-        echo "FAIL: Database in recovery mode but configured as primary/single-node" >&2
-        exit 1
-    fi
-fi
-
-# All checks passed
-exit 0
+case "$result" in
+    OK) ;;
+    WARNING:*) echo "$result" >&2 ;;
+    FAIL:*) echo "$result" >&2; exit 1 ;;
+    *) echo "FAIL: Unexpected PostgreSQL health query result" >&2; exit 1 ;;
+esac

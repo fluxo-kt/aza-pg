@@ -253,7 +253,7 @@ See [EXTENSIONS.md](EXTENSIONS.md) for complete catalog.
 
 ## Health Check
 
-The image's `HEALTHCHECK` runs `/usr/local/bin/healthcheck.sh`: `pg_isready`, a `SELECT 1`, and a check that the expected libraries are preloaded. Coolify reads the container's health status from it.
+Use the image’s `HEALTHCHECK` in Coolify. After the entrypoint finishes, `/usr/local/bin/healthcheck.sh` uses one administrator connection to check initialization, installed extensions and the server’s recovery state. A connection alone can succeed against the temporary initialization server.
 
 Default timing:
 

@@ -26,6 +26,8 @@ When diagnosing a missing extension, run `SELECT file_name FROM pg_get_loaded_mo
 
 ## PostgreSQL Connection
 
+If a health check reports a lock timeout, inspect blockers before restarting. The probe limits its own lock waits to one second because a container timeout can leave a disconnected backend occupying an administrator slot. A maintenance lock can fail the check while ordinary queries still work.
+
 | Variable            | Default         | Description                                                                                                                                                                                                                                                                                    |
 | ------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `POSTGRES_USER`     | `postgres`      | Database superuser                                                                                                                                                                                                                                                                             |

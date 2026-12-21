@@ -45,6 +45,10 @@ fi
 
 # The catalog query proves connectivity and execution in one administrator session.
 export PGCONNECT_TIMEOUT="${PGCONNECT_TIMEOUT:-3}"
+# Killing psql can leave its backend waiting for a maintenance lock in an admin
+# slot. Bound that wait on the server within the five-second container check,
+# allowing three seconds to connect and one for scheduling and query execution.
+export PGOPTIONS="${PGOPTIONS:+$PGOPTIONS }-c lock_timeout=1s"
 if ! result=$(psql -XqAt -v ON_ERROR_STOP=1 -v role="${POSTGRES_ROLE:-primary}" <<'SQL'
 SELECT to_regclass('pg_aza_status') IS NOT NULL AS has_status \gset
 -- Restores may lack the status table or any rows. Only reference it when present.

@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fresh clusters start the temporary initialization server with WAL archiving disabled until normal startup. Existing clusters keep their archive settings.
 - **pgBackRest 2.60.2** fixes backup history expiry across repositories and a check timeout during concurrent WAL switches.
 - **Custom PostgreSQL administrators** can restart a populated cluster when image migrations run. Keep `POSTGRES_USER` or `POSTGRES_USER_FILE` set to the cluster's administrator. Previously migration could fail with `role "postgres" does not exist`.
 

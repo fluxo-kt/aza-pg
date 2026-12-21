@@ -19,7 +19,7 @@ For updates, close the full [.claude/commands/update.md](.claude/commands/update
 - **A warning on the release candidate is this round's defect.** Fix the code or the check that raises it, never let it repeat: a check that warns on every run (e.g. one measuring a loader stub instead of the library) teaches readers to skip it, so the run where it means something goes unread.
 - **A sentence saying how a tool, shell, kernel or service behaves (comment, doc, ROADMAP, commit body) is written only after a probe showed it, on both sides when the code chooses between them.** A reason reads as explanation, not claim, so it escapes the checks claims get; a wrong one keeps bad code alive or files a fake defect. A number proves an effect; prove its cause by changing it. No probe yet: run it, or open the sentence with `Unmeasured:`.
 - **Report the revision or artifact tested, copied from `git rev-parse`/`docker inspect` output run for it: a hash typed from memory is invented.** Distinguish completed checks, failed checks and gaps. A tool failure leaves the underlying state unknown.
-- **After every push and whenever watching CI, follow the exact revision to completion with [one waiter](docs/BUILD.md#waiting-for-hosted-checks).** Do independent work, then block on its result. Never poll the waiter or issue separate status calls.
+- **After every push and whenever watching CI, follow the exact revision to completion with [one local process](docs/BUILD.md#waiting-for-hosted-checks).** Subscribe for PR checks. Never loop over tool calls or issue separate status calls. Finish independent work, then block on the same session.
 - **DOUBLE CHECK & CONFIRM ALL TESTS AND VERIFICATIONS ARE COMPLETE AND SUCCESSFUL BEFORE PUSHING**
 
 ## Invariants

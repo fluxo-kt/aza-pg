@@ -37,9 +37,11 @@ Runs `bun run validate:all`, builds an amd64 image, then runs one job per routin
 
 #### Waiting for hosted checks
 
-Run `gh` from the checkout so its remote selects the repository. Resolve the pushed commit's full SHA and use `gh run list --commit <full-sha>` without an event filter. Filtering to `push` excludes GitHub's `dynamic` CodeQL runs. An empty list means registration is pending. Bound discovery and inspect workflow triggers if registration does not resolve.
+Run `gh` from the checkout so its remote selects the repository. Resolve the pushed commit's full SHA and use `gh run list --commit <full-sha>` without an event filter. Filtering to `push` excludes GitHub's `dynamic` CodeQL runs. Check the triggers for this branch before waiting for a missing workflow. An empty list means registration is pending. Bound discovery and inspect workflow triggers if registration does not resolve.
 
-Give one waiter the run IDs. Have it query `gh run view <id> --json status,conclusion` at spaced intervals, backing off while the same long build runs. Remove completed IDs and return failures promptly. While it runs, finish independent work, then use a blocking wait long enough for the job. Repeated short waits spend agent turns without advancing CI. Only a completed run supplies a verdict. A watcher exit or API error leaves the run unverified.
+For a matching PR head on GitHub.com, use [`gh event listen`](https://cli.github.com/manual/gh_event_listen) with `--resource <PR-URL> --event com.github.pull_request.check_suite.status.changed.v1 --follow`. Reconcile outstanding checks on attachment and reconnect because missed events are lost. Use each matching suite's conclusion once. Fetch only missing facts. One suite cannot settle the others.
+
+For runs outside that stream, including downstream publication, keep discovery and backoff in one quiet local process. Query only pending IDs with `gh run view <id> --json status,conclusion`. Fetch job details on failure. Each shell tool invocation still appears in the transcript even inside a single agent loop. Resume the same session after interruption. Return actionable failures promptly. Only completed checks supply verdicts. A watcher exit or API error leaves outstanding checks unverified.
 
 #### Production Releases (publish.yml)
 

@@ -138,14 +138,14 @@ test("the previous release's cluster is upgraded at start, refused where it must
   const newData = `/var/lib/postgresql/${major}/docker`;
   const pending = "/var/lib/postgresql/.aza-upgrade-pending";
 
-  // A cluster of a major this image cannot upgrade from stops at once, naming the major it needs; left in place, it is
-  // the older decoy the upgrade below must pass over for the newest cluster.
-  await onVolume(
-    "mkdir -p /var/lib/postgresql/16/docker && echo 16 > /var/lib/postgresql/16/docker/PG_VERSION"
-  );
+  // The candidate must refuse an unsupported cluster when it is the only one.
+  const decoy = "/var/lib/postgresql/16/docker/PG_VERSION";
+  await onVolume(`mkdir -p ${dirname(decoy)} && echo 16 > ${decoy}`);
   const unsupported = await stopped(await start(upgradeImage));
   expect(unsupported.code).toBe(1);
   expect(unsupported.log).toContain(`upgrades only from PostgreSQL ${oldMajor}`);
+  // The predecessor also protects populated volumes. Give initdb an empty target with no sibling cluster.
+  await onVolume(`rm ${decoy}`);
 
   // The previous release makes the cluster; regproc is a type pg_upgrade refuses in user tables (a real failure).
   // The previous release has no PGBACKREST_PG1_PATH of its own, so its containers get the one an operator would write.
@@ -182,6 +182,8 @@ test("the previous release's cluster is upgraded at start, refused where it must
   await $`docker exec -u postgres ${old} mkdir -p /var/lib/postgresql/repo`.quiet();
   await pgbackrest(old, "stanza-create");
   await $`docker stop ${old}`.quiet();
+  // With both present, the upgrade must select the newer cluster.
+  await onVolume(`echo 16 > ${decoy}`);
 
   if (sameMajorLibraryMismatch) {
     // Test the real minor upgrade on a copy before removing the versioned extension from the synthetic transfer.

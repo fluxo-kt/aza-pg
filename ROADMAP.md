@@ -25,6 +25,13 @@ The healthcheck and failure suites failed together at b953fd4 without retained d
 
 ## Low
 
+### Evaluate jdix for developer tools and the Linux image build separately
+
+- [ ] **Evaluate the MIT Rust Nix implementation [jdix](https://github.com/jdx/jdix/tree/f09dc77) against the actual callers in `scripts/nix/nix.ts`, `scripts/nix/tools.ts` and `flake.nix`.** The developer-tool route runs named flake packages; the image route builds `aarch64-linux` and `x86_64-linux` outputs with project overrides. Preserve these as separate decisions: native macOS package execution does not establish Linux image-build compatibility. Source study, read 2026-12-22; no installation, build or comparison was run. Evidence and construction details: Knowledge Vault `02-library/01-oss/dev-and-build-tooling/jdix.md`.
+  - Compare retaining the existing Nix launcher, using jdix/mise only for suitable developer tools, and using jdix inside the existing Linux build environment. jdix documents cached substitution without user namespaces, but local Linux builds require Bubblewrap/user namespaces; its explicit unsandboxed system-store mode does not satisfy this project's sandbox requirement. A macOS-native evaluator does not remove the need to execute Linux builders.
+  - Keep rootless relocated outputs and verbatim `/nix/store` outputs separate. The former rewrites embedded paths and format-specific structures; the latter avoids that transformation but refuses an existing Nix-managed store. Do not point it at the current builder store. Retain upstream Nix as the baseline, not as a presumed loser.
+  - At evaluation time, establish the same locked derivations/output paths, actual tool behavior, complete image/extension builds on both Linux architectures, runtime closure and existing image checks before choosing any replacement. Compare cold setup, warm reuse, disk writes/space, memory and cleanup as well as elapsed work. Adopt only where useful under the existing release and sandbox contracts; this item authorizes no dependency or production change.
+
 ### Reduce unused runtime files without losing terminal support
 
 - Trim ncurses' terminfo database (11.6 MB, every terminal type) to the types a container's interactive `psql` meets (xterm*, screen*, tmux*, linux, vt100, dumb). Compare the actual closure and test interactive psql with each supported terminal before trimming.

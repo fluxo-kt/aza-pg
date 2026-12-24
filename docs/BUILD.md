@@ -33,7 +33,7 @@ GitHub Actions workflows handle automated builds:
 
 #### CI (ci.yml)
 
-Runs `bun run validate:all`, builds an amd64 image, then runs one job per routine suite group (`bun scripts/test-all.ts --group <group>`). PRs from `dev` run workflow lint only because the push to `dev` runs the full lane.
+Runs `bun run validate:all`, builds an amd64 image, then runs one job per routine suite group (`bun scripts/test-all.ts --group <group>`) and the upstream test suites of the extensions we patch (`upstream-tests` in `flake.nix`). PRs from `dev` run workflow lint only because the push to `dev` runs the full lane.
 
 #### Waiting for hosted checks
 

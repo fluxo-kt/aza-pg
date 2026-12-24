@@ -155,9 +155,19 @@
                 (builtins.filter (e: !(e.enabled or true) && (e.nix.buildUnshipped or false)) manifest.entries);
             };
           };
+          upstreamTests = import ./nix/extension-upstream-tests.nix { inherit pkgs postgresql; inherit (pkgs) lib; };
+          featuresOf = name: (pkgs.lib.findFirst (e: e.name == name) (throw "no manifest entry ${name}") manifest.entries).build.features;
         in
-        {
-          # TimescaleDB's own test suite on this server: build both when TimescaleDB, PostgreSQL or build flags change.
+        rec {
+          # The extensions we patch for this PostgreSQL major, each tested by its upstream's own suite. Building it runs
+          # them; ci.yml does, so a suite reruns only when its extension, the server or a build flag changes.
+          upstream-tests = pkgs.linkFarm "aza-pg-upstream-tests" {
+            inherit timescaledb-tests-release timescaledb-tests-debug pg_jsonschema-tests vectorscale-tests pg_plan_filter-tests;
+          };
+          pg_jsonschema-tests = upstreamTests.pgrx { subject = extensions.pg_jsonschema; features = featuresOf "pg_jsonschema"; };
+          vectorscale-tests = upstreamTests.pgrx { subject = extensions.vectorscale; features = featuresOf "vectorscale"; needs = [ extensions.vector ]; };
+          pg_plan_filter-tests = upstreamTests.pgxs { subject = extensions.pg_plan_filter; };
+          # Upstream compiles many TimescaleDB tests only into a debug build, so both run.
           timescaledb-tests-release = import ./nix/timescaledb-upstream-tests.nix { inherit pkgs postgresql; inherit (pkgs) lib; inherit (extensions) timescaledb; debug = false; };
           timescaledb-tests-debug = import ./nix/timescaledb-upstream-tests.nix { inherit pkgs postgresql; inherit (pkgs) lib; inherit (extensions) timescaledb; debug = true; };
         } // rec {
@@ -195,6 +205,6 @@
         };
     in
     {
-      packages = nixpkgs.lib.genAttrs systems (s: let r = perSystem s; in { inherit (r) timescaledb-tests-release timescaledb-tests-debug postgresql image image-major-upgrade contents vulnix unshipped actionlint trivy yamllint; } // r.extensions);
+      packages = nixpkgs.lib.genAttrs systems (s: let r = perSystem s; in { inherit (r) upstream-tests pg_jsonschema-tests vectorscale-tests pg_plan_filter-tests timescaledb-tests-release timescaledb-tests-debug postgresql image image-major-upgrade contents vulnix unshipped actionlint trivy yamllint; } // r.extensions);
     };
 }

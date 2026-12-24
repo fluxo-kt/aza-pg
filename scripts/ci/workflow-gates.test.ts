@@ -10,7 +10,12 @@ const gate = steps.items
   .find((run) => typeof run === "string");
 if (typeof gate !== "string") throw new Error("CI Complete has no verdict command");
 
-const prerequisites = { VALIDATE: "success", BUILD: "success", TEST: "success" };
+const prerequisites = {
+  VALIDATE: "success",
+  BUILD: "success",
+  TEST: "success",
+  UPSTREAM: "success",
+};
 
 const runGate = (overrides: Partial<typeof prerequisites> = {}) => {
   return Bun.spawnSync(["bash", "-c", gate], {

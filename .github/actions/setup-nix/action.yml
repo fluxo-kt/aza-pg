@@ -15,6 +15,9 @@ inputs:
   restore-store:
     description: "Restore the Nix store cache (needed only by jobs that build the image)"
     default: "true"
+  save-store:
+    description: "Save the store after a miss (false for a job that does not build the image, whose store would lack it)"
+    default: "true"
 
 runs:
   using: "composite"
@@ -36,6 +39,7 @@ runs:
           nix-store-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(
           'flake.lock', 'flake.nix', 'nix/**', 'docker/postgres/**',
           'scripts/extensions/manifest-data.ts', '!**/*.md') }}
+        save: ${{ inputs.save-store }}
         restore-prefixes-first-match: nix-store-v3-${{ runner.os }}-${{ runner.arch }}-
         # Bounds the saved store: build-only paths of older runs go first, so the cache stays within the repo quota.
         gc-max-store-size-linux: 6G

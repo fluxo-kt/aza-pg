@@ -15,8 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The container health check** no longer reports healthy when initialization failed and `public` is missing from the administrator's search path, when a client setting such as `PGSERVICE` points it at another server, or when a preloaded library's extension is missing but the library is listed in quotes or by path. While a maintenance lock blocks it, it fails within its time limit and no longer keeps an administrator connection occupied.
 - Servers with 132 or more CPUs start again: auto-config asked for more `io_workers` than PostgreSQL accepts.
 - **rum 1.3.15 → 1.3.15 plus upstream fixes** (commit [`c341a57a`](https://github.com/postgrespro/rum/compare/1.3.15...c341a57a188fc2d6a6c44c55fc03fd0f3e43373b)): queries on an index created with `order_by_attach` could silently miss matching rows when they also filter on another indexed column. Existing indexes need no rebuild. Upstream also fixed a crash when a scan runs beside a concurrent `VACUUM`. The extension version stays 1.3.
+
+### Compose deployments
+
+- **Grafana 13.4.0 → 13.4.1** in the single-VPS example [fixes seven vulnerabilities](https://github.com/grafana/grafana/releases/tag/v13.4.1). Copy the updated `docker-compose.yml` and run `docker compose up -d grafana`.
 
 ## [v18.7-202612211729] - 2026-12-21
 

@@ -80,6 +80,7 @@ const PHASES: Array<[string, Check[]]> = [
       lib.testPgTrgmSimilarity,
       lib.testPgroongaFullText,
       lib.testRumRankedSearch,
+      lib.testRumAttachedOrder,
       lib.testPgauditLogging,
       lib.testPgsodiumEncryption,
       lib.testTimescaledbHypertables,

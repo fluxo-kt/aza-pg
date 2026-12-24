@@ -927,6 +927,30 @@ export function testRumRankedSearch(container: string): Promise<TestResult> {
 }
 
 /**
+ * Upstream's case for an index ordered by an attached column: with a second indexed column in the filter, rum 1.3.15
+ * returned one of the four matching rows and no error.
+ */
+export function testRumAttachedOrder(container: string): Promise<TestResult> {
+  return check("rum - every match with order_by_attach", async () => {
+    await sqlOk(container, [
+      "CREATE EXTENSION IF NOT EXISTS rum",
+      "DROP TABLE IF EXISTS test_rum_attach",
+      "CREATE TABLE test_rum_attach (id bigint, folder bigint, time bigint, tsv tsvector)",
+      "CREATE INDEX test_rum_attach_idx ON test_rum_attach USING rum (folder, tsv rum_tsvector_addon_ops, time) WITH (attach = 'time', to = 'tsv', order_by_attach = TRUE)",
+      "INSERT INTO test_rum_attach VALUES (1, 10, 100, 'a'), (2, 20, 200, 'b'), (3, 10, 300, 'a'), (4, 20, 400, 'b'), (5, 20, 60, 'b'), (6, 10, 40, 'a'), (7, 20, 50, 'b'), (8, 10, 30, 'a')",
+    ]);
+    const query = "SELECT id FROM test_rum_attach WHERE tsv @@ 'a' AND folder = 10::bigint";
+    const out = await sqlOk(container, [
+      "SET enable_seqscan = off",
+      `EXPLAIN (COSTS OFF) ${query}`,
+      `SELECT string_agg(id::text, ',' ORDER BY id) FROM (${query}) s`,
+    ]);
+    expect(/test_rum_attach_idx/.test(out), `query not served by the RUM index:\n${out}`);
+    expect(lastLine(out) === "1,3,6,8", `expected rows 1,3,6,8, got '${lastLine(out)}'`);
+  });
+}
+
+/**
  * A dotted GUC is accepted as a placeholder even when pgaudit is not loaded, so SHOW proves nothing;
  * the AUDIT line in the server log (stderr, which `docker logs` reads) is the only evidence.
  */

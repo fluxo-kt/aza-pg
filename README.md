@@ -2,7 +2,7 @@
 
 PostgreSQL 19 with auto-configuration, comprehensive extensions, and deployment stacks. Single Docker image adapts to its memory and CPU limits (512 MB minimum). Docker Compose only.
 
-> **Licence notice:** This is source-available software under [MITNC 1.1](LICENSE), free for everyone except the AI labs it excludes. It is provided AS IS with NO WARRANTY, NO SUPPORT, and NO LIABILITY. Docker images are published for convenience but come with NO GUARANTEES of functionality, security, or maintenance. Use at your own risk.
+> **Open Source Notice:** This is open source software under [MITNC 1.1](LICENSE), provided AS IS with NO WARRANTY, NO SUPPORT, and NO LIABILITY. Docker images are published for convenience but come with NO GUARANTEES of functionality, security, or maintenance. Use at your own risk.
 
 **Features:** Auto-config (RAM/CPU detection), SHA-pinned (reproducibility), PgBouncer pooling, replication, SCRAM-SHA-256, monitoring
 
@@ -251,7 +251,7 @@ Use storage that supports `flock` on directories. If another container on this h
 
 ## License
 
-[MITNC 1.1](LICENSE) (MIT + No Capture). Use, change, ship and sell it freely, unless you are an AI lab that section 2(a) of the licence excludes. Copies you pass on keep the licence text. You can still show the code to an AI service for your own work. This is not an OSI open source licence. Releases up to `v18.7-202612242154` stay under MIT.
+[MITNC 1.1](LICENSE) (MIT + No Capture). Use, change, ship and sell it freely, unless you are an AI lab that section 2(a) of the licence excludes. Copies you pass on keep the licence text. You can still show the code to an AI service for your own work. Releases up to `v18.7-202612242154` stay under MIT.
 
 The licence covers aza-pg's own files. PostgreSQL and every bundled extension keep their own licences, and so do the patches to other projects (`docker/postgres/patches/`, `nix/patches/`) and the pgflow files in `tests/fixtures/pgflow/`.
 

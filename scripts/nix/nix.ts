@@ -103,6 +103,16 @@ function storeVolume(arch: string) {
 }
 
 /**
+ * True while another container has the store volume mounted. Collecting then breaks that build: Nix keeps a running
+ * build's chroot in the store and protects it only from collectors in the same container.
+ */
+export function storeInUse(): boolean {
+  const volume = storeVolume(nixPlatform.replace("linux/", ""));
+  const ps = Bun.spawnSync(["docker", "ps", "-q", "--filter", `volume=${volume}`]);
+  return ps.exitCode !== 0 || ps.stdout.length > 0;
+}
+
+/**
  * argv that runs `command` (a nix invocation, or a store path such as the image's stream script) where the store is.
  * `dockerArgs` reach only the container (e.g. the Docker socket a scanner needs); natively the host already has them.
  */

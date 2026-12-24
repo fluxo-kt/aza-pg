@@ -17,7 +17,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { reclaimDanglingAzaImages } from "../docker/cleanup-artifacts";
-import { native, nixSystem, spawnNix } from "./nix";
+import { native, nixSystem, spawnNix, storeInUse } from "./nix";
 import { TOOL_NAMES } from "./tools";
 
 const flagValue = (flag: string) => {
@@ -198,7 +198,9 @@ const REROOT_AND_COLLECT =
 type FlakeNode = { path: string; inputs?: Record<string, FlakeNode> };
 const inputPaths = (node: FlakeNode): string[] =>
   Object.values(node.inputs ?? {}).flatMap((input) => [input.path, ...inputPaths(input)]);
-if (!native) {
+if (!native && storeInUse())
+  console.error("Nix store: another build is using it; the next image build collects it.");
+else if (!native) {
   const archive = spawnNix(["nix", "flake", "archive", "--json"], { stdout: "pipe" });
   const [archived, archiveExit] = await Promise.all([
     new Response(archive.stdout).text(),

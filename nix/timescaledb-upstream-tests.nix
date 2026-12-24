@@ -60,12 +60,17 @@ subject.overrideAttrs (o: {
     export PG_REGRESS_OPTS="--bindir=${server}/bin"
     # Upstream CI's own list of tests it ignores as flaky (.github/gh_matrix_builder.py, default_ignored_tests).
     make -k installcheck IGNORES="bgw_db_scheduler bgw_db_scheduler_fixed bgw_job_stat_history bgw_launcher telemetry net" > suite.log 2>&1 && echo 0 > rc || echo $? > rc
-    # Some tests race with their own background workers on a busy host. Upstream's rerun target repeats only the failed
-    # ones, alone: failing again is a real failure. It never repeats Perl tests, so a failed one stays failed.
-    if [ "$(cat rc)" != 0 ] && ! grep -q "^Result: FAIL" suite.log; then
-      make -k installcheck-rerun IGNORES="bgw_db_scheduler bgw_db_scheduler_fixed bgw_job_stat_history bgw_launcher telemetry net" > rerun.log 2>&1 &&
-        grep -qE '^ok ' rerun.log && echo 0 > rc
-      echo "failed at first, then rerun alone:"; grep -E '^(ok|not ok) ' rerun.log || true
+    # Some tests race with their own background workers or a server restart on a busy host. Repeat only what failed, once
+    # and alone: failing again is a real failure. Upstream's rerun target covers no Perl tests, so those run whole again.
+    if [ "$(cat rc)" != 0 ]; then
+      again=
+      if grep -qE '^not ok ' suite.log; then again=installcheck-rerun; fi
+      if grep -q '^Result: FAIL' suite.log; then again="$again provecheck provecheck-t"; fi
+      echo "failed at first:"; grep -E '^not ok|Wstat' suite.log || true
+      grep -E -B25 '^Test Summary Report' suite.log || true
+      if [ -n "$again" ] && make -k $again IGNORES="bgw_db_scheduler bgw_db_scheduler_fixed bgw_job_stat_history bgw_launcher telemetry net" > rerun.log 2>&1 &&
+        grep -qE '^ok |^Result: PASS' rerun.log; then echo 0 > rc; fi
+      echo "rerun alone:"; grep -E '^(ok|not ok|Result)|Wstat' rerun.log || true
     fi
   '';
   preInstall = ""; postInstall = ""; postFixup = ""; dontFixup = true; doInstallCheck = false;

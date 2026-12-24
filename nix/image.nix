@@ -233,7 +233,8 @@ pkgs.dockerTools.streamLayeredImage rec {
       # inspect` reads these config labels, registries and `docker buildx imagetools inspect` the annotations.
       "org.opencontainers.image.vendor" = "fluxo-kt";
       "org.opencontainers.image.authors" = "Art Shendrik";
-      "org.opencontainers.image.licenses" = "MIT";
+      # Covers aza-pg's own files; PostgreSQL and each extension keep their own licence, listed in the SBOM.
+      "org.opencontainers.image.licenses" = "LicenseRef-MITNC-1.1";
       "org.opencontainers.image.source" = "https://github.com/fluxo-kt/aza-pg";
       "org.opencontainers.image.url" = "https://github.com/fluxo-kt/aza-pg";
       "org.opencontainers.image.documentation" = "https://github.com/fluxo-kt/aza-pg/blob/main/README.md";

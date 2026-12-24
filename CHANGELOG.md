@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`standard_conforming_strings = off` is gone.** The upgrade stops, leaving the cluster on 18, when a role or database sets it. Adapt that SQL first.
 - **`io_workers` is gone.** PostgreSQL 19 replaces it with a pool; auto-config limits that pool with `io_max_workers`, by CPU count as before. Remove the setting from the container's own arguments, or the server refuses to start. One set with `ALTER SYSTEM` or in `postgresql.conf` is switched off for you.
 - A custom key script now mounts at `/usr/share/postgresql/19/extension/pgsodium_getkey`.
+- **The licence changes from MIT to [MITNC 1.1](LICENSE) (MIT + No Capture).** Use, change, ship and sell aza-pg as before, unless you are an AI lab that section 2(a) excludes. Copies you pass on must keep the licence text. It is source-available, not OSI open source, so check it if your organisation only allows OSI licences. PostgreSQL and the extensions keep their own licences; earlier aza-pg releases stay MIT.
 
 ### Changed
 

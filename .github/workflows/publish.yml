@@ -310,7 +310,7 @@ jobs:
             --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_modules }} extensions and ${{ needs.prep.outputs.catalog_tools }} tools (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
             --created "${{ needs.prep.outputs.timestamp }}" \
             --documentation "${{ github.server_url }}/${{ github.repository }}/blob/main/README.md" \
-            --licenses "MIT" \
+            --licenses "LicenseRef-MITNC-1.1" \
             --url "${{ github.server_url }}/${{ github.repository }}" \
             --authors "${{ env.IMAGE_AUTHORS }}" \
             --version "${{ needs.prep.outputs.image_tag }}" \
@@ -333,7 +333,7 @@ jobs:
             --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_modules }} extensions and ${{ needs.prep.outputs.catalog_tools }} tools (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
             --created "${{ needs.prep.outputs.timestamp }}" \
             --documentation "${{ github.server_url }}/${{ github.repository }}/blob/main/README.md" \
-            --licenses "MIT" \
+            --licenses "LicenseRef-MITNC-1.1" \
             --url "${{ github.server_url }}/${{ github.repository }}" \
             --authors "${{ env.IMAGE_AUTHORS }}" \
             --version "${{ needs.prep.outputs.image_tag }}" \
@@ -652,7 +652,7 @@ jobs:
             --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_modules }} extensions and ${{ needs.prep.outputs.catalog_tools }} tools (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
             --created "${{ needs.prep.outputs.timestamp }}" \
             --documentation "${{ github.server_url }}/${{ github.repository }}/blob/main/README.md" \
-            --licenses "MIT" \
+            --licenses "LicenseRef-MITNC-1.1" \
             --url "${{ github.server_url }}/${{ github.repository }}" \
             --authors "${{ env.IMAGE_AUTHORS }}" \
             --version "${{ needs.prep.outputs.image_tag }}" \
@@ -680,7 +680,7 @@ jobs:
               --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_modules }} extensions and ${{ needs.prep.outputs.catalog_tools }} tools (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
               --created "${{ needs.prep.outputs.timestamp }}" \
               --documentation "${{ github.server_url }}/${{ github.repository }}/blob/main/README.md" \
-              --licenses "MIT" \
+              --licenses "LicenseRef-MITNC-1.1" \
               --url "${{ github.server_url }}/${{ github.repository }}" \
               --authors "${{ env.IMAGE_AUTHORS }}" \
               --version "${{ needs.prep.outputs.image_tag }}" \
@@ -1109,7 +1109,7 @@ jobs:
               --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_modules }} extensions and ${{ needs.prep.outputs.catalog_tools }} tools (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
               --created "${{ needs.prep.outputs.timestamp }}" \
               --documentation "${{ github.server_url }}/${{ github.repository }}/blob/main/README.md" \
-              --licenses "MIT" \
+              --licenses "LicenseRef-MITNC-1.1" \
               --url "${{ github.server_url }}/${{ github.repository }}" \
               --authors "${{ env.IMAGE_AUTHORS }}" \
               --version "${{ needs.prep.outputs.image_tag }}" \

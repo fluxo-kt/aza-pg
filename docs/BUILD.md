@@ -215,7 +215,7 @@ docker buildx imagetools create \
   --annotation "index:org.opencontainers.image.authors=Art Shendrik" \
   --annotation "index:org.opencontainers.image.version={version}-{timestamp}-single-node" \
   --annotation "index:org.opencontainers.image.source=https://github.com/fluxo-kt/aza-pg" \
-  --annotation "index:org.opencontainers.image.licenses=MIT" \
+  --annotation "index:org.opencontainers.image.licenses=LicenseRef-MITNC-1.1" \
   ghcr.io/fluxo-kt/aza-pg@sha256:{amd64-digest} \
   ghcr.io/fluxo-kt/aza-pg@sha256:{arm64-digest}
 ```
@@ -252,7 +252,7 @@ Expected output shows both platforms and all annotations:
   "org.opencontainers.image.description": "PostgreSQL {version} with {count} extensions...",
   "org.opencontainers.image.authors": "Art Shendrik",
   "org.opencontainers.image.source": "https://github.com/fluxo-kt/aza-pg",
-  "org.opencontainers.image.licenses": "MIT"
+  "org.opencontainers.image.licenses": "LicenseRef-MITNC-1.1"
 }
 ```
 
@@ -275,7 +275,7 @@ Standard OCI annotations applied to all published images:
 | `org.opencontainers.image.source`        | Repository URL      | `https://github.com/fluxo-kt/aza-pg`                                                 |
 | `org.opencontainers.image.url`           | Homepage URL        | `https://github.com/fluxo-kt/aza-pg`                                                 |
 | `org.opencontainers.image.documentation` | Docs URL            | `https://github.com/fluxo-kt/aza-pg/blob/main/README.md`                             |
-| `org.opencontainers.image.licenses`      | License             | `MIT`                                                                                |
+| `org.opencontainers.image.licenses`      | License             | `LicenseRef-MITNC-1.1`                                                               |
 
 Image config labels (what `docker inspect` shows) come from `nix/image.nix`. They carry every standard key above, plus `io.fluxo-kt.aza-pg.postgresql.version`. Two differ from the annotations: `version` is the PostgreSQL version (`18.6`), because the release tag is chosen after the image is built, and `title`/`description` are worded without the extension count. The index annotations, written by `scripts/utils/oci-metadata.ts`, add two custom keys:
 

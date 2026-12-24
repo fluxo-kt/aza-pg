@@ -7,7 +7,7 @@
     "squawk-cli"
   ],
   "author": "Art Shendrik",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "scripts": {
     "validate": "bun scripts/validate.ts",
     "validate:all": "bun scripts/validate.ts --all",

@@ -157,8 +157,6 @@
           };
         in
         {
-          # CI roots the unwrapped derivation before pruning its cache to keep the split outputs together.
-          postgresql-server = postgresql;
           # TimescaleDB's own test suite on this server: build both when TimescaleDB, PostgreSQL or build flags change.
           timescaledb-tests-release = import ./nix/timescaledb-upstream-tests.nix { inherit pkgs postgresql; inherit (pkgs) lib; inherit (extensions) timescaledb; debug = false; };
           timescaledb-tests-debug = import ./nix/timescaledb-upstream-tests.nix { inherit pkgs postgresql; inherit (pkgs) lib; inherit (extensions) timescaledb; debug = true; };
@@ -197,6 +195,6 @@
         };
     in
     {
-      packages = nixpkgs.lib.genAttrs systems (s: let r = perSystem s; in { inherit (r) timescaledb-tests-release timescaledb-tests-debug postgresql postgresql-server image image-major-upgrade contents vulnix unshipped actionlint trivy yamllint; } // r.extensions);
+      packages = nixpkgs.lib.genAttrs systems (s: let r = perSystem s; in { inherit (r) timescaledb-tests-release timescaledb-tests-debug postgresql image image-major-upgrade contents vulnix unshipped actionlint trivy yamllint; } // r.extensions);
     };
 }

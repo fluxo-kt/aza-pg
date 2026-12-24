@@ -209,7 +209,7 @@ A newly-published `warn`-level CVE in a transitive (even dev) dep makes the non-
 **Why**: Builds the image from `flake.nix`: every extension from its pinned commit, the closure holding only what ships (`dockerTools.streamLayeredImage`)
 **Status**: ✅ LOCKED
 
-Keep a GC root for the PostgreSQL server until CI saves its Nix store. With `keep-outputs`, the root preserves sibling outputs as a group. Restoring only part of the group can make Nix reject a valid output check while rebuilding the missing parts.
+Before CI saves its Nix store, `scripts/nix/build-image.ts` roots everything the image ships, each package with all its outputs. Without the root the clean-up deletes finished extensions and the next small change recompiles them. Restoring only part of a package can make Nix reject a valid output check while rebuilding the missing parts.
 
 ### Cargo/Rust (for extension compilation)
 

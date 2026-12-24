@@ -51,14 +51,26 @@ if (buildExit !== 0 || !streamScript.startsWith("/nix/store/")) {
 }
 
 if (native && Bun.env.GITHUB_ACTIONS === "true" && Bun.env.RUNNER_TEMP) {
-  // The cache action prunes the store at job exit. Root only the server so keep-outputs retains
-  // its sibling outputs without pinning the whole image build graph (NixOS/nix#16485).
+  // The cache action deletes unrooted store paths at job exit. Root everything the image ships, so the next change
+  // rebuilds only what it touched: with the server alone rooted, a comment edit in the entrypoint recompiled every
+  // extension (343 derivations instead of 5). Each shipped package brings its other outputs (-dev, -lib): Nix can
+  // reject a rebuild of a package restored only in part (NixOS/nix#16485). Build-only inputs stay unrooted (setup-nix
+  // turns keep-derivations off), since they are most of the store and are needed only when their package changes.
+  const shipped = [
+    "set -eu",
+    `image=$(nix build ".#packages.${nixSystem}.contents" --no-link --print-out-paths)`,
+    "roots=$(nix-store --query --requisites $image | xargs nix-store --query --deriver | sort -u |",
+    `  while read -r drv; do if [ -e "$drv" ]; then nix-store --query --outputs "$drv"; fi; done |`,
+    `  while read -r out; do if [ -e "$out" ]; then echo "$out"; fi; done)`,
+    `nix build --out-link "$0" $image $roots`,
+  ].join("\n");
   const root = spawnNix([
-    "nix",
-    "build",
-    `.#packages.${nixSystem}.postgresql-server`,
-    "--out-link",
-    path.join(Bun.env.RUNNER_TEMP, "aza-pg-postgresql-server"),
+    "bash",
+    "-o",
+    "pipefail",
+    "-c",
+    shipped,
+    path.join(Bun.env.RUNNER_TEMP, "aza-pg-shipped"),
   ]);
   const rootExit = await root.exited;
   if (rootExit !== 0) process.exit(rootExit);

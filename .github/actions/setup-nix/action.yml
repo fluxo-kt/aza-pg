@@ -24,14 +24,14 @@ runs:
       with:
         extra_nix_config: |
           experimental-features = nix-command flakes
-          keep-outputs = ${{ inputs.restore-store == 'true' }}
-          keep-derivations = ${{ inputs.restore-store == 'true' }}
+          keep-derivations = false
 
     - name: Restore the Nix store
       if: inputs.restore-store == 'true'
       uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
       with:
-        # Cache only stores pruned with the PostgreSQL root installed by build-image.ts.
+        # The clean-up before saving keeps what build-image.ts rooted: everything the image ships. keep-derivations is
+        # off above, or those roots would also hold every compiler and crate that built them.
         primary-key: >-
           nix-store-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(
           'flake.lock', 'flake.nix', 'nix/**', 'docker/postgres/**',

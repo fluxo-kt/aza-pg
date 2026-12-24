@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v18.7-202612242154] - 2026-12-24
+
 ### Changed
 
 - **`pg_stat_monitor` takes 1% of RAM, between 10 MB and 256 MB, instead of always 256 MB.** It claims this memory at start, so a 512 MB container lost half of its limit to query statistics and had almost none left under full load. Each 10 MB holds about 320 different queries a minute. Beyond that, new ones go unrecorded for a few minutes, clients see a warning, and very fast queries can run slower. If the log says `Hash table is out of memory`, raise `pg_stat_monitor.pgsm_max` with `-c` or `ALTER SYSTEM` and restart. From about 1.1 GB of RAM, `max_connections` or `work_mem` drops by up to about 5%.

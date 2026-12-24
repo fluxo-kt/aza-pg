@@ -157,8 +157,9 @@
           };
         in
         {
-          # CI roots the unwrapped derivation before pruning its cache to keep the split outputs together.
-          postgresql-server = postgresql;
+          # TimescaleDB's own test suite on this server: build both when TimescaleDB, PostgreSQL or build flags change.
+          timescaledb-tests-release = import ./nix/timescaledb-upstream-tests.nix { inherit pkgs postgresql; inherit (pkgs) lib; inherit (extensions) timescaledb; debug = false; };
+          timescaledb-tests-debug = import ./nix/timescaledb-upstream-tests.nix { inherit pkgs postgresql; inherit (pkgs) lib; inherit (extensions) timescaledb; debug = true; };
         } // rec {
           inherit extensions;
           unshipped = pkgs.linkFarm "aza-pg-unshipped-extensions"
@@ -176,8 +177,8 @@
           # config references every layer's store paths, the ones only Env names (the locales) included. `image`
           # itself is the stream script, whose closure adds the Python streamer that never ships.
           contents = image.conf;
-          # The image with the major-upgrade machinery whatever shipMajorUpgrade says: the upgrade suite runs it on
-          # every change, so the feature is proven before the release that turns it on.
+          # The image with the major-upgrade machinery whatever shipMajorUpgrade says, so the upgrade suite can run its
+          # steps on every change. While previousImage has this major, that is a rehearsal: it proves no major upgrade.
           image-major-upgrade = image.override { majorUpgrade = true; };
           # The scanner: vulnix 1.12.5 fails its NVD update when NVD serves only the .json.zip feed; upstream PR 183
           # falls back to it and keeps an older feed from replacing newer cached data. Keep the exact upstream
@@ -194,6 +195,6 @@
         };
     in
     {
-      packages = nixpkgs.lib.genAttrs systems (s: let r = perSystem s; in { inherit (r) postgresql postgresql-server image image-major-upgrade contents vulnix unshipped actionlint trivy yamllint; } // r.extensions);
+      packages = nixpkgs.lib.genAttrs systems (s: let r = perSystem s; in { inherit (r) timescaledb-tests-release timescaledb-tests-debug postgresql image image-major-upgrade contents vulnix unshipped actionlint trivy yamllint; } // r.extensions);
     };
 }

@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v18.7-202612242154] - 2026-12-24
+
+### Changed
+
+- **`pg_stat_monitor` takes 1% of RAM, between 10 MB and 256 MB, instead of always 256 MB.** It claims this memory at start, so a 512 MB container lost half of its limit to query statistics and had almost none left under full load. Each 10 MB holds about 320 different queries a minute. Beyond that, new ones go unrecorded for a few minutes, clients see a warning, and very fast queries can run slower. If the log says `Hash table is out of memory`, raise `pg_stat_monitor.pgsm_max` with `-c` or `ALTER SYSTEM` and restart. From about 1.1 GB of RAM, `max_connections` or `work_mem` drops by up to about 5%.
+
+### Fixed
+
+- **The container health check** no longer reports healthy when initialization failed and `public` is missing from the administrator's search path, when a client setting such as `PGSERVICE` points it at another server, or when a preloaded library's extension is missing but the library is listed in quotes or by path. While a maintenance lock blocks it, it fails within its time limit and no longer keeps an administrator connection occupied.
+- Servers with 132 or more CPUs start again: auto-config asked for more `io_workers` than PostgreSQL accepts.
+- **rum 1.3.15 → 1.3.15 plus upstream fixes** (commit [`c341a57a`](https://github.com/postgrespro/rum/compare/1.3.15...c341a57a188fc2d6a6c44c55fc03fd0f3e43373b)): queries on an index created with `order_by_attach` could silently miss matching rows when they also filter on another indexed column. Existing indexes need no rebuild. Upstream also fixed a crash when a scan runs beside a concurrent `VACUUM`. The extension version stays 1.3.
+
+### Compose deployments
+
+- **Grafana 13.4.0 → 13.4.1** in the single-VPS example [fixes seven vulnerabilities](https://github.com/grafana/grafana/releases/tag/v13.4.1). Copy the updated `docker-compose.yml` and run `docker compose up -d grafana`.
+
 ## [v18.7-202612211729] - 2026-12-21
 
 ### Added

@@ -157,6 +157,7 @@ describe("io_workers: CPU/4, at least 1", () => {
     [3, "1"],
     [8, "2"],
     [128, "32"],
+    [256, "32"],
   ])("%d cores → %s", (cores, expected) => {
     expect(value("calculate_io_workers", { CPU_CORES: String(cores) })).toBe(expected);
   });

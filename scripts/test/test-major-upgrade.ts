@@ -4,11 +4,13 @@
  * this image's PostgreSQL major with no operator step, never lose it, and stop where it cannot.
  *
  * The old cluster is made by the real previous release (MANIFEST_METADATA.previousImage), so the upgrade fetches and
- * runs that release's server exactly as in production. Images built with shipMajorUpgrade off lack the upgrade; for
+ * runs that release's server. Images built with shipMajorUpgrade off lack the upgrade; for
  * those the suite checks the shipped image refuses (stops, data untouched) and runs the upgrade on the variant
- * `bun scripts/nix/build-image.ts --major-upgrade` builds, tagged `<image>-major-upgrade`, so every round proves it.
+ * `bun scripts/nix/build-image.ts --major-upgrade` builds, tagged `<image>-major-upgrade`.
  * While the previous release has this image's major (pg_upgrade works within one major), its cluster is placed at the
- * path of the major below, which is all the entrypoint uses to tell majors apart.
+ * path of the major below, which is all the entrypoint uses to tell majors apart. That is a rehearsal of the steps: old
+ * and new server share every setting, catalog and major-numbered path, so it cannot show what a new major breaks. The
+ * suite prints that, because its pass is what readers quote. Only a candidate image of the next major proves the upgrade.
  *
  * Usage: bun scripts/test-all.ts scripts/test/test-major-upgrade.ts
  */
@@ -134,6 +136,10 @@ test("the previous release's cluster is upgraded at start, refused where it must
       await $`docker run --rm --entrypoint sh ${PREVIOUS} -c ${"echo $PG_MAJOR"}`.quiet().text()
     ).trim()
   );
+  if (oldMajor === major)
+    console.log(
+      `REHEARSAL ONLY: both images are PostgreSQL ${major}. A pass shows the upgrade steps run; it does NOT show that a cluster can move to PostgreSQL ${major + 1}. Only this suite on a PostgreSQL ${major + 1} candidate image shows that.`
+    );
   const oldData = `/var/lib/postgresql/${oldMajor === major ? major - 1 : oldMajor}/docker`;
   const newData = `/var/lib/postgresql/${major}/docker`;
   const pending = "/var/lib/postgresql/.aza-upgrade-pending";
@@ -218,7 +224,11 @@ test("the previous release's cluster is upgraded at start, refused where it must
   const standby = await stopped(await start(upgradeImage));
   expect(standby.code).toBe(1);
   expect(standby.log).toContain("a standby is not upgraded");
-  await onVolume(`rm ${oldData}/standby.signal`);
+  await onVolume(`rm ${oldData}/standby.signal && touch ${oldData}/recovery.signal`);
+  const restoring = await stopped(await start(upgradeImage));
+  expect(restoring.code).toBe(1);
+  expect(restoring.log).toContain("its restore is not finished");
+  await onVolume(`rm ${oldData}/recovery.signal`);
 
   // Offline: the stop must come before anything touches the data and print the command that fills the old server from
   // the previous image; running exactly that command (volume substituted) must make every later start work offline.

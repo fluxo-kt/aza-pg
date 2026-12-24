@@ -22,7 +22,15 @@ Set `POSTGRES_WAL_PROFILE=zfs` only for WAL on ZFS. Leave it unset or use `defau
 
 **Optional preload**: `supautils`, `set_user`, `pg_partman_bgw`, `plan_filter` (pg_plan_filter)
 
+When diagnosing a missing extension, run `SELECT file_name FROM pg_get_loaded_modules()` in the health check’s database as its user. The check requires baseline extensions with no preload dependency and those whose library is loaded in that session. Compare filenames because [module names are optional](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-INFO-SESSION) and can differ from library names. Quoting a library in the preload list must not disable its check.
+
 ## PostgreSQL Connection
+
+Point container-wide `PGHOST` and `PGPORT` at this server. Set remote destinations on individual client commands. The health check ignores `PGSERVICE` and `PGHOSTADDR` because they can redirect a socket check to a healthy peer. It uses `search_path=pg_catalog` so application tables cannot mask missing extensions.
+
+Diagnose initialization in `POSTGRES_DB` with `SELECT status, failed_extensions FROM public.pg_aza_status ORDER BY init_timestamp DESC LIMIT 1`. The schema matters even for administrators. A changed `search_path` can hide the row or select an unrelated table. Restores without this table still undergo extension and recovery checks.
+
+If a health check reports a lock timeout, inspect blockers before restarting. The probe limits its own lock waits to one second because a container timeout can leave a disconnected backend occupying an administrator slot. A maintenance lock can fail the check while ordinary queries still work.
 
 | Variable            | Default         | Description                                                                                                                                                                                                                                                                                    |
 | ------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

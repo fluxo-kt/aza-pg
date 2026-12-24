@@ -80,7 +80,7 @@ Check:
 
 ### Decide the PostgreSQL line before selecting dependent tags
 
-Apply [major compatibility](../../docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility). Check server availability, generated and retained settings, each enabled dependency and the predecessor's versioned libraries first. Distinguish unsupported, unverified and ready. Keep updating the supported line while resolving blockers. Never drop an extension to make a major pass.
+Apply [major compatibility](../../docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility). Check server availability, generated and retained settings, each enabled dependency and the predecessor's versioned libraries first. Distinguish unsupported, unverified and ready. Keep updating the supported line while resolving blockers. **As soon as the locked nixpkgs packages the next major's stable server, build a whole candidate image on it and run `test-major-upgrade.ts` and `test-pgflow-upgrade.ts` from the published release, before perfecting any single extension port.** Leave out what does not compile yet, in the candidate only. This run alone meets what a new major changes in the upgrade itself; extension builds and same-major runs cannot. Never drop an extension to make a major pass.
 
 ## Pre-Flight: Additional Checks (MANDATORY)
 
@@ -354,7 +354,8 @@ postgres`> --single -D <pgdata> postgres` and feed it SQL on stdin.
 
 **⚠️ PG MAJOR version bump** (18→19): additional files need updating beyond manifest-data.ts:
 - Existing data directories upgrade automatically at the first start on the new image (AGENTS.md "Data directories made by older images…"; entrypoint plus `docker/postgres/major-upgrade.sh`). Set `MANIFEST_METADATA.previousImage` to the newest old-major release (`tag@digest`) and `shipMajorUpgrade: true`, then `bun run generate`: a release without it stops on an old-major volume instead of upgrading it. Ship the major as two releases: first a last old-major release whose extension versions equal the new major's, because `pg_upgrade` refuses an old cluster whose versioned libraries (`timescaledb-<version>.so`) the new image lacks. `test-major-upgrade.ts` runs that real pair, so its failure at "Checking for presence of required libraries" is the parity verdict
-- Every round, outside major bumps too: `previousImage` names the newest release of the previous major (of this major while none exists), so the upgrade suite tests the cluster operators actually come from; repin it when that release changes
+- Every round, outside major bumps too: `previousImage` names the newest release of the previous major (of this major while none exists), so the upgrade suite starts from a cluster operators really have; repin it when that release changes. While both images share a major, a pass rehearses the steps and proves no major upgrade: it cannot meet a removed setting, a path containing the major or a changed catalog
+- Compare `postgres --describe-config` of both majors: each setting the new one removed must be handled wherever a cluster can carry it (configuration files, `ALTER SYSTEM`, roles, databases, functions, generated settings). Search shipped defaults and extension settings for paths containing the old major: the old server runs inside the new image, where those paths do not exist
 - When a TimescaleDB bump changes the versioned library and `previousImage` has the same PostgreSQL major, run the real same-major startup migration against its compressed-data fixture. Keep that proof in `test-major-upgrade.ts` before the synthetic transfer, which uses a fixture without the old library reference. For a real major transition, the transferred fixture must retain its compressed TimescaleDB data and the previous release must provide the matching version.
 - Tool checks need no edit: `testToolsPresent` finds each tool by its manifest entry's `binaryPath`/`soFileName` and takes PG-major paths from `pg_config`; still grep `scripts/` for hardcoded `postgresql/[0-9]+/` paths
 - pgrx feature flags in manifest-data.ts (e.g., `features: ["pg18"]` → `features: ["pg19"]`)
@@ -573,7 +574,9 @@ or point its service at our image: the image carries only what its own PostgreSQ
    An unreleased build qualifies only when its compare range against the release changes nothing but dependencies,
    toolchain and CI (read the range's files). Pin it as `<branch>@<digest>` and set `branch` and `base` on its
    `IMAGE_SOURCES` entry in `check-updates.ts`, or the checker cannot see the next release.
-3. None clean: list the findings (scan output) in the round's report and wait for upstream's fix; open no upstream
+   Read each finding's description before switching: a flaw in a program the companion never runs (BusyBox `wget` in
+   PgBouncer's image) does not justify a switch that changes the user id or file paths operators rely on.
+3. No worthwhile switch: list the findings (scan output) in the round's report and wait for upstream's fix; open no upstream
    issue or request unless Art asks (AGENTS.md "CVE effort follows what we release").
 
 ```bash
@@ -602,6 +605,8 @@ docker buildx imagetools inspect ORG/REPO:TAG --format '{{json .Manifest.Digest}
 ## Phase 6: Verify Changed Consumer Contracts
 
 Exercise the consumers identified in pre-flight. For TimescaleDB compression or continuous aggregate changes, include `scripts/test/test-timescaledb-tsl.ts`.
+
+Run TimescaleDB's own suite when its version, its patches or the PostgreSQL major changes: `bun scripts/nix/nix.ts build --keep-going --no-link -L .#packages.aarch64-linux.timescaledb-tests-release .#packages.aarch64-linux.timescaledb-tests-debug`. It takes the tests from the pinned source. The debug build adds the tests upstream compiles only there, so run both. No CI job runs it, and the image suites do not replace it: they show the extension works, not that a patched build still behaves as upstream expects.
 
 For each changed extension, identify the material consumer failure that existing checks cannot expose. Add a test only when its additional evidence justifies its maintenance and normal-run cost; feature presence and facts already guaranteed by types do not earn tests. **ALWAYS verify the actual SQL API** by
 reading the extension's SQL files or docs before writing tests — planned API signatures are

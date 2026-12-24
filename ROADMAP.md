@@ -10,12 +10,9 @@ Known defects and missing work, most severe first. Each entry says why it matter
 
 ### PostgreSQL 19 compatibility
 
-Keep 18 supported. Apply the [PostgreSQL 19 compatibility constraints](docs/VERSION-MANAGEMENT.md#postgresql-19-compatibility) to the target image.
+Keep 18 supported. Move the manifest to 19 as the [PostgreSQL 19 compatibility section](docs/VERSION-MANAGEMENT.md#postgresql-19-compatibility) prescribes; its choices are settled. The change is saved on the maintainer's machine as `.git/pg19-candidate.patch`, made against the commit that last changed this entry.
 
-- Use a stable TimescaleDB release with 19 support and the hypertable foreign-key fix, or backport both changes. Preserve 18 support. Update the manifest’s major list and use pgAudit 19 on 19.
-- Enable `pg19` in the target manifest. Port pg_jsonschema and use the upstream pgvectorscale port with matching cargo-pgrx. Preserve CPU dispatch and parallel builds. Build Wrappers separately with its matching major feature.
-- Adapt `docker/postgres/docker-auto-config-entrypoint.sh.template` and its generated output to [the target major’s I/O settings](docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility). Update the auto-config tests for both majors. Verify startup and the reported settings under the target runtime policy and cover a retained `io_workers` override.
-- Verify [major compatibility](docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility) across the entire enabled manifest. If the published predecessor lacks matching libraries, prepare a PostgreSQL 18 bridge first. Require the actual digest-to-candidate transfer and full PostgreSQL 19 gate.
+- Apply the candidate, regenerate, and run the full gate on both architectures. pgvectorscale's x86 distance kernels run only on AMD64, so an ARM64 pass proves nothing about them.
 
 ## Medium
 
@@ -24,6 +21,13 @@ Keep 18 supported. Apply the [PostgreSQL 19 compatibility constraints](docs/VERS
 The healthcheck and failure suites failed together at b953fd4 without retained diagnostics. Later passes cannot establish the cause. On recurrence preserve both outputs, host load, container state and logs before teardown. Distinguish resource contention from stack failure before changing limits.
 
 ## Low
+
+### Evaluate jdix for developer tools and the Linux image build separately
+
+- [ ] **Evaluate the MIT Rust Nix implementation [jdix](https://github.com/jdx/jdix/tree/f09dc77) against the actual callers in `scripts/nix/nix.ts`, `scripts/nix/tools.ts` and `flake.nix`.** The developer-tool route runs named flake packages; the image route builds `aarch64-linux` and `x86_64-linux` outputs with project overrides. Preserve these as separate decisions: native macOS package execution does not establish Linux image-build compatibility. Source study, read 2026-12-22; no installation, build or comparison was run. Evidence and construction details: Knowledge Vault `02-library/01-oss/dev-and-build-tooling/jdix.md`.
+  - Compare retaining the existing Nix launcher, using jdix/mise only for suitable developer tools, and using jdix inside the existing Linux build environment. jdix documents cached substitution without user namespaces, but local Linux builds require Bubblewrap/user namespaces; its explicit unsandboxed system-store mode does not satisfy this project's sandbox requirement. A macOS-native evaluator does not remove the need to execute Linux builders.
+  - Keep rootless relocated outputs and verbatim `/nix/store` outputs separate. The former rewrites embedded paths and format-specific structures; the latter avoids that transformation but refuses an existing Nix-managed store. Do not point it at the current builder store. Retain upstream Nix as the baseline, not as a presumed loser.
+  - At evaluation time, establish the same locked derivations/output paths, actual tool behavior, complete image/extension builds on both Linux architectures, runtime closure and existing image checks before choosing any replacement. Compare cold setup, warm reuse, disk writes/space, memory and cleanup as well as elapsed work. Adopt only where useful under the existing release and sandbox contracts; this item authorizes no dependency or production change.
 
 ### Reduce unused runtime files without losing terminal support
 
@@ -37,7 +41,7 @@ Compare a trimmed copy for readline before overriding ncurses globally, since ch
 
 ### Auto-config leaves memory unused below 2 GB
 
-The memory fit charges a busy session about 11 MB at `work_mem` 1 MB; `test-memory-fit --all` measured about 8.4 MB, and peak anon + shmem stayed near 55% of a 1 GB limit (36 connections). 53 busy sessions at 1 GB were OOM-killed, so the safe count lies between. Calibrate `BUSY_SESSION_MB` and `MEMORY_HEADROOM_PERCENT` from repeated runs at 1 and 1.5 GB (variance, not one run), keeping zero OOM kills; dirty temp-file pages also need room.
+At 512 MB the full busy load peaks at 174–206 MB of anon + shmem with 13 connections, so more or larger sessions would fit. Every older measurement included 256 MB that `pg_stat_monitor` claimed uncounted, among them the 53 busy sessions OOM-killed at 1 GB, so measure again before using one. Calibrate `BUSY_SESSION_MB` and `MEMORY_HEADROOM_PERCENT` from repeated runs at 1 and 1.5 GB (variance, not one run), keeping zero OOM kills; dirty temp-file pages also need room.
 
 ### Measure compiler changes independently
 

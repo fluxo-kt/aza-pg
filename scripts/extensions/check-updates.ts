@@ -347,7 +347,9 @@ const IMAGE_SOURCES: Record<
   // Local Nix: its tag must equal CI's (the nix_version in install-nix-action's install-nix.sh), see /update.
   "nixos/nix": { repository: "https://github.com/NixOS/nix", tags: "registry" },
   "oven/bun": { repository: "https://github.com/oven-sh/bun", tags: "registry" },
-  // Follow published versions and base rebuilds under the same PgBouncer tag.
+  // Follow published versions and base rebuilds under the same PgBouncer tag. CloudNativePG's Debian build of the same
+  // version also has every tool our entrypoint and health check call, but runs as uid 998: moving there locks existing
+  // single-VPS operators out of the lookup.txt they own as uid 70. Move only for a finding PgBouncer itself can reach.
   "icoretech/pgbouncer-docker": {
     repository: "https://github.com/icoretech/pgbouncer-docker",
     tags: "registry",

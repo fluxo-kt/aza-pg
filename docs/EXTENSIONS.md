@@ -124,10 +124,10 @@ The tables below are generated from `extensions.manifest.json`. Columns indicate
 
 ### search
 
-| Extension                                          | Version                                                          | Enabled by Default | Shared Preload | Documentation                                     | Notes                                                           |
-| -------------------------------------------------- | ---------------------------------------------------------------- | ------------------ | -------------- | ------------------------------------------------- | --------------------------------------------------------------- |
-| [`pgroonga`](https://github.com/pgroonga/pgroonga) | [4.1.1](https://github.com/pgroonga/pgroonga/releases/tag/4.1.1) | No                 | No             | [Docs](https://pgroonga.github.io)                | Full-text search powered by Groonga for multilingual workloads. |
-| [`rum`](https://github.com/postgrespro/rum)        | [1.3.15](https://github.com/postgrespro/rum/releases/tag/1.3.15) | No                 | No             | [Docs](https://github.com/postgrespro/rum#readme) | RUM GiST access method for ranked full-text search.             |
+| Extension                                          | Version                                                                                        | Enabled by Default | Shared Preload | Documentation                                     | Notes                                                           |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------ | -------------- | ------------------------------------------------- | --------------------------------------------------------------- |
+| [`pgroonga`](https://github.com/pgroonga/pgroonga) | [4.1.1](https://github.com/pgroonga/pgroonga/releases/tag/4.1.1)                               | No                 | No             | [Docs](https://pgroonga.github.io)                | Full-text search powered by Groonga for multilingual workloads. |
+| [`rum`](https://github.com/postgrespro/rum)        | [c341a57a](https://github.com/postgrespro/rum/commit/c341a57a188fc2d6a6c44c55fc03fd0f3e43373b) | No                 | No             | [Docs](https://github.com/postgrespro/rum#readme) | RUM GiST access method for ranked full-text search.             |
 
 ### security
 

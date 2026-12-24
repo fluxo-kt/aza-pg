@@ -61,7 +61,7 @@ readonly OS_RESERVE_MB=512
 # container's cgroup under a full busy pool (scripts/test/test-memory-fit.ts).
 readonly MEMORY_HEADROOM_PERCENT=10 # kernel memory charged to the cgroup (page tables, sockets) and minimal page cache
 readonly SERVER_PRIVATE_MB=32       # postmaster, checkpointer, WAL writer and the extensions' background workers
-readonly SHARED_OVERHEAD_MB=48      # shared memory besides shared_buffers: locks, pg_stat_statements, pg_stat_monitor, WAL buffers
+readonly SHARED_OVERHEAD_MB=38      # shared memory besides shared_buffers and STATEMENT_STATS_MB: locks, pg_stat_statements, WAL buffers
 readonly SESSION_BASE_MB=3          # one connected session doing nothing
 readonly BUSY_SESSION_MB=4          # a running query beyond work_mem: executor state and its parallel plan's segment
 # work_mem a busy session may hold at once: a sort, a hash (hash_mem_multiplier 2 doubles it) and an aggregate.
@@ -344,7 +344,26 @@ done
 export PGDATA="${DATA_DIR:?set PGDATA or pass -D with the cluster directory}"
 OPERATOR_CONFIG="${OPERATOR_CONFIG:-${DATA_DIR}/postgresql.conf}"
 as_postgres() { if (( EUID == 0 )); then gosu postgres "$@"; else "$@"; fi; }
-upgrade_from=""
+# aza-pg-major-upgrade sets this to the old major and runs this script on the old cluster with the old server first in
+# PATH: everything up to and including the first-start migration below then applies to that server, and the script ends
+# there. One implementation brings a cluster up to its server, whichever release made the cluster. PG_MAJOR stays this
+# image's: the paths it names exist only for that major.
+MIGRATE_ONLY=${AZA_PG_MIGRATE_ONLY:-}
+SERVER_MAJOR=${MIGRATE_ONLY:-$PG_MAJOR}
+# A fixed path, not pg_config's sharedir: it is where docs/PGSODIUM-SETUP.md tells operators to mount their own script,
+# and the Nix image's sharedir is a read-only store path. The getkey_script settings below point the server at it.
+PGSODIUM_GETKEY_PATH="/usr/share/postgresql/${PG_MAJOR}/extension/pgsodium_getkey"
+SHARED_PRELOAD_LIBRARIES=${POSTGRES_SHARED_PRELOAD_LIBRARIES:-$DEFAULT_SHARED_PRELOAD_LIBRARIES}
+# The official entrypoint resolves the superuser and database names only after this script has run, with file_env:
+# POSTGRES_DB (or the content of POSTGRES_DB_FILE), else the superuser's name, POSTGRES_USER (or POSTGRES_USER_FILE),
+# else postgres. The same resolution is repeated here.
+env_or_file() {
+    local file_var="${1}_FILE"
+    if [ -n "${!1:-}" ]; then printf '%s' "${!1}"; elif [ -n "${!file_var:-}" ]; then cat "${!file_var}"; fi
+}
+# The OS account stays postgres even when initdb created a differently named database administrator.
+cluster_admin="$(env_or_file POSTGRES_USER)"
+cluster_admin="${cluster_admin:-postgres}"
 # One server per data directory, across containers. PostgreSQL's own guard (postmaster.pid and a System V shared memory
 # key) compares PIDs and IPC keys, which another container's namespaces hide, so without a lock a second container on the
 # same volume starts a second postmaster on the same files and corrupts them. A flock lives in the host kernel, so it
@@ -388,7 +407,7 @@ if [ "$STARTS_SERVER" = true ]; then
         major=${dir#/var/lib/postgresql/} && major=${major%/docker}
         case $major in '' | *[!0-9]*) continue ;; esac
         [ "$dir" != "$DATA_DIR" ] && [ -f "${dir}/PG_VERSION" ] || continue
-        if [ "$major" -gt "$PG_MAJOR" ]; then newer=$dir; elif [ "$major" -gt "$old_major" ]; then old_data=$dir old_major=$major; fi
+        if [ "$major" -gt "$SERVER_MAJOR" ]; then newer=$dir; elif [ "$major" -gt "$old_major" ]; then old_data=$dir old_major=$major; fi
     done
     die() { echo "[POSTGRES] [MAJOR-UPGRADE] ERROR: found the PostgreSQL $(cat "${1}/PG_VERSION") cluster ${1} beside ${DATA_DIR}: ${2}" >&2; exit 1; }
     # With PGDATA empty, a newer cluster holds the newest data: upgrading an older copy or running initdb would hide it.
@@ -397,8 +416,12 @@ if [ "$STARTS_SERVER" = true ]; then
     if [ -n "$old_data" ] && [ ! -f "${DATA_DIR}/PG_VERSION" ]; then
         [ -z "$replica_bootstrap" ] || die "$old_data" "keep this cluster and clone the replica onto a fresh volume"
         [ ! -f "${old_data}/standby.signal" ] || die "$old_data" "a standby is not upgraded; upgrade the primary, then re-clone this replica from it"
+        [ ! -f "${old_data}/recovery.signal" ] || die "$old_data" "its restore is not finished; finish it on the previous image first"
         command -v aza-pg-major-upgrade >/dev/null || die "$old_data" "this image does not upgrade from that major; keep running the image that made it"
-        upgrade_from=$old_data
+        # Before anything below reads PGDATA: the upgrade brings the operator's ALTER SYSTEM values, which size memory,
+        # and the pgsodium key, which the key checks judge.
+        as_postgres env POSTGRES_USER="$cluster_admin" SHARED_PRELOAD_LIBRARIES="$SHARED_PRELOAD_LIBRARIES" PGSODIUM_GETKEY_PATH="$PGSODIUM_GETKEY_PATH" \
+            aza-pg-major-upgrade "$old_data" "$DATA_DIR" "$upgrade_pending" || exit 1
     elif [ -n "$old_data" ] && [ "${old_data}/global/pg_control" -nt "${DATA_DIR}/global/pg_control" ]; then
         # The older cluster ran after this one was made: a rollback to the previous image. Starting here would serve the
         # copy taken at the upgrade, silently missing every write made since the rollback. (--link leaves no pg_control there to
@@ -574,6 +597,18 @@ calculate_maintenance_work_mem() {
     echo "$value"
 }
 
+# pg_stat_monitor claims all of pgsm_max from the container at start, used or not. Its default of 256 MB is half of a
+# 512 MB container. 10 MB, the least it accepts, holds 3224 entries shared by its ten one-minute buckets, and a query
+# takes one entry in every minute it runs: a steady load fits about 320 different queries a minute. When it is full, new
+# entries are dropped until a bucket expires, clients see a warning, and each unrecorded query pays for the failed insert.
+# 1% of RAM accepts that on servers with an unusually wide query mix, because a larger share costs all others connections.
+calculate_statement_stats() {
+    local value=$(( TOTAL_RAM_MB / 100 ))
+    [ "$value" -lt 10 ] && value=10
+    [ "$value" -gt 256 ] && value=256
+    echo "$value"
+}
+
 # Memory left for sessions (MB): the budget minus what the server holds however many sessions run.
 calculate_session_pool() {
     local budget other
@@ -584,7 +619,7 @@ calculate_session_pool() {
         [ "$other" -lt "$OS_RESERVE_MB" ] && other=$OS_RESERVE_MB
         budget=$(( TOTAL_RAM_MB - other ))
     fi
-    echo $(( budget - SHARED_BUFFERS_MB - SHARED_OVERHEAD_MB - SERVER_PRIVATE_MB - MAINTENANCE_WORK_MEM_MB \
+    echo $(( budget - SHARED_BUFFERS_MB - SHARED_OVERHEAD_MB - STATEMENT_STATS_MB - SERVER_PRIVATE_MB - MAINTENANCE_WORK_MEM_MB \
         - AUTOVACUUM_MAX_WORKERS * AUTOVACUUM_WORK_MEM_MB ))
 }
 
@@ -663,9 +698,9 @@ calculate_io_workers() {
     # io_workers: scale with CPU cores, minimum 1 for small systems
     local value=$(( CPU_CORES / 4 ))
     
-    # Minimum: 1 (allow small systems), Maximum: 64
+    # Maximum: 32, the most PostgreSQL accepts; a higher value stops the server from starting.
     [ "$value" -lt 1 ] && value=1
-    [ "$value" -gt 64 ] && value=64
+    [ "$value" -gt 32 ] && value=32
     echo "$value"
 }
 
@@ -716,6 +751,8 @@ sessions_need_mb() {
         + $(busy_sessions "$MAX_CONNECTIONS") * (BUSY_SESSION_MB * 1024 + WORK_MEM_UNITS_PER_SESSION * WORK_MEM_KB) / 1024 ))
 }
 
+STATEMENT_STATS_MB=$(calculate_statement_stats)
+
 # Sized last: both depend on the memory every other setting above has claimed. When even the connection floor at
 # 1 MB does not fit (512 MB, or dw's larger maintenance_work_mem on a small container), vacuum and maintenance
 # memory are halved toward their floors before the tuning gives up and warns: they only slow vacuum and index builds.
@@ -760,10 +797,6 @@ EFFECTIVE_IO_CONCURRENCY=${STORAGE_IO_CONCURRENCY[$STORAGE_TYPE]}
 # The getkey script is never run here: on a new data directory it creates the key file, and initdb (which runs
 # after this script) refuses a non-empty directory. Its failures surface when the server starts.
 PG_SHAREDIR=$(pg_config --sharedir)
-# A fixed path, not ${PG_SHAREDIR}: it is where docs/PGSODIUM-SETUP.md tells operators to mount their own script,
-# and the Nix image's sharedir is a read-only store path. pgsodium.getkey_script below points the server at it.
-PGSODIUM_GETKEY_PATH="/usr/share/postgresql/${PG_MAJOR}/extension/pgsodium_getkey"
-SHARED_PRELOAD_LIBRARIES=${POSTGRES_SHARED_PRELOAD_LIBRARIES:-$DEFAULT_SHARED_PRELOAD_LIBRARIES}
 # pg1-path is by definition the data directory this server runs (pgBackRest takes the environment over its config
 # file), so archive_command and stanza-upgrade below hold even with a custom PGDATA or an old path in the config.
 [ -z "$DATA_DIR" ] || export PGBACKREST_PG1_PATH="$DATA_DIR"
@@ -814,16 +847,7 @@ if [ "$SESSIONS_NEED_MB" -gt "$SESSION_POOL_MB" ]; then
     echo "[POSTGRES] [AUTO-CONFIG] WARNING: max_connections=${MAX_CONNECTIONS} with work_mem=${WORK_MEM_KB}kB can use more memory than this container has: backends may be OOM-killed when that many queries run together. Lower max_connections or work_mem, set POSTGRES_ACTIVE_CONNECTIONS_PERCENT to the share really busy at once, or give the container more memory" >&2
 fi
 
-# pg_cron lives in the database initdb creates, which the official entrypoint resolves only after this script has
-# run, with file_env: POSTGRES_DB (or the content of POSTGRES_DB_FILE), else the superuser's name, POSTGRES_USER (or
-# POSTGRES_USER_FILE), else postgres. The same resolution is repeated here.
-env_or_file() {
-    local file_var="${1}_FILE"
-    if [ -n "${!1:-}" ]; then printf '%s' "${!1}"; elif [ -n "${!file_var:-}" ]; then cat "${!file_var}"; fi
-}
-# The OS account stays postgres even when initdb created a differently named database administrator.
-cluster_admin="$(env_or_file POSTGRES_USER)"
-cluster_admin="${cluster_admin:-postgres}"
+# pg_cron lives in the database initdb creates: POSTGRES_DB, else the superuser's name (env_or_file).
 CRON_DATABASE="$(env_or_file POSTGRES_DB)"
 CRON_DATABASE="${CRON_DATABASE:-$cluster_admin}"
 
@@ -833,6 +857,7 @@ AUTO_SETTINGS=(
     "maintenance_work_mem=${MAINTENANCE_WORK_MEM_MB}MB"
     "work_mem=${WORK_MEM_KB}kB"
     "max_connections=${MAX_CONNECTIONS}"
+    "pg_stat_monitor.pgsm_max=${STATEMENT_STATS_MB}MB"
     "autovacuum_max_workers=${AUTOVACUUM_MAX_WORKERS}"
     "autovacuum_work_mem=${AUTOVACUUM_WORK_MEM_MB}MB"
     "max_worker_processes=${MAX_WORKER_PROCESSES}"
@@ -846,7 +871,6 @@ AUTO_SETTINGS=(
     "max_wal_size=${MAX_WAL_SIZE_MB}MB"
     "random_page_cost=${RANDOM_PAGE_COST}"
     "default_statistics_target=${DEFAULT_STATISTICS_TARGET}"
-    "io_workers=${IO_WORKERS}"
     "maintenance_io_concurrency=${MAINTENANCE_IO_CONCURRENCY}"
     "listen_addresses=${LISTEN_ADDR}"
     "max_parallel_workers=${MAX_PARALLEL_WORKERS}"
@@ -865,6 +889,15 @@ AUTO_SETTINGS=(
     # shared pages to the data volume); serial builds when /dev/shm is small (hash joins still fail).
     "dynamic_shared_memory_type=sysv"
 )
+# Vault's default names the old major's share directory, which this image lacks, so the old server would not start.
+[ -z "$MIGRATE_ONLY" ] || AUTO_SETTINGS+=("vault.getkey_script=${PGSODIUM_GETKEY_PATH}")
+# PostgreSQL 19 replaced io_workers with a pool that grows under load, by default from 2 to 8 workers. The memory fit
+# counts no workers beyond this limit: 8 of them raised the peak at 512 MB by about 11 MB.
+if [ "$SERVER_MAJOR" -ge 19 ]; then
+    AUTO_SETTINGS+=("io_min_workers=1" "io_max_workers=${IO_WORKERS}")
+else
+    AUTO_SETTINGS+=("io_workers=${IO_WORKERS}")
+fi
 # wal_level=minimal requires max_wal_senders=0 (no replication)
 if [ "$WAL_LEVEL" = "minimal" ]; then
     AUTO_SETTINGS+=("max_wal_senders=0")
@@ -1061,10 +1094,6 @@ if [ -f "${DATA_DIR}/standby.signal" ] || [ -f "${DATA_DIR}/recovery.signal" ]; 
     done
 fi
 
-if [ -n "$upgrade_from" ]; then
-    as_postgres env POSTGRES_USER="$cluster_admin" SHARED_PRELOAD_LIBRARIES="$SHARED_PRELOAD_LIBRARIES" PGSODIUM_GETKEY_PATH="$PGSODIUM_GETKEY_PATH" \
-        aza-pg-major-upgrade "$upgrade_from" "$DATA_DIR" "$upgrade_pending" || exit 1
-fi
 # The first start on a different image fixes, before the server serves clients, what an image change breaks in an
 # existing data directory. The data directory records the image it last did this for (aza-pg-image); the key is the
 # resolved server binary: nixpkgs' withPackages wraps bin/postgres in the env's own store path, which changes with
@@ -1235,7 +1264,7 @@ if [ -f "${DATA_DIR}/postmaster.pid" ]; then
     fi
 fi
 if [ -f "${DATA_DIR}/PG_VERSION" ] && [ ! -f "${DATA_DIR}/standby.signal" ] &&
-    [ ! -f "${DATA_DIR}/recovery.signal" ] && [ "$previous_image" != "$image_key" ]; then
+    [ ! -f "${DATA_DIR}/recovery.signal" ] && { [ "$previous_image" != "$image_key" ] || [ -n "$MIGRATE_ONLY" ]; }; then
     update_dir=$(as_postgres mktemp -d)
     # shellcheck disable=SC2016 # $1 is the inner sh's argument
     as_postgres sh -c 'printf "local all all trust\n" > "$1/pg_hba.conf"' sh "$update_dir"
@@ -1288,8 +1317,9 @@ if [ -f "${DATA_DIR}/PG_VERSION" ] && [ ! -f "${DATA_DIR}/standby.signal" ] &&
     fi
     # shellcheck disable=SC2016 # $1/$2/$3 are the inner sh's arguments
     as_postgres sh -c 'printf "%s\n" "$1" > "$2" && rm -rf "$3"' sh "$image_key" "$IMAGE_MIGRATED_FILE" "$update_dir"
-    echo "[POSTGRES] [AUTO-CONFIG] data directory brought up to this image: extensions at the shipped versions, en_US collation versions current"
+    echo "[POSTGRES] [AUTO-CONFIG] data directory brought up to ${MIGRATE_ONLY:+the pinned PostgreSQL }${MIGRATE_ONLY:-this image}: extensions at the shipped versions, en_US collation versions current"
 fi
+[ -z "$MIGRATE_ONLY" ] || exit 0
 
 # Keep the superuser password out of the server's environment. Upstream file_env exports POSTGRES_PASSWORD (or the
 # content of POSTGRES_PASSWORD_FILE) and its final `exec "$@"` hands it to postgres, so the postmaster kept the

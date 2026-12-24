@@ -40,7 +40,7 @@
     "bun-git-hooks": "^0.3.3",
     "bun-osv-scanner-extended": "^1.0.0",
     "sql-formatter": "^15.10.1",
-    "squawk-cli": "^2.75.0",
+    "squawk-cli": "^2.77.0",
     "typescript": "^7.1.2",
     "yaml": "^2.9.1"
   },

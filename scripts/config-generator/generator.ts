@@ -9,8 +9,7 @@ import {
   getDefaultEnabledExtensions,
   getDefaultSharedPreloadLibraries,
 } from "./manifest-loader";
-import { generateExtensionsInitScript } from "./sql-generator";
-import { generateHealthcheckScript } from "./healthcheck-generator";
+import { generateExtensionsInitScript, healthcheckExtensions } from "./sql-generator";
 import { success, info, error } from "../utils/logger";
 
 const SHARED_CATEGORY_FIELDS = {
@@ -364,9 +363,12 @@ async function generateConfigs() {
 
     // Generate healthcheck.sh script (synchronized with init script)
     info("Generating healthcheck script...");
-    const healthcheckScript = generateHealthcheckScript(extensionsToEnable);
     const healthcheckPath = join(REPO_ROOT, "docker/postgres/healthcheck.sh");
-    await Bun.write(healthcheckPath, healthcheckScript);
+    const template = await Bun.file(healthcheckPath + ".template").text();
+    await Bun.write(
+      healthcheckPath,
+      template.replace("{{EXPECTED_EXTENSIONS}}", () => healthcheckExtensions(extensionsToEnable))
+    );
     console.log(`   ✓ ${healthcheckPath}`);
   } catch (err) {
     const err_error = err as Error;

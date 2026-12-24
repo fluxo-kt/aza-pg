@@ -34,9 +34,9 @@ export const MANIFEST_METADATA = {
    * The release whose server upgrades older data directories: the last release of the previous PostgreSQL major, by
    * index digest (a tag can move). A data directory from an older major is upgraded with pg_upgrade by this release's
    * server, fetched at first start (generate-previous-image.ts records its layers and store paths). `/update` repins it
-   * in the round that bumps the major; within one major it stays the newest release, so the upgrade path is testable.
-   * Shipped only when shipMajorUpgrade is true; the flake's image-major-upgrade output always includes it, so the
-   * upgrade suite proves it on every change either way.
+   * in the round that bumps the major; within one major it stays the newest release, so the suite can rehearse the
+   * steps. Shipped only when shipMajorUpgrade is true; the flake's image-major-upgrade output always includes it. A
+   * same-major rehearsal proves no major upgrade: only an image of the next major started on this release does.
    */
   previousImage:
     "ghcr.io/fluxo-kt/aza-pg:18.7-202612122123-single-node@sha256:99042d031fe05801bdc0ac2f02852b0285e86cf9e13fe3a41c71eb8abd51cf20",
@@ -611,11 +611,15 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     category: "search",
     description: "RUM GiST access method for ranked full-text search.",
     source: {
-      type: "git",
+      // Untagged fixes after 1.3.15: wrong rows from an index with order_by_attach, a read of uninitialized memory beside
+      // a concurrent VACUUM, a possible server crash on a tuple version mismatch. PostgreSQL 19 support is here too.
+      type: "git-ref",
       repository: "https://github.com/postgrespro/rum.git",
-      tag: "1.3.15",
+      ref: "c341a57a188fc2d6a6c44c55fc03fd0f3e43373b",
     },
-    build: { type: "pgxs" },
+    // This commit calls its SQL 1.4, unreleased, which only adds page-inspection functions. Databases store that number
+    // and the released 1.4 may differ under it, so the patch keeps the released SQL 1.3. Drop it once 1.4 is tagged.
+    build: { type: "pgxs", patches: ["rum-sql-1.3.patch"] },
     runtime: {
       sharedPreload: false,
       defaultEnable: false,

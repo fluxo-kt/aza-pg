@@ -41,7 +41,7 @@ Compare a trimmed copy for readline before overriding ncurses globally, since ch
 
 ### Auto-config leaves memory unused below 2 GB
 
-The memory fit charges a busy session about 11 MB at `work_mem` 1 MB; `test-memory-fit --all` measured about 8.4 MB, and peak anon + shmem stayed near 55% of a 1 GB limit (36 connections). 53 busy sessions at 1 GB were OOM-killed, so the safe count lies between. Calibrate `BUSY_SESSION_MB` and `MEMORY_HEADROOM_PERCENT` from repeated runs at 1 and 1.5 GB (variance, not one run), keeping zero OOM kills; dirty temp-file pages also need room.
+At 512 MB the full busy load peaks at 174–206 MB of anon + shmem with 13 connections, so more or larger sessions would fit. Every older measurement included 256 MB that `pg_stat_monitor` claimed uncounted, among them the 53 busy sessions OOM-killed at 1 GB, so measure again before using one. Calibrate `BUSY_SESSION_MB` and `MEMORY_HEADROOM_PERCENT` from repeated runs at 1 and 1.5 GB (variance, not one run), keeping zero OOM kills; dirty temp-file pages also need room.
 
 ### Measure compiler changes independently
 

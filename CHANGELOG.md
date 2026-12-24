@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **`pg_stat_monitor` takes 1% of RAM, between 10 MB and 256 MB, instead of always 256 MB.** It claims this memory at start, so a 512 MB container lost half of its limit to query statistics and had almost none left under full load. 10 MB keeps about 3,200 distinct queries. For more, raise `pg_stat_monitor.pgsm_max` with `-c` or `ALTER SYSTEM` and restart. From about 1.1 GB of RAM, `max_connections` or `work_mem` drops by up to about 3%.
+- **`pg_stat_monitor` takes 1% of RAM, between 10 MB and 256 MB, instead of always 256 MB.** It claims this memory at start, so a 512 MB container lost half of its limit to query statistics and had almost none left under full load. 10 MB keeps about 3,200 distinct queries. For more, raise `pg_stat_monitor.pgsm_max` with `-c` or `ALTER SYSTEM` and restart. From about 1.1 GB of RAM, `max_connections` or `work_mem` drops by up to about 5%.
 
 ### Fixed
 

@@ -118,13 +118,13 @@ const ROWS: Row[] = [
     name: "POSTGRES_MEMORY=1536 overrides detection",
     docker: cpus(2),
     env: { POSTGRES_MEMORY: "1536" },
-    // 1536×25% = 384; cache floor 2×384 = 768; session pool 1382−384−48−32−96−3×48 = 678 fits 59 < tier 120×50% = 60;
-    // work_mem (678−61×3−61×4)×1024/(61×4) = 1053
+    // 1536×25% = 384; cache floor 2×384 = 768; session pool 1382−384−(38+15)−32−96−3×48 = 673 fits 59 < tier 120×50% = 60;
+    // work_mem (673−61×3−61×4)×1024/(61×4) = 1032
     settings: {
       shared_buffers: "384MB",
       max_connections: "59",
       effective_cache_size: "768MB",
-      work_mem: "1053kB",
+      work_mem: "1032kB",
       maintenance_work_mem: "96MB",
     },
   },
@@ -132,13 +132,14 @@ const ROWS: Row[] = [
     name: "2 GB / 2 CPU cgroup",
     docker: [...memory("2g"), ...cpus(2)],
     detected: "RAM: 2048MB (cgroup-v2), CPU: 2 cores (cgroup-v2), Workload: mixed, Storage: ssd",
-    // pool 1843−512−48−32−128−3×64 = 931 fits 82 < 120×70% = 84; work_mem (931−84×7)×1024/(84×4) = 1045;
+    // pool 1843−512−(38+20)−32−128−3×64 = 921 fits 81 < 120×70% = 84; work_mem (921−83×7)×1024/(83×4) = 1048;
     // <4 cores: workers 2+1 → floor 8, gather 1, maintenance 1
     settings: {
       shared_buffers: "512MB",
-      max_connections: "82",
+      max_connections: "81",
       effective_cache_size: "1024MB",
-      work_mem: "1045kB",
+      work_mem: "1048kB",
+      "pg_stat_monitor.pgsm_max": "20MB",
       max_worker_processes: "8",
       max_parallel_workers: "2",
       max_parallel_workers_per_gather: "1",
@@ -150,7 +151,7 @@ const ROWS: Row[] = [
     name: "512 MB cgroup is the accepted minimum",
     docker: [...memory("512m"), ...cpus(1)],
     detected: "RAM: 512MB (cgroup-v2)",
-    // cache: 512−128−512 < 0 → floor 2×128 = 256; wal_buffers 128×3% = 3; pool 460−128−48−32−32−3×16 = 172
+    // cache: 512−128−512 < 0 → floor 2×128 = 256; wal_buffers 128×3% = 3; pool 460−128−(38+10)−32−32−3×16 = 172
     // fits 14 < tier 60; work_mem (172−15×7)×1024/(15×4) = 1143
     settings: {
       shared_buffers: "128MB",
@@ -183,7 +184,7 @@ const ROWS: Row[] = [
     name: "4 GB cgroup",
     docker: [...memory("4g")],
     detected: "RAM: 4096MB (cgroup-v2)",
-    // 120×85% = 102 (pool 3686−1024−48−32−256−3×128 = 1942 fits more); cache floor 2×1024
+    // 120×85% = 102 (pool 3686−1024−(38+40)−32−256−3×128 = 1912 fits more); cache floor 2×1024
     settings: {
       shared_buffers: "1024MB",
       max_connections: "102",
@@ -213,7 +214,7 @@ const ROWS: Row[] = [
     name: "1 GB / 1 CPU",
     docker: [...memory("1g"), ...cpus(1)],
     detected: "RAM: 1024MB (cgroup-v2), CPU: 1 cores (cgroup-v2)",
-    // pool 921−256−48−32−64−3×32 = 425 fits 37 < tier 60; work_mem (425−38×7)×1024/(38×4) = 1071
+    // pool 921−256−(38+10)−32−64−3×32 = 425 fits 37 < tier 60; work_mem (425−38×7)×1024/(38×4) = 1071
     settings: {
       shared_buffers: "256MB",
       max_connections: "37",
@@ -228,19 +229,19 @@ const ROWS: Row[] = [
   {
     name: "3 GB / 2 CPU",
     docker: [...memory("3g"), ...cpus(2)],
-    // pool 2764−768−48−32−192−3×96 = 1436 fits 128 > tier 84; work_mem (1436−86×7)×1024/(86×4) = 2482
-    settings: { shared_buffers: "768MB", max_connections: "84", work_mem: "2482kB" },
+    // pool 2764−768−(38+30)−32−192−3×96 = 1416 fits 126 > tier 84; work_mem (1416−86×7)×1024/(86×4) = 2423
+    settings: { shared_buffers: "768MB", max_connections: "84", work_mem: "2423kB" },
   },
   {
     name: "POSTGRES_MEMORY=32768, dw, 14 CPU",
     docker: cpus(14),
     env: { POSTGRES_MEMORY: "32768", POSTGRES_WORKLOAD_TYPE: "dw" },
     detected: "RAM: 32768MB (manual), CPU: 14 cores (cgroup-v2), Workload: dw, Storage: ssd",
-    // 32768/8 → cap 2048; pool 29491−6553−48−32−2048−3×256 = 20042; work_mem (20042−114×7)×1024/(114×4) = 43214
+    // 32768/8 → cap 2048; pool 29491−6553−(38+256)−32−2048−3×256 = 19796; work_mem (19796−114×7)×1024/(114×4) = 42662
     // (dw cap 256 MB); workers 14+7 = 21
     settings: {
       max_connections: "100",
-      work_mem: "43214kB",
+      work_mem: "42662kB",
       maintenance_work_mem: "2048MB",
       default_statistics_target: "500",
       min_wal_size: "4096MB",

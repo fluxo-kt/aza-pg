@@ -9,8 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **`pg_stat_monitor` takes 1% of RAM, between 10 MB and 256 MB, instead of always 256 MB.** It claims this memory at start, so a 512 MB container lost half of its limit to query statistics and had almost none left under full load. 10 MB keeps about 3,200 distinct queries. For more, raise `pg_stat_monitor.pgsm_max` with `-c` or `ALTER SYSTEM` and restart. From about 1.1 GB of RAM, `max_connections` or `work_mem` drops by up to about 3%.
+
 ### Fixed
 
+- Servers with 132 or more CPUs start again: auto-config asked for more `io_workers` than PostgreSQL accepts.
 - **rum 1.3.15 → 1.3.15 plus upstream fixes** (commit [`c341a57a`](https://github.com/postgrespro/rum/compare/1.3.15...c341a57a188fc2d6a6c44c55fc03fd0f3e43373b)): queries on an index created with `order_by_attach` could silently miss matching rows when they also filter on another indexed column. Existing indexes need no rebuild. Upstream also fixed a crash when a scan runs beside a concurrent `VACUUM`. The extension version stays 1.3.
 
 ## [v18.7-202612211729] - 2026-12-21

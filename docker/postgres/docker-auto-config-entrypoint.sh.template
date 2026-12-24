@@ -55,7 +55,7 @@ readonly OS_RESERVE_MB=512
 # container's cgroup under a full busy pool (scripts/test/test-memory-fit.ts).
 readonly MEMORY_HEADROOM_PERCENT=10 # kernel memory charged to the cgroup (page tables, sockets) and minimal page cache
 readonly SERVER_PRIVATE_MB=32       # postmaster, checkpointer, WAL writer and the extensions' background workers
-readonly SHARED_OVERHEAD_MB=48      # shared memory besides shared_buffers: locks, pg_stat_statements, pg_stat_monitor, WAL buffers
+readonly SHARED_OVERHEAD_MB=38      # shared memory besides shared_buffers and STATEMENT_STATS_MB: locks, pg_stat_statements, WAL buffers
 readonly SESSION_BASE_MB=3          # one connected session doing nothing
 readonly BUSY_SESSION_MB=4          # a running query beyond work_mem: executor state and its parallel plan's segment
 # work_mem a busy session may hold at once: a sort, a hash (hash_mem_multiplier 2 doubles it) and an aggregate.
@@ -591,6 +591,16 @@ calculate_maintenance_work_mem() {
     echo "$value"
 }
 
+# pg_stat_monitor claims all of pgsm_max from the container at start, used or not. Its default of 256 MB is half of a
+# 512 MB container. 10 MB, the least it accepts, keeps about 3200 distinct queries over its ten one-minute buckets; when
+# it is full, queries still run and only new statistics are dropped, with a warning.
+calculate_statement_stats() {
+    local value=$(( TOTAL_RAM_MB / 100 ))
+    [ "$value" -lt 10 ] && value=10
+    [ "$value" -gt 256 ] && value=256
+    echo "$value"
+}
+
 # Memory left for sessions (MB): the budget minus what the server holds however many sessions run.
 calculate_session_pool() {
     local budget other
@@ -601,7 +611,7 @@ calculate_session_pool() {
         [ "$other" -lt "$OS_RESERVE_MB" ] && other=$OS_RESERVE_MB
         budget=$(( TOTAL_RAM_MB - other ))
     fi
-    echo $(( budget - SHARED_BUFFERS_MB - SHARED_OVERHEAD_MB - SERVER_PRIVATE_MB - MAINTENANCE_WORK_MEM_MB \
+    echo $(( budget - SHARED_BUFFERS_MB - SHARED_OVERHEAD_MB - STATEMENT_STATS_MB - SERVER_PRIVATE_MB - MAINTENANCE_WORK_MEM_MB \
         - AUTOVACUUM_MAX_WORKERS * AUTOVACUUM_WORK_MEM_MB ))
 }
 
@@ -680,9 +690,9 @@ calculate_io_workers() {
     # io_workers: scale with CPU cores, minimum 1 for small systems
     local value=$(( CPU_CORES / 4 ))
     
-    # Minimum: 1 (allow small systems), Maximum: 64
+    # Maximum: 32, the most PostgreSQL accepts; a higher value stops the server from starting.
     [ "$value" -lt 1 ] && value=1
-    [ "$value" -gt 64 ] && value=64
+    [ "$value" -gt 32 ] && value=32
     echo "$value"
 }
 
@@ -733,6 +743,8 @@ sessions_need_mb() {
         + $(busy_sessions "$MAX_CONNECTIONS") * (BUSY_SESSION_MB * 1024 + WORK_MEM_UNITS_PER_SESSION * WORK_MEM_KB) / 1024 ))
 }
 
+STATEMENT_STATS_MB=$(calculate_statement_stats)
+
 # Sized last: both depend on the memory every other setting above has claimed. When even the connection floor at
 # 1 MB does not fit (512 MB, or dw's larger maintenance_work_mem on a small container), vacuum and maintenance
 # memory are halved toward their floors before the tuning gives up and warns: they only slow vacuum and index builds.
@@ -758,7 +770,6 @@ STORAGE_TYPE=$(get_storage_type)
 
 WAL_BUFFERS_MB=$(calculate_wal_buffers)
 IO_WORKERS=$(calculate_io_workers)
-[ "$SERVER_MAJOR" -lt 19 ] || IO_WORKERS=auto
 
 # Workload-based parameters
 MIN_WAL_SIZE_MB=${WORKLOAD_MIN_WAL_MB[$WORKLOAD_TYPE]}
@@ -838,6 +849,7 @@ AUTO_SETTINGS=(
     "maintenance_work_mem=${MAINTENANCE_WORK_MEM_MB}MB"
     "work_mem=${WORK_MEM_KB}kB"
     "max_connections=${MAX_CONNECTIONS}"
+    "pg_stat_monitor.pgsm_max=${STATEMENT_STATS_MB}MB"
     "autovacuum_max_workers=${AUTOVACUUM_MAX_WORKERS}"
     "autovacuum_work_mem=${AUTOVACUUM_WORK_MEM_MB}MB"
     "max_worker_processes=${MAX_WORKER_PROCESSES}"
@@ -871,8 +883,13 @@ AUTO_SETTINGS=(
 )
 # Vault's default names the old major's share directory, which this image lacks, so the old server would not start.
 [ -z "$MIGRATE_ONLY" ] || AUTO_SETTINGS+=("vault.getkey_script=${PGSODIUM_GETKEY_PATH}")
-# PostgreSQL 19 replaced io_workers with a pool it sizes itself (io_min_workers..io_max_workers).
-[ "$SERVER_MAJOR" -ge 19 ] || AUTO_SETTINGS+=("io_workers=${IO_WORKERS}")
+# PostgreSQL 19 replaced io_workers with a pool that grows under load, by default from 2 to 8 workers. The memory fit
+# counts no workers beyond this limit: 8 of them raised the peak at 512 MB by about 11 MB.
+if [ "$SERVER_MAJOR" -ge 19 ]; then
+    AUTO_SETTINGS+=("io_min_workers=1" "io_max_workers=${IO_WORKERS}")
+else
+    AUTO_SETTINGS+=("io_workers=${IO_WORKERS}")
+fi
 # wal_level=minimal requires max_wal_senders=0 (no replication)
 if [ "$WAL_LEVEL" = "minimal" ]; then
     AUTO_SETTINGS+=("max_wal_senders=0")

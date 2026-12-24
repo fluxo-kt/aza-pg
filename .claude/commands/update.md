@@ -604,6 +604,8 @@ docker buildx imagetools inspect ORG/REPO:TAG --format '{{json .Manifest.Digest}
 
 Exercise the consumers identified in pre-flight. For TimescaleDB compression or continuous aggregate changes, include `scripts/test/test-timescaledb-tsl.ts`.
 
+Run TimescaleDB's own suite when its version, its patches or the PostgreSQL major changes: `bun scripts/nix/nix.ts build --keep-going --no-link -L .#packages.aarch64-linux.timescaledb-tests-release .#packages.aarch64-linux.timescaledb-tests-debug`. It takes the tests from the pinned source. The debug build adds the tests upstream compiles only there, so run both. No CI job runs it, and the image suites do not replace it: they show the extension works, not that a patched build still behaves as upstream expects.
+
 For each changed extension, identify the material consumer failure that existing checks cannot expose. Add a test only when its additional evidence justifies its maintenance and normal-run cost; feature presence and facts already guaranteed by types do not earn tests. **ALWAYS verify the actual SQL API** by
 reading the extension's SQL files or docs before writing tests — planned API signatures are
 frequently wrong (extension may use different function names than expected).

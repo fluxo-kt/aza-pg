@@ -10,10 +10,9 @@ Known defects and missing work, most severe first. Each entry says why it matter
 
 ### PostgreSQL 19 compatibility
 
-Keep 18 supported. Move the manifest to 19 as the [PostgreSQL 19 compatibility section](docs/VERSION-MANAGEMENT.md#postgresql-19-compatibility) prescribes; its choices are settled. The change is saved on the maintainer's machine as `.git/pg19-candidate.patch`, which applies to d4ed0858.
+Keep 18 supported. Move the manifest to 19 as the [PostgreSQL 19 compatibility section](docs/VERSION-MANAGEMENT.md#postgresql-19-compatibility) prescribes; its choices are settled. The change is saved on the maintainer's machine as `.git/pg19-candidate.patch`, made against the commit that last changed this entry.
 
-- Apply the candidate, then run the full gate on both architectures. pgvectorscale's x86 distance kernels compile only on AMD64, so an ARM64 pass proves nothing about them.
-- Run TimescaleDB's suite from its pinned source (`timescaledb-tests-release` and `timescaledb-tests-debug` in the candidate's flake) on both architectures. It leaves out upstream's TAP files, which need PostgreSQL's Perl test modules: add them.
+- Apply the candidate, regenerate, and run the full gate on both architectures. pgvectorscale's x86 distance kernels run only on AMD64, so an ARM64 pass proves nothing about them.
 
 ## Medium
 

@@ -10,12 +10,11 @@ Known defects and missing work, most severe first. Each entry says why it matter
 
 ### PostgreSQL 19 compatibility
 
-Keep 18 supported. Apply the [PostgreSQL 19 compatibility constraints](docs/VERSION-MANAGEMENT.md#postgresql-19-compatibility) to the target image.
+Keep 18 supported. Move the manifest to 19 as the [PostgreSQL 19 compatibility section](docs/VERSION-MANAGEMENT.md#postgresql-19-compatibility) prescribes; its choices are settled. The complete change is saved on the maintainer's machine as `.git/pg19-candidate.patch`, made against e3a4b474.
 
-- Use a stable TimescaleDB release with 19 support and the hypertable foreign-key fix, or backport both changes. Preserve 18 support. Update the manifest’s major list and use pgAudit 19 on 19.
-- Enable `pg19` in the target manifest. Port pg_jsonschema and use the upstream pgvectorscale port with matching cargo-pgrx. Preserve CPU dispatch and parallel builds. Build Wrappers separately with its matching major feature.
-- Adapt `docker/postgres/docker-auto-config-entrypoint.sh.template` and its generated output to [the target major’s I/O settings](docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility). Update the auto-config tests for both majors. Verify startup and the reported settings under the target runtime policy and cover a retained `io_workers` override.
-- Verify [major compatibility](docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility) across the entire enabled manifest. If the published predecessor lacks matching libraries, prepare a PostgreSQL 18 bridge first. Require the actual digest-to-candidate transfer and full PostgreSQL 19 gate.
+- Apply the candidate, then run the full gate on both architectures. pgvectorscale's x86 distance kernels compile only on AMD64, so an ARM64 pass proves nothing about them.
+- Run TimescaleDB's suite from its pinned source (`timescaledb-tests-release` and `timescaledb-tests-debug` in the candidate's flake) on both architectures. It leaves out upstream's TAP files, which need PostgreSQL's Perl test modules: add them.
+- Document in `docs/UPGRADING.md` what stops the upgrade: a cluster the last 18 release has not run on, and a role, database or function setting `standard_conforming_strings=off`, or a function setting `escape_string_warning`.
 
 ## Medium
 

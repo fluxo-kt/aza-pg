@@ -34,9 +34,9 @@ export const MANIFEST_METADATA = {
    * The release whose server upgrades older data directories: the last release of the previous PostgreSQL major, by
    * index digest (a tag can move). A data directory from an older major is upgraded with pg_upgrade by this release's
    * server, fetched at first start (generate-previous-image.ts records its layers and store paths). `/update` repins it
-   * in the round that bumps the major; within one major it stays the newest release, so the upgrade path is testable.
-   * Shipped only when shipMajorUpgrade is true; the flake's image-major-upgrade output always includes it, so the
-   * upgrade suite proves it on every change either way.
+   * in the round that bumps the major; within one major it stays the newest release, so the suite can rehearse the
+   * steps. Shipped only when shipMajorUpgrade is true; the flake's image-major-upgrade output always includes it. A
+   * same-major rehearsal proves no major upgrade: only an image of the next major started on this release does.
    */
   previousImage:
     "ghcr.io/fluxo-kt/aza-pg:18.7-202612122123-single-node@sha256:99042d031fe05801bdc0ac2f02852b0285e86cf9e13fe3a41c71eb8abd51cf20",

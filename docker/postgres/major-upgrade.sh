@@ -20,7 +20,7 @@ superuser=${POSTGRES_USER:-postgres}
 # its key script; the entrypoint passes the values the server will run with. Neither server archives: their WAL belongs
 # to no backup history, and a carried archive_command fails against the not yet upgraded pgBackRest stanza, its retries
 # holding every server stop for about 4 s (measured: four such stops per upgrade).
-server_opts="-c shared_preload_libraries=${SHARED_PRELOAD_LIBRARIES:?} -c pgsodium.getkey_script=${PGSODIUM_GETKEY_PATH:?} -c archive_mode=off"
+server_opts="-c shared_preload_libraries=${SHARED_PRELOAD_LIBRARIES:?} -c pgsodium.getkey_script=${PGSODIUM_GETKEY_PATH:?} -c vault.getkey_script=${PGSODIUM_GETKEY_PATH:?} -c archive_mode=off"
 log() { echo "[POSTGRES] [MAJOR-UPGRADE] $*" >&2; }
 
 fetch_old_store() {
@@ -89,7 +89,7 @@ restore_old() {
   # server opens, and the operator then needs the one manual step, not a promise.
   if [ -f "$old_data/global/pg_control" ]; then
     rm "$upgrade_pending"
-    log "ERROR: upgrade failed; discarded the incomplete target and restored ${old_data} for the previous image"
+    log "ERROR: upgrade failed; discarded the incomplete target and restored ${old_data}; $(sed -n 1p "$LAYERS") starts on it"
   else
     log "ERROR: upgrade failed and ${old_data}/global/pg_control.old was not renamed back; rename it to pg_control, then start the previous image"
   fi
@@ -112,9 +112,26 @@ target_entry=$(find "$new_data" -mindepth 1 -maxdepth 1 -print -quit)
 fetch_old_store
 old_bin="/nix/store/$(sed -n 2p "$LAYERS")/bin"
 new_bin=$(dirname "$(readlink -f "$(command -v postgres)")")
-control_data=$(LC_ALL=C "$old_bin/pg_controldata" "$old_data")
+# The entrypoint brings any cluster of the old major up to the pinned release, as an image change within that major
+# does: extension versions (pg_upgrade needs the same TimescaleDB library on both sides), the published pgsodium key as
+# a file, indexes fixed by a minor release. Starting and stopping the server also recovers a cluster whose container was
+# killed, which pg_upgrade refuses. It takes the data-directory lock itself, so ours is released for that time.
+log "bringing ${old_data} up to $(sed -n 1p "$LAYERS") first"
+exec {old_lock}<&-
+AZA_PG_MIGRATE_ONLY=$old_major PGDATA=$old_data PATH="$old_bin:$PATH" docker-auto-config-entrypoint.sh postgres
+exec {old_lock}<"$old_data"
+flock -n "$old_lock" || { log "ERROR: another container uses ${old_data}; stop it first"; exit 1; }
 checksums=--no-data-checksums
-grep -q '^Data page checksum version: *[1-9]' <<<"$control_data" && checksums=--data-checksums
+LC_ALL=C "$old_bin/pg_controldata" "$old_data" | grep '^Data page checksum version: *[1-9]' >/dev/null && checksums=--data-checksums
+old_sql() { echo "$1" | "$old_bin/postgres" --single -D "$old_data" -j postgres; }
+# PostgreSQL 19 reads every string literal as standard: switching this silently would change what the operator's SQL
+# means, so it is theirs to change. escape_string_warning only printed warnings, so dropping it loses nothing.
+if old_sql "SELECT 1 AS blocked FROM pg_db_role_setting WHERE EXISTS (SELECT FROM unnest(setconfig) c WHERE lower(c) = 'standard_conforming_strings=off')" | grep 'blocked = "1"' >/dev/null; then
+  log "ERROR: a role or database sets standard_conforming_strings=off, which this PostgreSQL major removed. Start $(sed -n 1p "$LAYERS"), find it with \\drds, adapt that SQL, then ALTER ROLE or ALTER DATABASE … RESET standard_conforming_strings"
+  exit 1
+fi
+old_sql "UPDATE pg_db_role_setting SET setconfig = array(SELECT c FROM unnest(setconfig) c WHERE lower(c) NOT LIKE 'escape_string_warning=%') WHERE lower(setconfig::text) LIKE '%escape_string_warning=%'" >/dev/null
+old_sql "DELETE FROM pg_db_role_setting WHERE setconfig = '{}'" >/dev/null
 
 # Commit the fence before changing either cluster. It lives outside PGDATA so initdb still gets an empty directory.
 (set -o noclobber; printf '%s\n%s\n' "$old_data" "$new_data" > "$upgrade_pending")
@@ -140,6 +157,16 @@ for entry in "$old_data"/*; do
   esac
 done
 shopt -u dotglob nullglob
+# A setting the new major removed stops its server ("unrecognized configuration parameter"): switch off those carried
+# from the old cluster, and name each one so the operator can choose its replacement.
+settings() { "$1/postgres" --describe-config | cut -f1 | sort; }
+while read -r name; do
+  for conf in "$new_data/postgresql.conf" "$new_data/postgresql.auto.conf"; do
+    grep -qiE "^[[:space:]]*${name}[[:space:]=]" "$conf" || continue
+    sed -i -E "s/^[[:space:]]*${name}[[:space:]=].*/# removed in this PostgreSQL major: &/I" "$conf"
+    log "WARNING: $name no longer exists in this PostgreSQL major; switched it off in ${conf##*/}"
+  done
+done < <(comm -23 <(settings "$old_bin") <(settings "$new_bin"))
 cd /tmp # pg_upgrade writes its logs and delete_old_cluster.sh to the working directory
 # --clone (reflinks: OLD_PGDATA stays a usable rollback, no extra space) needs the filesystem to clone between the two
 # directories, which is what cp --reflink=always does (a file probe costs milliseconds, a pg_upgrade --check probe a
@@ -169,6 +196,6 @@ fi
 # OLD_PGDATA stays: --clone and --link share its blocks or files with NEW_PGDATA, so deleting it frees little, and it is
 # the rollback (with --link only until the new server starts: pg_upgrade docs). Rolling back is guarded at the next start
 # of this image (entrypoint: an older cluster newer than PGDATA stops it).
-rollback="the previous image starts on it"
+rollback="$(sed -n 1p "$LAYERS") starts on it"
 [ "$mode" != --link ] || rollback="unusable once the new server starts (--link)"
 log "done: ${new_data} holds the upgraded cluster; ${old_data} is kept (${rollback}): delete it when you no longer need it"

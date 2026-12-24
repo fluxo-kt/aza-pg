@@ -10,9 +10,8 @@ Known defects and missing work, most severe first. Each entry says why it matter
 
 ### PostgreSQL 19 compatibility
 
-Keep 18 supported. Move the manifest to 19 as the [PostgreSQL 19 compatibility section](docs/VERSION-MANAGEMENT.md#postgresql-19-compatibility) prescribes; its choices are settled except the first task below. The change is saved on the maintainer's machine as `.git/pg19-candidate.patch`, which applies to d4ed0858.
+Keep 18 supported. Move the manifest to 19 as the [PostgreSQL 19 compatibility section](docs/VERSION-MANAGEMENT.md#postgresql-19-compatibility) prescribes; its choices are settled. The change is saved on the maintainer's machine as `.git/pg19-candidate.patch`, which applies to d4ed0858.
 
-- Upgrade a cluster that skipped the last 18 release with no operator step. The candidate stops on it and tells the operator to start that release once, which the migration invariant in `AGENTS.md` forbids. Done when a cluster made by an older published 18 release, with compressed hypertables and Vault secrets, reaches 19 in one start.
 - Apply the candidate, then run the full gate on both architectures. pgvectorscale's x86 distance kernels compile only on AMD64, so an ARM64 pass proves nothing about them.
 - Run TimescaleDB's suite from its pinned source (`timescaledb-tests-release` and `timescaledb-tests-debug` in the candidate's flake) on both architectures. It leaves out upstream's TAP files, which need PostgreSQL's Perl test modules: add them.
 

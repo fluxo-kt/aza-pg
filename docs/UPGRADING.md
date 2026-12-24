@@ -30,7 +30,7 @@ docker compose pull postgres && docker compose up -d --no-deps postgres
 docker compose logs -f postgres   # [MAJOR-UPGRADE] and [AUTO-CONFIG] lines report each step
 ```
 
-The entrypoint looks for the previous cluster beside an empty target data directory. It obtains the pinned server layers and runs `pg_upgrade` before admitting clients.
+The entrypoint looks for the previous cluster beside an empty target data directory. It obtains the server of the last release of your current major, brings the cluster up to that release (whichever release of that major made it), then runs `pg_upgrade` before admitting clients. To roll back, start that release, which the log names: an older one no longer fits the cluster.
 
 - Check the logged transfer mode. The script prefers `--clone` on filesystems supporting reflinks, then `--link` on the same filesystem, otherwise `--copy`. Allow space for a full copy when needed.
 - Check carried files such as `pg_hba.conf`, `ALTER SYSTEM` settings, the pgsodium root key and TLS files. Verify external mounts separately.
@@ -38,6 +38,19 @@ The entrypoint looks for the previous cluster beside an empty target data direct
 - If startup fails, keep the logs and both directories. Follow [rollback procedures](#rollback-procedures) before starting either image.
 
 The container stops instead of upgrading, naming the reason, for a **replica** (upgrade the primary, then re-clone the replica from it) and on an image that does not carry the upgrade, for a cluster of a major other than the one the image upgrades from, and beside a cluster of a newer major (run the image that made it; this image only serves its own PGDATA beside one, as a rollback from that upgrade).
+
+#### PostgreSQL 18 to 19
+
+The upgrade stops, leaving the cluster on 18, when a role or database sets `standard_conforming_strings=off`. PostgreSQL 19 reads every string literal as standard, so SQL relying on backslash escapes changes meaning. Adapt it (`E'...'` literals), then `ALTER ROLE … RESET` or `ALTER DATABASE … RESET` the setting. `\drds` lists them. Do this on the 18 release the error names, then start the 19 image again.
+
+A function that sets `standard_conforming_strings=off` or `escape_string_warning` fails inside `pg_upgrade`, which rolls back. Find such functions in each database, then `ALTER FUNCTION … RESET` the setting:
+
+```sql
+SELECT oid::regprocedure, proconfig FROM pg_proc
+WHERE proconfig::text ~* 'escape_string_warning=|standard_conforming_strings=off';
+```
+
+`io_workers` and `escape_string_warning` set by `ALTER SYSTEM`, in `postgresql.conf`, or on a role or database are switched off for you. Remove `io_workers` from the container's own arguments: PostgreSQL 19 sizes that pool itself, between `io_min_workers` and `io_max_workers`.
 
 ### Logical migration
 

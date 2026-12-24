@@ -224,7 +224,11 @@ test("the previous release's cluster is upgraded at start, refused where it must
   const standby = await stopped(await start(upgradeImage));
   expect(standby.code).toBe(1);
   expect(standby.log).toContain("a standby is not upgraded");
-  await onVolume(`rm ${oldData}/standby.signal`);
+  await onVolume(`rm ${oldData}/standby.signal && touch ${oldData}/recovery.signal`);
+  const restoring = await stopped(await start(upgradeImage));
+  expect(restoring.code).toBe(1);
+  expect(restoring.log).toContain("its restore is not finished");
+  await onVolume(`rm ${oldData}/recovery.signal`);
 
   // Offline: the stop must come before anything touches the data and print the command that fills the old server from
   // the previous image; running exactly that command (volume substituted) must make every later start work offline.

@@ -598,8 +598,10 @@ calculate_maintenance_work_mem() {
 }
 
 # pg_stat_monitor claims all of pgsm_max from the container at start, used or not. Its default of 256 MB is half of a
-# 512 MB container. 10 MB, the least it accepts, keeps about 3200 distinct queries over its ten one-minute buckets; when
-# it is full, queries still run and only new statistics are dropped, with a warning.
+# 512 MB container. 10 MB, the least it accepts, holds 3224 entries shared by its ten one-minute buckets, and a query
+# takes one entry in every minute it runs: a steady load fits about 320 different queries a minute. When it is full, new
+# entries are dropped until a bucket expires, clients see a warning, and each unrecorded query pays for the failed insert.
+# 1% of RAM accepts that on servers with an unusually wide query mix, because a larger share costs all others connections.
 calculate_statement_stats() {
     local value=$(( TOTAL_RAM_MB / 100 ))
     [ "$value" -lt 10 ] && value=10

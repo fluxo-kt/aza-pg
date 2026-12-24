@@ -116,7 +116,7 @@ Detects RAM (`POSTGRES_MEMORY` → cgroup v2 limit → /proc/meminfo) and CPU at
 - `shared_buffers`: 25% of RAM up to 8 GB, 20% up to 32 GB, 15% above; at most 32 GB.
 - `work_mem`: at least 1 MB. Capped at 32 MB for `web` and `oltp`; for `mixed` and `dw` at 32 MB below 2 GB of RAM, 64 MB from 2 GB, 128 MB from 8 GB and 256 MB from 32 GB.
 - `maintenance_work_mem`: RAM/16 (`dw`: RAM/8), between 32 MB and 2 GB.
-- `pg_stat_monitor.pgsm_max`: 1% of RAM, between 10 MB and 256 MB. The server claims it whole at start. 10 MB keeps about 3,200 distinct queries; beyond that new statistics are dropped with a warning, and queries still run.
+- `pg_stat_monitor.pgsm_max`: 1% of RAM, between 10 MB and 256 MB. The server claims it whole at start. Each 10 MB holds about 320 different queries a minute: its 3,200 entries cover ten one-minute buckets, and a query uses one in every minute it runs (one per user, database, application name and client address). When it is full, new queries go unrecorded until a bucket expires, clients see a warning, and very fast queries can run slower. Raise it if the log says `Hash table is out of memory`.
 - `effective_cache_size`: 70% of RAM left after `shared_buffers` and the larger of 20% of RAM or 512 MB; at least 2 × `shared_buffers`.
 
 For example, with 2 CPUs the default `mixed` workload gets `max_connections` 36 at a 1 GB limit and 81 at 2 GB, both with `work_mem` about 1 MB, and 84 with 2.4 MB at 3 GB. An operator's `max_connections` or `work_mem` (`-c` or `ALTER SYSTEM`) is used as given and the other is fitted around it; the startup log warns when the two cannot fit the budget.

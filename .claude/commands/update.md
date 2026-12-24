@@ -574,7 +574,9 @@ or point its service at our image: the image carries only what its own PostgreSQ
    An unreleased build qualifies only when its compare range against the release changes nothing but dependencies,
    toolchain and CI (read the range's files). Pin it as `<branch>@<digest>` and set `branch` and `base` on its
    `IMAGE_SOURCES` entry in `check-updates.ts`, or the checker cannot see the next release.
-3. None clean: list the findings (scan output) in the round's report and wait for upstream's fix; open no upstream
+   Read each finding's description before switching: a flaw in a program the companion never runs (BusyBox `wget` in
+   PgBouncer's image) does not justify a switch that changes the user id or file paths operators rely on.
+3. No worthwhile switch: list the findings (scan output) in the round's report and wait for upstream's fix; open no upstream
    issue or request unless Art asks (AGENTS.md "CVE effort follows what we release").
 
 ```bash

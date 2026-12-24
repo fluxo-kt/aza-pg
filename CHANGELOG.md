@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **rum 1.3.15 → 1.3.15 plus upstream fixes** (commit [`c341a57a`](https://github.com/postgrespro/rum/compare/1.3.15...c341a57a188fc2d6a6c44c55fc03fd0f3e43373b)): queries on an index created with `order_by_attach` could silently miss matching rows when they also filter on another indexed column. Existing indexes need no rebuild. Upstream also fixed a crash when a scan runs beside a concurrent `VACUUM`. The extension version stays 1.3.
+
 ## [v18.7-202612211729] - 2026-12-21
 
 ### Added

@@ -611,11 +611,15 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     category: "search",
     description: "RUM GiST access method for ranked full-text search.",
     source: {
-      type: "git",
+      // Untagged fixes after 1.3.15: wrong rows from an index with order_by_attach, a read of uninitialized memory beside
+      // a concurrent VACUUM, a possible server crash on a tuple version mismatch. PostgreSQL 19 support is here too.
+      type: "git-ref",
       repository: "https://github.com/postgrespro/rum.git",
-      tag: "1.3.15",
+      ref: "c341a57a188fc2d6a6c44c55fc03fd0f3e43373b",
     },
-    build: { type: "pgxs" },
+    // This commit calls its SQL 1.4, unreleased, which only adds page-inspection functions. Databases store that number
+    // and the released 1.4 may differ under it, so the patch keeps the released SQL 1.3. Drop it once 1.4 is tagged.
+    build: { type: "pgxs", patches: ["rum-sql-1.3.patch"] },
     runtime: {
       sharedPreload: false,
       defaultEnable: false,

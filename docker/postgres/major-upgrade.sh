@@ -141,7 +141,8 @@ trap restore_old ERR
 template1_closed=$(echo "SELECT datallowconn FROM pg_database WHERE datname = 'template1'" |
   "$old_bin/postgres" --single -D "$old_data" -j postgres | grep 'datallowconn = "f"' >/dev/null && echo yes || echo no)
 [ "$template1_closed" = no ] || set_template1_connections "$old_bin" "$old_data" true
-initdb -D "$new_data" -U "$superuser" "$checksums" >/dev/null
+# --no-sync: pg_upgrade flushes the whole directory at its end, and until then the pending marker keeps it from being served.
+initdb --no-sync -D "$new_data" -U "$superuser" "$checksums" >/dev/null
 # pg_upgrade moves relation data only. Everything else at OLD_PGDATA's top level is the operator's state and travels:
 # configuration (pg_hba.conf's scram rules, ALTER SYSTEM's postgresql.auto.conf), pgsodium's root key (a new one
 # would leave every encrypted value unreadable), the migration marker, TLS files. Copied before pg_upgrade starts the

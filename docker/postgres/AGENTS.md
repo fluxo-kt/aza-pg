@@ -2,7 +2,9 @@
 
 Rules for the shell that runs inside the image. Root `AGENTS.md` applies too; the entrypoint is generated from its `.template` (`bun run generate`), so edit the template.
 
-Before changing generated settings, apply [major compatibility](../../docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility). A helper can compute the expected value for a setting the server removed.
+Before changing generated settings, apply [major compatibility](../../docs/VERSION-MANAGEMENT.md#major-postgresql-compatibility). A helper can compute the expected value for a setting the server removed. When a new major removes or replaces a setting we generate, write down what our value protected, set the replacement to protect the same thing, and move its test expectation to the replacement. Never delete the expectation: that hides the lost protection, and the server falls back to a default nobody sized for small containers.
+
+**Count memory as the container charges it.** Before adding or updating a preloaded library, or changing the memory budget, compare `shmem` and `anon` in an idle 512 MB container's `memory.stat` with what the budget assumes. A library can claim its whole limit at start, and a load test that still passes near the limit does not show it.
 
 Keep [WAL storage defaults](../../docs/ENVIRONMENT-VARIABLES.md#postgresql-auto-configuration) independent of device speed and below operator configuration. Check the running server with and without overrides. A filesystem name cannot predict workload latency.
 

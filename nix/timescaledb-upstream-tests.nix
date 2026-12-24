@@ -11,7 +11,6 @@ let
     hardeningDisable = (o.hardeningDisable or [ ]) ++ [ "fortify" "fortify3" ];
   });
   server = postgresql.withPackages (_: [ postgresql.jit subject ]);
-  real = "${lib.getDev postgresql}/bin/pg_config";
   # The suite starts the server pg_config names; point it at the one that has the extension installed.
   pgConfig = pkgs.writeShellScript "pg_config" ''
     case "$1" in
@@ -25,6 +24,8 @@ let
   # The Perl tests (replication, crash logging) need modules PostgreSQL installs only when built with --enable-tap-tests;
   # upstream runs them from a source tree too.
   postgresqlSource = postgresql.src;
+  # Upstream CI's own list of tests it ignores as flaky (.github/gh_matrix_builder.py, default_ignored_tests).
+  ignored = "bgw_db_scheduler bgw_db_scheduler_fixed bgw_job_stat_history bgw_launcher telemetry net";
 in
 subject.overrideAttrs (o: {
   # pname stays "timescaledb": flake.nix allows its unfree licence by name.
@@ -58,8 +59,7 @@ subject.overrideAttrs (o: {
     export LOCALE_ARCHIVE=${pkgs.glibcLocales}/lib/locale/locale-archive LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
     # pg_regress otherwise starts the server it was compiled with, which has no extension installed.
     export PG_REGRESS_OPTS="--bindir=${server}/bin"
-    # Upstream CI's own list of tests it ignores as flaky (.github/gh_matrix_builder.py, default_ignored_tests).
-    make -k installcheck IGNORES="bgw_db_scheduler bgw_db_scheduler_fixed bgw_job_stat_history bgw_launcher telemetry net" > suite.log 2>&1 && echo 0 > rc || echo $? > rc
+    make -k installcheck IGNORES="${ignored}" > suite.log 2>&1 && echo 0 > rc || echo $? > rc
     # Some tests race with their own background workers or a server restart on a busy host. Repeat only what failed, once
     # and alone: failing again is a real failure. Upstream's rerun target covers no Perl tests, so those run whole again.
     if [ "$(cat rc)" != 0 ]; then
@@ -68,7 +68,7 @@ subject.overrideAttrs (o: {
       if grep -q '^Result: FAIL' suite.log; then again="$again provecheck provecheck-t"; fi
       echo "failed at first:"; grep -E '^not ok|Wstat' suite.log || true
       grep -E -B25 '^Test Summary Report' suite.log || true
-      if [ -n "$again" ] && make -k $again IGNORES="bgw_db_scheduler bgw_db_scheduler_fixed bgw_job_stat_history bgw_launcher telemetry net" > rerun.log 2>&1 &&
+      if [ -n "$again" ] && make -k $again IGNORES="${ignored}" > rerun.log 2>&1 &&
         grep -qE '^ok |^Result: PASS' rerun.log; then echo 0 > rc; fi
       echo "rerun alone:"; grep -E '^(ok|not ok|Result)|Wstat' rerun.log || true
     fi

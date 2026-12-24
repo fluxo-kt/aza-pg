@@ -49,7 +49,6 @@ const shipped = [
   fn("calculate_work_mem"),
   fn("calculate_wal_buffers"),
   fn("calculate_io_workers"),
-  fn("calculate_statement_stats"),
   fn("conf_line"),
 ].join("\n");
 
@@ -161,16 +160,6 @@ describe("io_workers: CPU/4, at least 1", () => {
     [256, "32"],
   ])("%d cores → %s", (cores, expected) => {
     expect(value("calculate_io_workers", { CPU_CORES: String(cores) })).toBe(expected);
-  });
-});
-
-describe("pg_stat_monitor.pgsm_max: 1% of RAM, 10 MB to 256 MB", () => {
-  test.each([
-    [512, "10"],
-    [2048, "20"],
-    [65536, "256"],
-  ])("%d MB RAM → %s MB", (ram, expected) => {
-    expect(value("calculate_statement_stats", { TOTAL_RAM_MB: String(ram) })).toBe(expected);
   });
 });
 

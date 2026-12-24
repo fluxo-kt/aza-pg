@@ -1,6 +1,6 @@
 # aza-pg
 
-PostgreSQL 18 with auto-configuration, comprehensive extensions, and deployment stacks. Single Docker image adapts to its memory and CPU limits (512 MB minimum). Docker Compose only.
+PostgreSQL 19 with auto-configuration, comprehensive extensions, and deployment stacks. Single Docker image adapts to its memory and CPU limits (512 MB minimum). Docker Compose only.
 
 > **Open Source Notice:** This is MIT licensed open source software provided AS IS with NO WARRANTY, NO SUPPORT, and NO LIABILITY. Docker images are published for convenience but come with NO GUARANTEES of functionality, security, or maintenance. Use at your own risk.
 
@@ -14,7 +14,7 @@ PostgreSQL 18 with auto-configuration, comprehensive extensions, and deployment 
 
 **Limitations:**
 
-- PostgreSQL 18 only (no multi-version support)
+- PostgreSQL 19 only (no multi-version support)
 - Docker Compose only (no Kubernetes)
 - Auto-config sizes from `POSTGRES_MEMORY` or the cgroup v2 limit; without either it falls back to the host's RAM and warns
 - Connection limits: 60 (≤2GB), 84 (2-4GB), 102 (4-8GB), 120 (≥8GB) with `mixed` workload default
@@ -81,7 +81,7 @@ amd64 + arm64. Multi-stage build: extensions compile in builder stages, and the 
 ```bash
 docker network create monitoring  # primary and replica stacks attach exporters to this external network
 bun run build
-docker run --rm aza-pg:pg18 psql --version
+docker run --rm aza-pg:pg19 psql --version
 ```
 
 ### Deploy
@@ -156,7 +156,7 @@ scrape_configs:
 ## Build & Test
 
 ```bash
-bun run build                                       # Build the image (aza-pg:pg18)
+bun run build                                       # Build the image (aza-pg:pg19)
 bun run test:all                                    # Full suite
 bun run validate                                    # Validation only (fast)
 ```
@@ -225,7 +225,7 @@ aza-pg works with [Coolify](https://coolify.io) with one critical configuration 
 
 ### Quick Setup
 
-1. Create PostgreSQL resource with image: `ghcr.io/fluxo-kt/aza-pg:18`
+1. Create PostgreSQL resource with image: `ghcr.io/fluxo-kt/aza-pg:19`
 2. **Change volume mount** from `/var/lib/postgresql/data` to `/var/lib/postgresql`
 3. Set `POSTGRES_PASSWORD` environment variable
 4. (Optional) Set `POSTGRES_BIND_IP=0.0.0.0` for network access
@@ -235,7 +235,7 @@ See [docs/COOLIFY.md](docs/COOLIFY.md) for complete setup guide, SSL configurati
 
 ### Why the Different Mount Path?
 
-PostgreSQL 18+ uses a new data directory structure (`/var/lib/postgresql/18/docker`) to support `pg_upgrade` for major version migrations. Mount the parent directory to let PostgreSQL manage its subdirectory structure.
+PostgreSQL 18+ uses a new data directory structure (`/var/lib/postgresql/19/docker`) to support `pg_upgrade` for major version migrations. Mount the parent directory to let PostgreSQL manage its subdirectory structure.
 
 Use storage that supports `flock` on directories. If another container on this host holds the lock, startup waits for it to stop. If locking fails, startup stops before initialization. For a custom cluster path, set `PGDATA` or pass `-D` and keep any `data_directory` setting pointed at the same directory. Use `--config-file` to store configuration elsewhere.
 

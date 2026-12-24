@@ -234,7 +234,7 @@ NEW_PRIMARY_IP="10.0.0.3"  # Update to new primary's private IP
 docker run --rm \
     -v aza-pg-stack_postgres_data:/var/lib/postgresql \
     -e PGHOST="$NEW_PRIMARY_IP" -e PGUSER=replicator -e PGPASSWORD='REPL_PASSWORD' \
-    ghcr.io/fluxo-kt/aza-pg:18 \
+    ghcr.io/fluxo-kt/aza-pg:19 \
     bash -c 'pg_basebackup -D "$PGDATA" -R -v -P'
 
 # 6. Start services
@@ -782,7 +782,7 @@ docker exec postgres psql -U postgres -c "SELECT version();"
 **Coolify Method:**
 
 - Verify the [configured recovery path](#backup-verification) and rollback before replacing the image.
-- Update image: Go to Service → Configuration → keep `ghcr.io/fluxo-kt/aza-pg:18`, or set the new tag or digest if you pin one
+- Update image: Go to Service → Configuration → keep `ghcr.io/fluxo-kt/aza-pg:19`, or set the new tag or digest if you pin one
 - Restart: Click Restart button (Coolify will pull new image)
 - Verify: Go to Terminal tab → `psql -U postgres -c "SELECT version();"`
 - Monitor: Check Logs tab and Status indicator over 24h

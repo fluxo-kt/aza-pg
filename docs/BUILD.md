@@ -9,8 +9,8 @@ Complete guide to building aza-pg PostgreSQL images locally and in CI/CD.
 bun run build
 
 # Verify build
-docker run --rm aza-pg:pg18 psql --version
-docker run --rm aza-pg:pg18 postgres --version
+docker run --rm aza-pg:pg19 psql --version
+docker run --rm aza-pg:pg19 postgres --version
 ```
 
 ## Build Methods
@@ -70,7 +70,7 @@ Because `workflow_run` uses workflow definitions from the default branch, releas
 **Convenience Tags:**
 
 - `18.0-single-node`
-- `18-single-node`
+- `19-single-node`
 - `18.0`
 - `18`
 
@@ -233,14 +233,14 @@ Verify annotations are present in the image index:
 
 ```bash
 # View manifest in raw format
-docker buildx imagetools inspect ghcr.io/fluxo-kt/aza-pg:18-single-node --raw | jq '.annotations'
+docker buildx imagetools inspect ghcr.io/fluxo-kt/aza-pg:19-single-node --raw | jq '.annotations'
 
 # Check specific annotation
-docker buildx imagetools inspect ghcr.io/fluxo-kt/aza-pg:18-single-node --raw | \
+docker buildx imagetools inspect ghcr.io/fluxo-kt/aza-pg:19-single-node --raw | \
   jq -r '.annotations."org.opencontainers.image.description"'
 
 # Verify multi-arch structure
-docker buildx imagetools inspect ghcr.io/fluxo-kt/aza-pg:18-single-node --raw | \
+docker buildx imagetools inspect ghcr.io/fluxo-kt/aza-pg:19-single-node --raw | \
   jq -r '.manifests[] | "\(.platform.os)/\(.platform.architecture)"'
 ```
 

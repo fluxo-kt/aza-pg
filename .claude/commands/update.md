@@ -656,7 +656,7 @@ bun run build   # flake.nix refuses a pgVersion that differs from nixpkgs' serve
 ```
 
 After `bun run build` and before the Phase 10 suites, record the candidate's ID with
-`docker image inspect aza-pg:pg18 --format '{{.Id}}'` and run `bun run security:scan HEAD aza-pg:pg18`:
+`docker image inspect aza-pg:pg19 --format '{{.Id}}'` and run `bun run security:scan HEAD aza-pg:pg19`:
 vulnix on HEAD's closure, Trivy on the local image (Rust crates, bundled JS). Without the image argument Trivy scans
 the last release, not HEAD.
 Read every surface's verdict. Repair and retry a `SCAN FAILED` result before deciding exposure.
@@ -670,8 +670,8 @@ pin only `deployments/` uses, and the last release's package list for the librar
 
 ```bash
 # Last release vs local build: every store name whose version moved (glibc, OpenSSL, libraries) needs CHANGELOG wording
-for i in ghcr.io/fluxo-kt/aza-pg:18 aza-pg:pg18; do docker run --rm --entrypoint sh "$i" -c 'ls /nix/store' | sed 's/^[a-z0-9]\{32\}-//' | sort > "$t/$(echo "$i" | tr /: __)"; done
-diff "$t/ghcr.io_fluxo-kt_aza-pg_18" "$t/aza-pg_pg18"   # $t from mktemp -d
+for i in ghcr.io/fluxo-kt/aza-pg:19 aza-pg:pg19; do docker run --rm --entrypoint sh "$i" -c 'ls /nix/store' | sed 's/^[a-z0-9]\{32\}-//' | sort > "$t/$(echo "$i" | tr /: __)"; done
+diff "$t/ghcr.io_fluxo-kt_aza-pg_19" "$t/aza-pg_pg19"   # $t from mktemp -d
 ```
 
 When PostgreSQL, nixpkgs or any extension moved, run `bun scripts/test/test-memory-fit.ts --all` after
@@ -740,7 +740,7 @@ Check the Docker image ID against the ID recorded at the scan before and after t
 since the scan, rebuild and rescan first. The suite runner also checks local image inputs before it starts.
 
 ```bash
-bun run validate:all && bun scripts/test-all.ts --image aza-pg:pg18
+bun run validate:all && bun scripts/test-all.ts --image aza-pg:pg19
 ```
 
 Fix failures, commit the fix, and rerun Phase 10 until it passes with zero failures on the committed code.

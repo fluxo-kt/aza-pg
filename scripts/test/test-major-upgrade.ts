@@ -180,6 +180,8 @@ test("the previous release's cluster is upgraded at start, refused where it must
     // Operator state outside relation data, each lost by a bare pg_upgrade: ALTER SYSTEM's file, and pgsodium's root key.
     "ALTER SYSTEM SET log_min_duration_statement = 4321",
     "ALTER SYSTEM SET archive_mode = on",
+    "ALTER SYSTEM SET io_workers = 5",
+    "ALTER ROLE postgres SET escape_string_warning = off",
     "ALTER SYSTEM SET archive_command = 'pgbackrest archive-push %p'",
     `SELECT vault.create_secret('${SECRET}')`,
   ]);
@@ -330,6 +332,9 @@ SH
     SECRET
   );
   expect(await sqlOk(upgraded, "SHOW log_min_duration_statement")).toBe("4321ms");
+  expect((await $`docker logs ${upgraded}`.quiet()).stderr.toString()).toContain(
+    "io_workers no longer exists"
+  );
   expect(await tcpLogin(upgraded, "upgrade-test")).toBe("");
   expect(await tcpLogin(upgraded, "wrong-password")).toContain("password authentication failed");
   // check switches WAL and waits for the archive: the stanza was upgraded and archive_command works on the new major.

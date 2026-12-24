@@ -1,6 +1,6 @@
 # aza-pg Production Deployment Guide
 
-Complete step-by-step guide for deploying aza-pg PostgreSQL 18 on Coolify-managed Hetzner servers.
+Complete step-by-step guide for deploying aza-pg PostgreSQL 19 on Coolify-managed Hetzner servers.
 
 ## Quick Start (Phase 1: Single VPS)
 
@@ -216,7 +216,7 @@ docker network inspect aza-pg-network
 
 ### Step 4 (Optional): Build Your Own aza-pg Image
 
-Skip this step to run the published `ghcr.io/fluxo-kt/aza-pg:18` (the compose default). Build your own only to change the image, then point `POSTGRES_IMAGE` at your pushed tag.
+Skip this step to run the published `ghcr.io/fluxo-kt/aza-pg:19` (the compose default). Build your own only to change the image, then point `POSTGRES_IMAGE` at your pushed tag.
 
 **4.1 Clone repository locally (on your machine)**
 
@@ -244,9 +244,9 @@ docker images | grep aza-pg
 # Login to GHCR
 echo $GITHUB_TOKEN | docker login ghcr.io -u USERNAME --password-stdin
 
-# Tag and push (bun run build produces aza-pg:pg18)
-TAG=ghcr.io/USERNAME/aza-pg:18-$(date +%Y%m%d%H%M%S)
-docker tag aza-pg:pg18 "$TAG"
+# Tag and push (bun run build produces aza-pg:pg19)
+TAG=ghcr.io/USERNAME/aza-pg:19-$(date +%Y%m%d%H%M%S)
+docker tag aza-pg:pg19 "$TAG"
 docker push "$TAG"
 
 # Then set POSTGRES_IMAGE=$TAG in the stack's .env
@@ -828,7 +828,7 @@ Run on the replica host via SSH:
 docker run --rm \
   -v aza-pg-stack_postgres_data:/var/lib/postgresql \
   -e PGHOST=10.0.0.2 -e PGUSER=replicator -e PGPASSWORD='SECURE_REPLICATION_PASSWORD' \
-  ghcr.io/fluxo-kt/aza-pg:18 \
+  ghcr.io/fluxo-kt/aza-pg:19 \
   bash -c 'pg_basebackup -D "$PGDATA" -R -v -P'
 ```
 

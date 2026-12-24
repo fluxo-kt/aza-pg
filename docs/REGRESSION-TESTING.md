@@ -33,7 +33,7 @@ Each suite takes `--mode=production|regression`; see [Test Mode Selection](#test
 
 Tests exact release image behavior: the container starts with the image's default preload list.
 
-- Image: `aza-pg:pg18` by default (`DEFAULT_TEST_IMAGE` in `scripts/test/image-resolver.ts`); pass another as the first argument
+- Image: `aza-pg:pg19` by default (`DEFAULT_TEST_IMAGE` in `scripts/test/image-resolver.ts`); pass another as the first argument
 
 **Use cases:**
 

@@ -8,12 +8,6 @@ Known defects and missing work, most severe first. Each entry says why it matter
 
 - [ ] **Bound the `/nix/var/nix/builds` tmpfs in `scripts/nix/nix.ts`'s Mac container.** It has no `size=` and the container no `--memory`, so one build may hold half the Docker VM's memory (16 GB of OrbStack's 32 GB on the owner's Mac) in RAM, on a Mac whose memory pressure caused a watchdog panic on 2026-12-02. tmpfs pages are charged to the container's cgroup (1 GB written raised `memory.current` by 1 GB of `shmem`, measured in a `nixos/nix` 2.35 container, 2026-12-02), so a `size=` alone, set without `--memory`, bounds RAM, while a `--memory` cap below the largest build plus its compilers would OOM-kill the build instead of failing with ENOSPC; a cap must be compilers plus the tmpfs size. CI is unaffected (native Nix).
 
-### PostgreSQL 19 compatibility
-
-Keep 18 supported. Move the manifest to 19 as the [PostgreSQL 19 compatibility section](docs/VERSION-MANAGEMENT.md#postgresql-19-compatibility) prescribes; its choices are settled. The change is saved on the maintainer's machine as `.git/pg19-candidate.patch`, made against the commit that last changed this entry.
-
-- Apply the candidate, regenerate, and run the full gate on both architectures. pgvectorscale's x86 distance kernels run only on AMD64, so an ARM64 pass proves nothing about them.
-
 ## Medium
 
 ### Investigate a repeat PgBouncer failure before retrying

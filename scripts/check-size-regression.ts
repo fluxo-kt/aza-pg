@@ -13,7 +13,7 @@
  *   bun scripts/check-size-regression.ts --baseline-only    # Show baselines without checking
  *
  * Environment:
- *   POSTGRES_IMAGE=<image>   # Local tag, digest or ID (default: aza-pg:pg18)
+ *   POSTGRES_IMAGE=<image>   # Local tag, digest or ID (default: aza-pg:pg19)
  *   REQUIRE_DOCKER=true      # Fail if Docker/image unavailable (for CI/publish)
  */
 
@@ -268,7 +268,7 @@ async function main() {
   const enabledExtensions = manifest.entries.filter((e) => e.enabled !== false);
 
   // Determine which image to check
-  const imageName = Bun.env.POSTGRES_IMAGE || "aza-pg:pg18";
+  const imageName = Bun.env.POSTGRES_IMAGE || "aza-pg:pg19";
   info(`Checking image: ${imageName}`);
 
   if (!(await hasLocalImage(imageName))) {

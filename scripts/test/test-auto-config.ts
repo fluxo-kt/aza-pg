@@ -144,7 +144,8 @@ const ROWS: Row[] = [
       max_parallel_workers: "2",
       max_parallel_workers_per_gather: "1",
       max_parallel_maintenance_workers: "1",
-      io_workers: "1",
+      io_min_workers: "1",
+      io_max_workers: "1",
     },
   },
   {
@@ -223,7 +224,6 @@ const ROWS: Row[] = [
       max_parallel_workers: "1",
       max_parallel_workers_per_gather: "1",
       max_parallel_maintenance_workers: "1",
-      io_workers: "1",
     },
   },
   {
@@ -250,7 +250,7 @@ const ROWS: Row[] = [
       max_parallel_workers: "14",
       max_parallel_workers_per_gather: "7",
       max_parallel_maintenance_workers: "4",
-      io_workers: "3",
+      io_max_workers: "3",
     },
   },
   {

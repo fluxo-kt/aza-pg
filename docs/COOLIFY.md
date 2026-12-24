@@ -1,11 +1,11 @@
 # Coolify Deployment Guide
 
-Deploy aza-pg PostgreSQL 18 on [Coolify](https://coolify.io) with auto-configuration and comprehensive extensions.
+Deploy aza-pg PostgreSQL 19 on [Coolify](https://coolify.io) with auto-configuration and comprehensive extensions.
 
 ## Quick Start
 
 1. **Create PostgreSQL resource** in Coolify (Databases → PostgreSQL)
-2. **Set image**: `ghcr.io/fluxo-kt/aza-pg:18`
+2. **Set image**: `ghcr.io/fluxo-kt/aza-pg:19`
 3. **CRITICAL**: Change volume mount path (see [Storage Configuration](#storage-configuration))
 4. **Set environment variables** (at minimum: `POSTGRES_PASSWORD`)
 5. **Start container**
@@ -26,7 +26,7 @@ In Coolify's **Persistent Storage** settings:
 
 ### Why This Matters
 
-PostgreSQL 18 changed its data directory structure to support `pg_upgrade --link` for major version migrations without mount boundary issues. The actual data directory is now `/var/lib/postgresql/18/docker`.
+PostgreSQL 18 changed its data directory structure to support `pg_upgrade --link` for major version migrations without mount boundary issues. The actual data directory is now `/var/lib/postgresql/19/docker`.
 
 If you use the legacy `/var/lib/postgresql/data` mount path, you'll see this error:
 

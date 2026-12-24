@@ -226,7 +226,7 @@ The Trivy gate blocks fixable HIGH and CRITICAL vulnerabilities, HIGH and CRITIC
 
 Publish uses `bun scripts/security/trivy.ts <image> --publish-sarif <file>` to derive the blocking verdict and the Security tab report from one scan. The report includes fixable vulnerabilities and secrets at all severities.
 
-Use `bun run security:scan [REF]` to scan the released image and pinned tools against current feeds. It defaults to `origin/release`. For a local candidate, build it and pass `bun run security:scan HEAD aza-pg:pg18`. Repair scan failures before interpreting exposure. Keep static ignores out of the Trivy scan because they can hide later fixable regressions.
+Use `bun run security:scan [REF]` to scan the released image and pinned tools against current feeds. It defaults to `origin/release`. For a local candidate, build it and pass `bun run security:scan HEAD aza-pg:pg19`. Repair scan failures before interpreting exposure. Keep static ignores out of the Trivy scan because they can hide later fixable regressions.
 
 ---
 
@@ -286,7 +286,7 @@ These choices are **LOCKED** and must not be changed without explicit approval:
 - ✅ bun lint for linting, type-aware (not ESLint); bun fmt for formatting
 - ✅ ArkType for validation (not Zod)
 - ✅ bun-git-hooks (not Husky)
-- ✅ PostgreSQL 18
+- ✅ PostgreSQL 19
 - ✅ TypeScript strict mode
 
 ---
@@ -409,7 +409,7 @@ Comprehensive list of all tools used in this project with links to their documen
 | -------------------------------------------------- | ------------------------------------------------ | -------------------------------------------- | ------------------------------------------------ |
 | [Docker Compose](https://docs.docker.com/compose/) | [GitHub](https://github.com/docker/compose)      | [Docs](https://docs.docker.com/compose/)     | Multi-container Docker application orchestration |
 | [Nix](https://nixos.org)                           | [GitHub](https://github.com/NixOS/nix)           | [Docs](https://nix.dev)                      | Builds the image (`flake.nix`)                   |
-| [PostgreSQL](https://www.postgresql.org)           | [GitHub](https://github.com/postgres/postgres)   | [Docs](https://www.postgresql.org/docs/18/)  | PostgreSQL 18 database (nixpkgs build)           |
+| [PostgreSQL](https://www.postgresql.org)           | [GitHub](https://github.com/postgres/postgres)   | [Docs](https://www.postgresql.org/docs/19/)  | PostgreSQL 19 database (nixpkgs build)           |
 | [PgBouncer](https://www.pgbouncer.org)             | [GitHub](https://github.com/pgbouncer/pgbouncer) | [Docs](https://www.pgbouncer.org/usage.html) | Lightweight PostgreSQL connection pooler         |
 
 ### Build Tools

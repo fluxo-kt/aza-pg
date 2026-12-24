@@ -260,10 +260,10 @@ The extension catalogue is the generated table in [EXTENSIONS.md](EXTENSIONS.md)
 When the local default image does not ship the major-upgrade machinery, the runner rebuilds a missing or stale migration image before starting suites that need it. A custom image selected with `--image` must provide its matching variant under the same tag with `-major-upgrade` appended.
 
 ```bash
-bun run test                                  # every routine group against the local build (aza-pg:pg18)
+bun run test                                  # every routine group against the local build (aza-pg:pg19)
 bun run test:all                              # build + validate:all + every routine group
 bun scripts/test-all.ts --group stacks        # one group; comma-separate several
-bun scripts/test-all.ts --image ghcr.io/fluxo-kt/aza-pg:18
+bun scripts/test-all.ts --image ghcr.io/fluxo-kt/aza-pg:19
 bun scripts/test-all.ts --shuffle             # random order; prints the seed, replay with --shuffle=<seed>
 bun scripts/test-all.ts scripts/test/test-pgflow.ts   # one suite (bun:test suites need this runner)
 ```

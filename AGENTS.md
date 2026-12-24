@@ -1,6 +1,6 @@
 # aza-pg agent guide
 
-**PG 18 container**: Auto-tuned config, comprehensive extensions, SHA-pinned dependencies, Bun/TS-first tooling, Compose-only deployment, digest-based releases.
+**PG 19 container**: Auto-tuned config, comprehensive extensions, SHA-pinned dependencies, Bun/TS-first tooling, Compose-only deployment, digest-based releases.
 
 **Before edits, retries or tuning**, identify the operator outcome, data at risk and what would disprove success. Correct missing or misleading instructions in the nearest auto-loaded guide and the durable contract first, then reorder dependent work in the procedure, then change code. Remove superseded directions from every entry point. Keep open tasks in the roadmap and lasting constraints at the decision they govern.
 

@@ -1,7 +1,7 @@
 {
   "name": "aza-pg",
   "version": "1.0.0",
-  "description": "Production-Ready PostgreSQL 18 Infrastructure Stack with extensions and tools",
+  "description": "Production-Ready PostgreSQL 19 Infrastructure Stack with extensions and tools",
   "type": "module",
   "trustedDependencies": [
     "squawk-cli"

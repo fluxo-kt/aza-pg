@@ -19,7 +19,7 @@
  *   SUITE      registered suite paths to run (default: all). The one way to run a single suite: suites differ in
  *              runner (`bun test` vs `bun`), and only this runner adds the timeout and the leftover sweep
  *   --group    default: every group
- *   --image    default: POSTGRES_IMAGE, else the local build (aza-pg:pg18)
+ *   --image    default: POSTGRES_IMAGE, else the local build (aza-pg:pg19)
  *   --shuffle  random suite order; prints the seed so a failing order can be replayed
  */
 

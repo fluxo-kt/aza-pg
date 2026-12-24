@@ -13,7 +13,7 @@
         "defaultEnable": true,
         "preloadOnly": true,
         "notes": [
-          "PostgreSQL 18 contrib module"
+          "PostgreSQL 19 contrib module"
         ]
       },
       "sourceUrl": "https://www.postgresql.org/docs/18/auto-explain.html",
@@ -31,7 +31,7 @@
         "sharedPreload": false,
         "defaultEnable": false,
         "notes": [
-          "PostgreSQL 18 contrib module"
+          "PostgreSQL 19 contrib module"
         ]
       },
       "sourceUrl": "https://www.postgresql.org/docs/18/btree-gin.html",
@@ -49,7 +49,7 @@
         "sharedPreload": false,
         "defaultEnable": false,
         "notes": [
-          "PostgreSQL 18 contrib module"
+          "PostgreSQL 19 contrib module"
         ]
       },
       "sourceUrl": "https://www.postgresql.org/docs/18/btree-gist.html",
@@ -229,9 +229,12 @@
       "build": {
         "type": "cargo-pgrx",
         "features": [
-          "pg18"
+          "pg19"
         ],
-        "noDefaultFeatures": true
+        "noDefaultFeatures": true,
+        "patches": [
+          "pg_jsonschema-pg19.patch"
+        ]
       },
       "runtime": {
         "sharedPreload": false,
@@ -320,7 +323,10 @@
       },
       "soFileName": "plan_filter.so",
       "build": {
-        "type": "pgxs"
+        "type": "pgxs",
+        "patches": [
+          "pg_plan_filter-pg19.patch"
+        ]
       },
       "runtime": {
         "sharedPreload": true,
@@ -429,7 +435,7 @@
         "sharedPreload": true,
         "defaultEnable": true,
         "notes": [
-          "PostgreSQL 18 contrib module"
+          "PostgreSQL 19 contrib module"
         ]
       },
       "sourceUrl": "https://www.postgresql.org/docs/18/pgstatstatements.html",
@@ -447,7 +453,7 @@
         "sharedPreload": false,
         "defaultEnable": true,
         "notes": [
-          "PostgreSQL 18 contrib module"
+          "PostgreSQL 19 contrib module"
         ]
       },
       "sourceUrl": "https://www.postgresql.org/docs/18/pgtrgm.html",
@@ -465,9 +471,9 @@
       "source": {
         "type": "git",
         "repository": "https://github.com/pgaudit/pgaudit.git",
-        "tag": "18.1",
+        "tag": "19.0",
         "pgMajorTags": true,
-        "commit": "91b7db030d44c1b5585f851de1923eeec1b2d625"
+        "commit": "ee057ae20ec67997746aa10771d696c6406d7270"
       },
       "build": {
         "type": "pgxs"
@@ -720,7 +726,7 @@
         "sharedPreload": false,
         "defaultEnable": true,
         "notes": [
-          "PostgreSQL 18 contrib module"
+          "PostgreSQL 19 contrib module"
         ]
       },
       "sourceUrl": "https://www.postgresql.org/docs/18/plpgsql.html",
@@ -896,7 +902,8 @@
         "pgMajors": [
           16,
           17,
-          18
+          18,
+          19
         ]
       },
       "kind": "extension",
@@ -910,7 +917,10 @@
         "commit": "f2bbceb0e54830c7927f1f904e95bb5c15200538"
       },
       "build": {
-        "type": "timescaledb"
+        "type": "timescaledb",
+        "patches": [
+          "timescaledb-pg19.patch"
+        ]
       },
       "runtime": {
         "sharedPreload": true,
@@ -990,7 +1000,13 @@
     {
       "name": "vectorscale",
       "nix": {
-        "package": "pgvectorscale"
+        "package": "pgvectorscale",
+        "pgMajors": [
+          16,
+          17,
+          18,
+          19
+        ]
       },
       "displayName": "pgvectorscale",
       "kind": "extension",
@@ -1007,11 +1023,12 @@
         "type": "cargo-pgrx",
         "subdir": "pgvectorscale",
         "features": [
-          "pg18",
+          "pg19",
           "build_parallel"
         ],
         "noDefaultFeatures": true,
         "patches": [
+          "vectorscale-pg19.patch",
           "vectorscale-runtime-dispatch.patch",
           "vectorscale-cargo-lock.patch"
         ]
@@ -1102,10 +1119,10 @@
     }
   ],
   "metadata": {
-    "pgVersion": "18.7",
+    "pgVersion": "19.0",
     "bunImage": "oven/bun:1.5.0-distroless@sha256:68cb4fac8a13b70a8f4921ef471fef7978959debf5b7381210665a873b354df2",
-    "shipMajorUpgrade": false,
-    "previousImage": "ghcr.io/fluxo-kt/aza-pg:18.7-202612122123-single-node@sha256:99042d031fe05801bdc0ac2f02852b0285e86cf9e13fe3a41c71eb8abd51cf20",
+    "shipMajorUpgrade": true,
+    "previousImage": "ghcr.io/fluxo-kt/aza-pg:18.7-202612242154-single-node@sha256:4353902399ea7ba5bd9133c14900dad580c3fde9d5df4d14e7825aba6d95d002",
     "locales": [
       "en_US",
       "en_GB",

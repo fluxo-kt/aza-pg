@@ -109,7 +109,7 @@ Each `*_MEMORY_LIMIT` has a matching `*_MEMORY_RESERVATION`.
 
 | Variable                   | Default                                       | Description                                   |
 | -------------------------- | --------------------------------------------- | --------------------------------------------- |
-| `POSTGRES_IMAGE`           | `ghcr.io/fluxo-kt/aza-pg:18`                  | PostgreSQL image (use versioned tag for prod) |
+| `POSTGRES_IMAGE`           | `ghcr.io/fluxo-kt/aza-pg:19`                  | PostgreSQL image (use versioned tag for prod) |
 | `POSTGRES_EXPORTER_IMAGE`  | Digest-pinned in the stack's `compose.yml`    | Prometheus exporter                           |
 | `PGBOUNCER_IMAGE`          | Digest-pinned in `stacks/primary/compose.yml` | PgBouncer (primary only)                      |
 | `PGBOUNCER_EXPORTER_IMAGE` | Digest-pinned in `stacks/primary/compose.yml` | PgBouncer exporter (primary only)             |
@@ -140,5 +140,5 @@ docker compose up -d
 
 - Never commit `.env` files with real passwords
 - Use `chmod 600 .env` on production servers
-- The stacks default to the floating `:18` tag; pin a versioned tag or digest in production
+- The stacks default to the floating `:19` tag; pin a versioned tag or digest in production
 - Replication requires matching passwords across primary and replica

@@ -12,7 +12,7 @@
  * Supports remote (ghcr.io/*), local (aza-pg:*), and digest (@sha256:*) references
  */
 
-export const DEFAULT_TEST_IMAGE = "aza-pg:pg18";
+export const DEFAULT_TEST_IMAGE = "aza-pg:pg19";
 
 export interface ImageResolverOptions {
   /**

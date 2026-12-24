@@ -6,7 +6,7 @@
 # output, and extension interactions, in production mode) against an image reference. publish.yml runs the same
 # group in its release gate; this workflow checks an already published image.
 #
-# Usage: gh workflow run regression-tests.yml -f image_ref=ghcr.io/fluxo-kt/aza-pg:18-single-node
+# Usage: gh workflow run regression-tests.yml -f image_ref=ghcr.io/fluxo-kt/aza-pg:19-single-node
 # ============================================================================
 
 name: Regression Tests
@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       image_ref:
-        description: "Full image reference to test (e.g., ghcr.io/fluxo-kt/aza-pg:18-single-node)"
+        description: "Full image reference to test (e.g., ghcr.io/fluxo-kt/aza-pg:19-single-node)"
         required: true
         type: string
 

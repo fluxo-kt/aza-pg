@@ -345,9 +345,9 @@ ghcr.io/fluxo-kt/aza-pg:<MM.mm-TS>-single-node
 
 # Version-specific convenience tags
 ghcr.io/fluxo-kt/aza-pg:<MM.mm>-single-node  # Tracks one PostgreSQL minor
-ghcr.io/fluxo-kt/aza-pg:18-single-node    # Tracks PostgreSQL 18 major
-ghcr.io/fluxo-kt/aza-pg:18.1              # Latest 18.1 build
-ghcr.io/fluxo-kt/aza-pg:18                # Latest 18.x build
+ghcr.io/fluxo-kt/aza-pg:19-single-node    # Tracks PostgreSQL 19 major
+ghcr.io/fluxo-kt/aza-pg:19.0              # Latest 19.0 build
+ghcr.io/fluxo-kt/aza-pg:19                # Latest 19.x build
 ```
 
 ### Verification

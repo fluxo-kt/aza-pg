@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- **PostgreSQL 18.7 → 19.0.** The first start on this image upgrades an existing PostgreSQL 18 data directory in place, whichever aza-pg 18 release made it. Back up first, plan downtime and read [UPGRADING.md](docs/UPGRADING.md#postgresql-18-to-19): the log reports each step, and replicas must be re-cloned from the upgraded primary. The first start downloads the 18 server from `ghcr.io`; without network access it stops and prints the command that copies it from the 18 image. To roll back, start the 18 release the log names, unless it reports `--link`, where the old copy stops being usable. Review the [PostgreSQL 19 release notes](https://www.postgresql.org/docs/19/release-19.html) for changes to your own SQL.
+- **`standard_conforming_strings = off` is gone.** The upgrade stops, leaving the cluster on 18, when a role or database sets it. Adapt that SQL first.
+- **`io_workers` is gone.** PostgreSQL 19 replaces it with a pool; auto-config limits that pool with `io_max_workers`, by CPU count as before. Remove the setting from the container's own arguments, or the server refuses to start. One set with `ALTER SYSTEM` or in `postgresql.conf` is switched off for you.
+- A custom key script now mounts at `/usr/share/postgresql/19/extension/pgsodium_getkey`.
+
+### Changed
+
+- **pgaudit 18.1 → 19.0** follows the server version. With `pgaudit.log_rows` it now reports rows affected by `COPY`, and it no longer logs inserted or updated columns against a `SELECT` grant. It also fixes a memory leak and a use after free.
+- **timescaledb 2.32.3** carries our patches for PostgreSQL 19, because no upstream release supports it yet; upstream does not support this combination. TimescaleDB's own test suite passes on this build.
+- **vectorscale 0.9.1** carries upstream's unreleased PostgreSQL 19 port.
+- **pg_jsonschema 0.3.4** is built with pgrx 0.19.5 for PostgreSQL 19.
+- **pg_plan_filter 1.0.0** carries an unmerged upstream pull request for PostgreSQL 19.
+
+### Compose deployments
+
+- **All stacks and the single-VPS example** now default to `ghcr.io/fluxo-kt/aza-pg:19`. Applying the new files without setting `POSTGRES_IMAGE` starts the major upgrade. To stay on PostgreSQL 18, set `POSTGRES_IMAGE=ghcr.io/fluxo-kt/aza-pg:18` first.
+
 ## [v18.7-202612242154] - 2026-12-24
 
 ### Changed

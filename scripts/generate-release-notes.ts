@@ -31,7 +31,7 @@
  *   --layer-count         (Optional) Number of image layers
  */
 
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { tagVersion } from "./config-generator/manifest-loader";
 import type { ManifestEntry } from "./extensions/manifest-data";
 import {
@@ -900,7 +900,7 @@ async function main() {
   const markdown = generateMarkdown(args, manifest, categoryGroups, changelogContent, comparison);
 
   // Write output
-  const outputPath = join(PROJECT_ROOT, args.output);
+  const outputPath = resolve(PROJECT_ROOT, args.output);
   await Bun.write(outputPath, markdown);
 
   console.log(`✓ Release notes generated: ${outputPath}`);

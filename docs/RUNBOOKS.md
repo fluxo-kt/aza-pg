@@ -789,15 +789,7 @@ docker exec postgres psql -U postgres -c "SELECT version();"
 
 ### PostgreSQL Major Version Upgrade
 
-**DO NOT use this process for major upgrades (e.g., 18 → 19).**
-
-Major upgrades require:
-
-1. pg_upgrade tool
-2. Significant testing
-3. Extended maintenance window
-
-Consult official PostgreSQL documentation.
+Moving `POSTGRES_IMAGE` from `:18` to `:19` upgrades the data at the first start, with no manual `pg_upgrade`. It is not a routine image update: it needs a verified backup, a maintenance window, access to `ghcr.io` and replicas re-cloned afterwards. Rehearse it on a copy of the volume first, then follow [the major upgrade guide](UPGRADING.md#postgresql-major-version-upgrades).
 
 ---
 

@@ -6,7 +6,7 @@ Variables aza-pg adds to the official `postgres` image, whose own variables (e.g
 
 Auto-tuning from container resource limits (cgroup v2) and system memory.
 
-Set `POSTGRES_WAL_PROFILE=zfs` only for WAL on ZFS. Leave it unset or use `default` to restore ordinary defaults on restart. The profile skips WAL zero filling and recycling and uses Zstd for full-page images. [Copy-on-write storage](https://www.postgresql.org/docs/18/runtime-config-wal.html) can make reuse expensive. Compare write volume, free space and commit latency under your workload. Keep space for new segments. The profile leaves durability and `POSTGRES_STORAGE_TYPE` unchanged. Operator files, `ALTER SYSTEM` and `-c` take precedence. Check effective settings with `SHOW wal_init_zero; SHOW wal_recycle; SHOW wal_compression;`. A separate WAL mount can differ from the data directory, so the image never infers this choice from PGDATA.
+Set `POSTGRES_WAL_PROFILE=zfs` only for WAL on ZFS. Leave it unset or use `default` to restore ordinary defaults on restart. The profile skips WAL zero filling and recycling and uses Zstd for full-page images. [Copy-on-write storage](https://www.postgresql.org/docs/19/runtime-config-wal.html) can make reuse expensive. Compare write volume, free space and commit latency under your workload. Keep space for new segments. The profile leaves durability and `POSTGRES_STORAGE_TYPE` unchanged. Operator files, `ALTER SYSTEM` and `-c` take precedence. Check effective settings with `SHOW wal_init_zero; SHOW wal_recycle; SHOW wal_compression;`. A separate WAL mount can differ from the data directory, so the image never infers this choice from PGDATA.
 
 | Variable                              | Default       | Description                                                                                                                                                                                                                               |
 | ------------------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -22,7 +22,7 @@ Set `POSTGRES_WAL_PROFILE=zfs` only for WAL on ZFS. Leave it unset or use `defau
 
 **Optional preload**: `supautils`, `set_user`, `pg_partman_bgw`, `plan_filter` (pg_plan_filter)
 
-When diagnosing a missing extension, run `SELECT file_name FROM pg_get_loaded_modules()` in the health check’s database as its user. The check requires baseline extensions with no preload dependency and those whose library is loaded in that session. Compare filenames because [module names are optional](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-INFO-SESSION) and can differ from library names. Quoting a library in the preload list must not disable its check.
+When diagnosing a missing extension, run `SELECT file_name FROM pg_get_loaded_modules()` in the health check’s database as its user. The check requires baseline extensions with no preload dependency and those whose library is loaded in that session. Compare filenames because [module names are optional](https://www.postgresql.org/docs/19/functions-info.html#FUNCTIONS-INFO-SESSION) and can differ from library names. Quoting a library in the preload list must not disable its check.
 
 ## PostgreSQL Connection
 

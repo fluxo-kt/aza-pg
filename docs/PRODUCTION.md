@@ -328,12 +328,12 @@ All images published to `ghcr.io/fluxo-kt/aza-pg` follow the **MM.mm-TS-TYPE** v
 
 **Format:** `MM.mm-YYYYMMDDHHMM-TYPE`
 
-- **MM**: PostgreSQL major version (e.g., `18`)
-- **mm**: PostgreSQL minor version (e.g., `1`)
-- **TS**: Build timestamp with minute precision (e.g., `202511092330`)
+- **MM**: PostgreSQL major version (e.g., `19`)
+- **mm**: PostgreSQL minor version (e.g., `0`)
+- **TS**: Build timestamp with minute precision (e.g., `202612250140`)
 - **TYPE**: Image type; only `single-node` is published — the primary, replica and single stacks all run that image
 
-**Example:** `18.1-202511142330-single-node`
+**Example:** `19.0-202612250140-single-node`
 
 ### Available Tags
 

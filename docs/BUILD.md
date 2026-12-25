@@ -60,19 +60,19 @@ Because `workflow_run` uses workflow definitions from the default branch, releas
 
 **Version Format:** `MM.mm-TS-TYPE`
 
-- `MM` = PostgreSQL major (18)
+- `MM` = PostgreSQL major (19)
 - `mm` = PostgreSQL minor (0)
 - `TS` = release timestamp YYYYMMDDHHmm (UTC), taken from the newest `## [v…]` heading in the release commit's CHANGELOG.md
 - `TYPE` = image type (single-node)
 
-**Example:** `18.1-202511142330-single-node`
+**Example:** `19.0-202612250140-single-node`
 
 **Convenience Tags:**
 
-- `18.0-single-node`
+- `19.0-single-node`
 - `19-single-node`
-- `18.0`
-- `18`
+- `19.0`
+- `19`
 
 #### Automated GitHub Releases
 
@@ -99,7 +99,7 @@ The publish workflow automatically creates GitHub Releases to showcase image con
    - Documentation links
 
 4. `create-release` job creates GitHub Release via `gh` CLI
-5. Tag format: `v{pg-version}-{timestamp}`, without the image-type suffix (e.g., `v18.1-202511132330`)
+5. Tag format: `v{pg-version}-{timestamp}`, without the image-type suffix (e.g., `v19.0-202612250140`)
 
 **Release notes include:**
 
@@ -158,7 +158,7 @@ CI looks up the test-image archive by its exact image-input key. A hit bypasses 
 
 Before interpreting a CI timing difference, compare the runner platform, step durations, restored keys and Nix build plans. A finished-image miss explains why the builder ran. The derivation plan shows what it had to build. Attribute rebuild cost to an input only after comparing plans that isolate that input.
 
-The cache-usage step runs before the new image and store are saved. Use the repository cache API after the job finishes when deciding whether there is room for another cache generation.
+To see whether there is room for another cache generation, read the repository cache API after the job finishes (`gh api repos/fluxo-kt/aza-pg/actions/cache/usage`).
 
 ### Technical Details
 

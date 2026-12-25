@@ -16,8 +16,8 @@
           "PostgreSQL 19 contrib module"
         ]
       },
-      "sourceUrl": "https://www.postgresql.org/docs/18/auto-explain.html",
-      "docsUrl": "https://www.postgresql.org/docs/18/auto-explain.html"
+      "sourceUrl": "https://www.postgresql.org/docs/19/auto-explain.html",
+      "docsUrl": "https://www.postgresql.org/docs/19/auto-explain.html"
     },
     {
       "name": "btree_gin",
@@ -34,8 +34,8 @@
           "PostgreSQL 19 contrib module"
         ]
       },
-      "sourceUrl": "https://www.postgresql.org/docs/18/btree-gin.html",
-      "docsUrl": "https://www.postgresql.org/docs/18/btree-gin.html"
+      "sourceUrl": "https://www.postgresql.org/docs/19/btree-gin.html",
+      "docsUrl": "https://www.postgresql.org/docs/19/btree-gin.html"
     },
     {
       "name": "btree_gist",
@@ -52,8 +52,8 @@
           "PostgreSQL 19 contrib module"
         ]
       },
-      "sourceUrl": "https://www.postgresql.org/docs/18/btree-gist.html",
-      "docsUrl": "https://www.postgresql.org/docs/18/btree-gist.html"
+      "sourceUrl": "https://www.postgresql.org/docs/19/btree-gist.html",
+      "docsUrl": "https://www.postgresql.org/docs/19/btree-gist.html"
     },
     {
       "name": "hll",
@@ -436,8 +436,8 @@
           "PostgreSQL 19 contrib module"
         ]
       },
-      "sourceUrl": "https://www.postgresql.org/docs/18/pgstatstatements.html",
-      "docsUrl": "https://www.postgresql.org/docs/18/pgstatstatements.html"
+      "sourceUrl": "https://www.postgresql.org/docs/19/pgstatstatements.html",
+      "docsUrl": "https://www.postgresql.org/docs/19/pgstatstatements.html"
     },
     {
       "name": "pg_trgm",
@@ -454,8 +454,8 @@
           "PostgreSQL 19 contrib module"
         ]
       },
-      "sourceUrl": "https://www.postgresql.org/docs/18/pgtrgm.html",
-      "docsUrl": "https://www.postgresql.org/docs/18/pgtrgm.html"
+      "sourceUrl": "https://www.postgresql.org/docs/19/pgtrgm.html",
+      "docsUrl": "https://www.postgresql.org/docs/19/pgtrgm.html"
     },
     {
       "name": "pgaudit",
@@ -727,8 +727,8 @@
           "PostgreSQL 19 contrib module"
         ]
       },
-      "sourceUrl": "https://www.postgresql.org/docs/18/plpgsql.html",
-      "docsUrl": "https://www.postgresql.org/docs/18/plpgsql.html"
+      "sourceUrl": "https://www.postgresql.org/docs/19/plpgsql.html",
+      "docsUrl": "https://www.postgresql.org/docs/19/plpgsql.html"
     },
     {
       "name": "plpgsql_check",

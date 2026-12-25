@@ -72,7 +72,7 @@ See [docs/EXTENSIONS.md](docs/EXTENSIONS.md) for complete catalog.
 
 ## Image Details
 
-amd64 + arm64. Multi-stage build: extensions compile in builder stages, and the final image carries only runtime files.
+amd64 + arm64, each built natively with Nix. Every extension compiles from its pinned commit, and the image carries only what runs, on no base image.
 
 ## Quick Start
 
@@ -188,19 +188,17 @@ bun scripts/tools/generate-ssl-certs.ts stacks/primary/certs
 
 ## Troubleshooting
 
-| Issue                | Solution                                           |
-| -------------------- | -------------------------------------------------- |
-| COPY path errors     | Build from repo root: `docker build -f docker/...` |
-| Connection fails     | Check `POSTGRES_BIND_IP` (default: 127.0.0.1)      |
-| PgBouncer auth fails | Verify `PGBOUNCER_AUTH_PASS` in .env               |
-| Extension fails      | Check logs for preload errors                      |
-| High memory usage    | Set `POSTGRES_MEMORY=<MB>`                         |
-| Slow queries         | Review `pg_stat_statements`, `auto_explain` logs   |
-| Slow compilation     | Use `bun run build` (remote cache)                 |
+| Issue                | Solution                                         |
+| -------------------- | ------------------------------------------------ |
+| Connection fails     | Check `POSTGRES_BIND_IP` (default: 127.0.0.1)    |
+| PgBouncer auth fails | Verify `PGBOUNCER_AUTH_PASS` in .env             |
+| Extension fails      | Check logs for preload errors                    |
+| High memory usage    | Set `POSTGRES_MEMORY=<MB>`                       |
+| Slow queries         | Review `pg_stat_statements`, `auto_explain` logs |
 
 ## Security
 
-**Defaults:** SHA-pinned base + extensions, SCRAM-SHA-256 auth, 127.0.0.1 binding, TLS disabled.
+**Defaults:** extensions and nixpkgs pinned by commit, SCRAM-SHA-256 auth, 127.0.0.1 binding, TLS disabled.
 
 **Production:** 1) Enable TLS (certs + `sslmode=require`), 2) Set `POSTGRES_BIND_IP=0.0.0.0` with firewall, 3) `chmod 600 .env`, 4) Review pgAudit logs.
 
@@ -227,6 +225,8 @@ PostgreSQL 18+ uses a new data directory structure (`/var/lib/postgresql/19/dock
 Use storage that supports `flock` on directories. If another container on this host holds the lock, startup waits for it to stop. If locking fails, startup stops before initialization. For a custom cluster path, set `PGDATA` or pass `-D` and keep any `data_directory` setting pointed at the same directory. Use `--config-file` to store configuration elsewhere.
 
 ## FAQ
+
+**Upgrading from PostgreSQL 18?** Back up, then start this image on the same volume: the first start upgrades the data itself, whichever aza-pg 18 release made it. Plan downtime, let it reach `ghcr.io`, and re-clone replicas afterwards. Read [docs/UPGRADING.md](docs/UPGRADING.md#postgresql-major-version-upgrades) first. To stay on 18, set `POSTGRES_IMAGE=ghcr.io/fluxo-kt/aza-pg:18`.
 
 **Kubernetes support?** No. Use cloud-native operators.
 

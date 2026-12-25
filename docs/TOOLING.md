@@ -181,7 +181,7 @@ A newly-published `warn`-level CVE in a transitive (even dev) dep makes the non-
 
 ### PostgreSQL
 
-**Version**: 18, built by nixpkgs (`flake.lock` pins the revision)
+**Version**: 19, built by nixpkgs (`flake.lock` pins the revision)
 **Why**: Latest stable PostgreSQL with performance improvements
 **Status**: ✅ LOCKED
 

@@ -9,11 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v19.0-202612250140] - 2026-12-25
+
 ### Breaking
 
 - **PostgreSQL 18.7 → 19.0.** The first start on this image upgrades an existing PostgreSQL 18 data directory in place, whichever aza-pg 18 release made it. Back up first, plan downtime and read [UPGRADING.md](docs/UPGRADING.md#postgresql-18-to-19): the log reports each step, and replicas must be re-cloned from the upgraded primary. The first start downloads the 18 server from `ghcr.io`; without network access it stops and prints the command that copies it from the 18 image. To roll back, start the 18 release the log names, unless it reports `--link`, where the old copy stops being usable. Review the [PostgreSQL 19 release notes](https://www.postgresql.org/docs/19/release-19.html) for changes to your own SQL.
 - **`standard_conforming_strings = off` is gone.** The upgrade stops, leaving the cluster on 18, when a role or database sets it. Adapt that SQL first.
 - **`io_workers` is gone.** PostgreSQL 19 replaces it with a pool; auto-config limits that pool with `io_max_workers`, by CPU count as before. Remove the setting from the container's own arguments, or the server refuses to start. One set with `ALTER SYSTEM` or in `postgresql.conf` is switched off for you.
+- **Backups made from outside the container need PostgreSQL 19 client tools.** `pg_dump` 18 refuses to dump a 19 server, so update the client on every host or backup service that dumps this database, then check that its next backup succeeds. The `pg_dump` inside the image is already 19.
 - A custom key script now mounts at `/usr/share/postgresql/19/extension/pgsodium_getkey`.
 - **The licence changes from MIT to [MITNC 1.1](LICENSE) (MIT + No Capture).** Use, change, ship and sell aza-pg as before, unless you are an AI lab that section 2(a) excludes. Copies you pass on must keep the licence text. PostgreSQL and the extensions keep their own licences; earlier aza-pg releases stay MIT.
 

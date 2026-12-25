@@ -51,7 +51,7 @@ A data directory created by an image that shipped a fixed key keeps using that k
 
 ## Coolify Deployment
 
-PostgreSQL 18 needs the volume at `/var/lib/postgresql` (not `/var/lib/postgresql/data`; [Coolify issue](https://github.com/coollabsio/coolify/issues/7279)). pgsodium and Vault need nothing else; to supply your own key with Docker Compose:
+PostgreSQL 18 and later need the volume at `/var/lib/postgresql` (not `/var/lib/postgresql/data`; [Coolify issue](https://github.com/coollabsio/coolify/issues/7279)). pgsodium and Vault need nothing else; to supply your own key with Docker Compose:
 
 ```yaml
 services:

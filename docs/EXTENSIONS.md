@@ -254,7 +254,7 @@ SELECT http_set_curlopt('CURLOPT_SSL_VERIFYPEER', '1');
 
 ## Compatibility Exceptions
 
-- **Citus** – not in the manifest: it failed to build against PostgreSQL 18. Re-check upstream PG18 support before adding it.
+- **Citus** – not in the manifest: it failed to build against PostgreSQL 18. Check that upstream supports the current major before adding it.
 
 ## Enabling and Disabling Extensions
 
@@ -564,7 +564,7 @@ If validation fails incorrectly:
 
 **Why Preflight vs Post-Build?**
 
-- Catch errors before a long Docker build
+- Catch errors before a long image build
 - Immediate feedback loop
 - Prevents CI/CD failures late in pipeline
 

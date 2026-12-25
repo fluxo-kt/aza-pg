@@ -110,7 +110,7 @@ docker compose exec postgres postgres -C <parameter-name>
 
 Stop writes, preserve both clusters and record the transfer mode and whether the target server started. Elapsed time cannot determine whether the old cluster is safe.
 
-- **Link mode:** after the new server starts, shared files can have changed even before clients connect. Never restart the old cluster. Restore the verified backup to a separate volume using the original digest and key. Before first target startup, reuse the old directory only after confirming the upgrade script restored it. See [PostgreSQL recovery rules](https://www.postgresql.org/docs/18/pgupgrade.html) (read 2026-12-12).
+- **Link mode:** after the new server starts, shared files can have changed even before clients connect. Never restart the old cluster. Restore the verified backup to a separate volume using the original digest and key. Before first target startup, reuse the old directory only after confirming the upgrade script restored it. See [PostgreSQL recovery rules](https://www.postgresql.org/docs/19/pgupgrade.html) (read 2026-12-25).
 - **Clone or copy:** an intact old cluster can be started with the original image and its original data path after stopping the target. It lacks later writes. If either side accepted writes, reconcile them before switching traffic. Never remove a directory to bypass a divergence warning.
 - **Unknown state or incompatible in-place extension changes:** recover on a separate volume from the verified backup. Confirm data, keys and application behavior before switching over.
 

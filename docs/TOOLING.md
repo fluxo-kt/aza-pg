@@ -31,7 +31,7 @@ The root `bunfig.toml` runs `bun-osv-scanner-extended` on every `bun install`, a
 
 ##### Bun OSV install gate
 
-A newly-published `warn`-level CVE in a transitive (even dev) dep makes the non-TTY install **exit 1**. Inspect the working-tree diff after failure; cancellation does not establish that earlier dependency edits were undone. Remediate **in this order**: (1) **`overrides`** in `package.json` to a patched version (first resort — actually removes the vuln); regenerate `bun.lock` (CI uses `--frozen-lockfile`). (2) Only when **unfixable** (no patched version exists), add to `.bun-osv.json` `{"ignore":[{"advisory":"CVE-…"|"package"+"range","reason":"…","expires":"<future ISO>"}]}` — `reason` + a **future** `expires` are mandatory (scanner treats missing/unparseable `expires` as permanent silent suppression). Every install site needs `BUN_OSV_SHOW_IGNORED="0"` in env (default re-emits ignored advisories as warn → cancels); already wired at `setup-bun`, the inline-install workflows, and `.1code/worktree.json` (non-CI worktree setup — inline `env BUN_OSV_SHOW_IGNORED=0 bun install`, since a JSON command array has no layered env). `scripts/security/validate-bun-osv.ts` (fast `validate` check) enforces: canonical `{ignore:[…]}` shape + reason/future-expires (both `.bun-osv.json` and `package.json#bunOsv.ignore`), scanner pin (bunfig name **and** that it's a declared dep), SHOW_IGNORED wiring at every `bun install` site (CI files by env-precedence resolution, `.1code/worktree.json` by inline prefix), and forbids the `BUN_OSV_IGNORE_FILE`/`OSV_IGNORE_FILE`/`BUN_OSV_IGNORE_PKG`/`BUN_OSV_IGNORE_ADVISORY` env bypass. **Caveat**: the scanner is fail-open (OSV outage → install proceeds unscanned); the per-site `BUN_CONFIG_INSTALL_MINIMUM_RELEASE_AGE=86400` release-age delay is the backstop. The guard encodes scanner-internal behaviour — re-verify it against the scanner source on any `bun-osv-scanner-extended` bump (lockfile-hash-pinned, so a bump is a reviewable diff).
+A newly-published `warn`-level CVE in a transitive (even dev) dep makes the non-TTY install **exit 1**. Inspect the working-tree diff after failure; cancellation does not establish that earlier dependency edits were undone. Remediate **in this order**: (1) **`overrides`** in `package.json` to a patched version (first resort — actually removes the vuln); regenerate `bun.lock` (CI uses `--frozen-lockfile`). (2) Only when **unfixable** (no patched version exists), add to `.bun-osv.json` `{"ignore":[{"advisory":"CVE-…"|"package"+"range","reason":"…","expires":"<future ISO>"}]}` — `reason` + a **future** `expires` are mandatory (scanner treats missing/unparseable `expires` as permanent silent suppression). Every install site needs `BUN_OSV_SHOW_IGNORED="0"` in env (default re-emits ignored advisories as warn → cancels); already wired at `setup-bun`, the inline-install workflows, and `.1code/worktree.json` (non-CI worktree setup — inline `env BUN_OSV_SHOW_IGNORED=0 bun install`, since a JSON command array has no layered env). `scripts/security/validate-bun-osv.ts` (in `bun run validate`) refuses a missing scanner, an ignore without a reason or a future end date, and the environment variables that feed ignores from elsewhere. A site missing `BUN_OSV_SHOW_IGNORED` needs no check: its install fails, naming the ignored advisory. **Caveat**: the scanner is fail-open (OSV outage → install proceeds unscanned); the per-site `BUN_CONFIG_INSTALL_MINIMUM_RELEASE_AGE=86400` release-age delay is the backstop. Re-check the ignore file's format against the scanner source on any `bun-osv-scanner-extended` bump.
 
 ### TypeScript
 
@@ -64,63 +64,9 @@ A newly-published `warn`-level CVE in a transitive (even dev) dep makes the non-
 - `.oxlintrc.json` keeps oxlint's format; ESLint stays rejected
 - `bun fmt --ignore-unknown --no-error-on-unmatched-pattern` on staged paths: without them, a file with no parser or a selection that is all in `.prettierignore` exits 2 and refuses a commit with nothing to format
 
-### sql-formatter + Squawk + Custom PostgreSQL Linting
+### sql-formatter
 
-**Version**: See `package.json` (`sql-formatter`, `squawk-cli`) + Bun-native linting
-**Why**: Comprehensive SQL quality - formatting AND dual-layer PostgreSQL-specific linting
-**Status**: ✅ LOCKED
-**Configuration**: `.sql-formatter.json`, `.squawk.toml` + `scripts/check-sql.ts`
-**Usage**:
-
-- `bun run validate` - checks SQL formatting and runs both linters with the other fast checks
-- `bun run validate:fix` - rewrites SQL formatting (with the other auto-fixers)
-
-**Decision Rationale**:
-
-- **Formatting**: sql-formatter for PostgreSQL dialect (keywords, functions, indentation)
-- **Linting Layer 1 (Squawk)**: Rust-based PostgreSQL migration/SQL linter - production-grade best practices
-- **Linting Layer 2 (Custom)**: Bun-native rules for additional security/performance checks
-- Zero Python/Ruby dependencies (Bun + Rust only)
-- Integrated into generation pipeline, pre-commit hooks, and CI/CD validation
-
-**Formatting Rules** (`.sql-formatter.json`):
-
-- Dialect: `postgresql`
-- Keywords: `UPPER` (CREATE, SELECT, etc.)
-- Functions: `lower` (now, array_append, etc.)
-- Indentation: 2 spaces, no tabs
-- Expression width: 80 chars (optimized for readability)
-- Lines between queries: 2 (better visual separation)
-
-**Squawk Linting Rules** (run by `scripts/check-sql.ts`, configured by `.squawk.toml`): Squawk's default rule set minus the rules that only matter for migrations on live databases (concurrent index creation/deletion, `prefer-bigint-over-int`, `constraint-missing-not-valid`, `require-timeout-settings`, `adding-foreign-key-constraint`). Init scripts run once on an empty database, so those rules only add noise; `.squawk.toml` gives the reason per rule.
-
-**Custom Bun-Native Linting Rules** (`scripts/check-sql.ts` - Complementary Checks):
-
-1. **Security**:
-   - DELETE/UPDATE without WHERE clause (dangerous)
-   - Potential SQL injection in EXECUTE without format() interpolation
-2. **Performance**:
-   - Missing indexes on foreign keys (heuristic)
-   - SELECT \* anti-pattern (suggest explicit columns)
-   - Long transaction blocks (>50 statements, lock concerns)
-3. **Correctness**:
-   - Unmatched parentheses
-   - TRUNCATE warnings (permanent data loss)
-   - Missing transaction control for DDL
-4. **Code Quality**:
-   - Trailing whitespace
-   - Mixed line endings (CRLF/LF)
-
-**Integration Points**:
-
-1. **Generation**: `generateExtensionsInitScript()` auto-formats SQL at build time
-2. **Pre-commit**: Auto-formats staged `.sql` files via `scripts/pre-commit.ts`
-3. **Validation**: Required check in `scripts/validate.ts` (fast mode)
-4. **Scripts**:
-   - `scripts/format-sql.ts` - PostgreSQL formatter
-   - `scripts/check-sql.ts` - Custom validator + Squawk linter
-
-**Scope**: every `*.sql` in the repo. `check-sql.ts` skips the vendored `tests/fixtures/pgflow/`.
+`scripts/format-sql.ts` formats our own SQL files with `.sql-formatter.json`; `bun run validate` checks them, `bun run validate:fix` and the pre-commit hook rewrite them. pgflow's vendored SQL under `tests/fixtures/pgflow/` is left as upstream ships it. There is no SQL linter: our few files run on a real server in every image test, and migration linters (Squawk) judge changes to live tables, which init scripts never make.
 
 ---
 

@@ -22,12 +22,11 @@ Quick navigation for aza-pg documentation.
 
 ## Deployment
 
-| Document                                                   | Description                                          |
-| ---------------------------------------------------------- | ---------------------------------------------------- |
-| [PRODUCTION.md](PRODUCTION.md)                             | Production deployment guide                          |
-| [COOLIFY.md](COOLIFY.md)                                   | Coolify platform deployment                          |
-| [DEPLOYMENT.md](DEPLOYMENT.md)                             | Hetzner VPS deployment (Coolify or bare), phases 1-2 |
-| [GITHUB_ENVIRONMENT_SETUP.md](GITHUB_ENVIRONMENT_SETUP.md) | GitHub env/secrets setup                             |
+| Document                       | Description                                          |
+| ------------------------------ | ---------------------------------------------------- |
+| [PRODUCTION.md](PRODUCTION.md) | Production deployment guide                          |
+| [COOLIFY.md](COOLIFY.md)       | Coolify platform deployment                          |
+| [DEPLOYMENT.md](DEPLOYMENT.md) | Hetzner VPS deployment (Coolify or bare), phases 1-2 |
 
 ## Operations
 

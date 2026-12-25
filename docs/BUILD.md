@@ -54,7 +54,7 @@ Runs after a successful `CI` push run on `release` (`workflow_run`). CI supplies
 - Pushes to `ghcr.io/fluxo-kt/aza-pg`
 - Tagged with version and convenience tags
 
-`publish.yml` is part of the release contract: current releases are automatic after the build, test, scan, manifest, signature, SBOM, attestation, GitHub Release, and public-artifact gates pass. Do not add a GitHub Environment approval gate without explicitly approving that release-contract change. If that change is approved, use [GITHUB_ENVIRONMENT_SETUP.md](GITHUB_ENVIRONMENT_SETUP.md).
+`publish.yml` is part of the release contract: current releases are automatic after the build, test, scan, manifest, signature, SBOM, attestation, GitHub Release, and public-artifact gates pass. Do not add a GitHub Environment approval gate without explicitly approving that release-contract change.
 
 Because `workflow_run` uses workflow definitions from the default branch, release-process edits must be present on `dev` (the default branch) before relying on them for production publishing.
 
@@ -76,50 +76,9 @@ Because `workflow_run` uses workflow definitions from the default branch, releas
 
 #### Automated GitHub Releases
 
-Image Details compares layer digests and compressed blob sizes separately for each platform with the preceding dated release in CHANGELOG.md. Uncompressed size uses amd64 `du` byte measurements preserved in the notes. When older notes lack bytes, pull and measure that image; if that measurement fails or the current byte count is absent, label the difference between rounded sizes approximate. Keep independent layer and compressed-size comparisons when the filesystem measurement fails. A missing comparison is reported as unavailable, never as zero reuse or zero size change.
+The `release` job ends by pushing the tag `v<pg>-<timestamp>` (no image-type suffix, e.g. `v19.0-202612250140`) and creating the GitHub release. `scripts/generate-release-notes.ts` writes its notes from the newest CHANGELOG section, the extension manifest and the published image. Preview them with `bun scripts/generate-release-notes.ts sha256:<published index digest> notes.md`.
 
-The publish workflow automatically creates GitHub Releases to showcase image contents and extension catalog. This provides:
-
-- Extension list visibility on repository homepage
-- Categorized catalog (AI/ML, time-series, GIS, search, security, operations)
-- Quick start examples (Docker + SQL)
-- Verification commands (Cosign signature, SBOM download)
-- RSS/notification subscriptions for new releases
-
-**How it works:**
-
-1. `scripts/generate-release-notes.ts` reads extension manifest
-2. Groups enabled extensions by category
-3. Generates structured markdown with:
-   - Extension catalog by use case with versions
-   - Image metadata (tags, digest, platforms)
-   - Quick start examples (Docker run + SQL CREATE EXTENSION)
-   - Auto-configuration details
-   - Verification commands
-   - Documentation links
-
-4. `create-release` job creates GitHub Release via `gh` CLI
-5. Tag format: `v{pg-version}-{timestamp}`, without the image-type suffix (e.g., `v19.0-202612250140`)
-
-**Release notes include:**
-
-- Enabled extensions across all categories (see [Extension Catalog](EXTENSIONS.md))
-- Version information for each extension
-- Image digest and multi-platform confirmation
-- Production-ready quick start commands
-- Security verification steps
-
-All data is dynamically generated from `docker/postgres/extensions.manifest.json`.
-
-**Discoverability benefits:**
-
-- Releases appear on GitHub homepage and repository insights
-- Extension names indexed by GitHub search
-- RSS feeds available for new releases (`/releases.atom`)
-- Email notifications for watchers
-- Historical record of extension changes per version
-
-See workflow files in `.github/workflows/` for complete workflow details.
+Image Details compares each platform's layers and compressed size with the preceding dated release, and the amd64 unpacked size (`du` in a container) with the byte count the previous notes recorded. A measurement that fails is reported as unavailable, never as zero, and does not stop the release.
 
 ## CI/CD Build Design
 
@@ -136,14 +95,14 @@ Each platform builds on its own native runner in parallel; no QEMU emulation.
 
 **publish.yml jobs:**
 
-1. **prep** - Validation and metadata (version, tags, labels, annotations)
+1. **prep** - Refuses a commit whose CHANGELOG heading or tag cannot be released, and sweeps leftover testing images
 2. **build** - Matrix builds on native runners (amd64 + arm64 in parallel), pushed by digest
-3. **merge** - Multi-arch manifest from platform digests under the `testing-<sha>` tag
+3. **merge** - Multi-platform index with its annotations, under the `testing-<sha>` tag
 4. **test** and **scan** - Both start after merge and use its digest. Tests run every suite group on amd64, and `extensions` and `features` (which holds the upgrade tests) on arm64. Trivy gates both platform images on native runners. Dockle checks the amd64 image.
-5. **release** - Waits for every test and scan before signing, promotion, and attestation
-6. **create-release** - GitHub Release with generated notes
-7. **verify-public-release** - Verifies the published GitHub Release, manifests, signatures, SBOM and attestation
-8. **cleanup** - Sweeps the dedicated testing package after the run. The same serialized workflow sweeps leftovers at preflight, before creating its candidate. A cancelled run can leave artifacts until the next publish reaches preflight.
+5. **release** - Waits for every test and scan, copies the tested index to the production tags, signs and attests it, verifies it logged out as an operator would, then creates the GitHub release
+6. **cleanup** - Sweeps the dedicated testing package after the run. The same serialized workflow sweeps leftovers in `prep`, before creating its candidate. A cancelled run can leave artifacts until the next publish reaches it.
+
+`scripts/release/publish-image.ts` holds every registry step. Rehearse `merge` and `promote` with `RELEASE_REGISTRY=localhost:<port>` pointing at a disposable `registry:2` container.
 
 **Key implementation:**
 
@@ -190,70 +149,10 @@ See workflow files in `.github/workflows/` for complete implementation details.
 
 ## OCI Annotations for Multi-Arch Manifests
 
-### Overview
-
-GitHub Container Registry (GHCR) displays package metadata (description, license, documentation links) by reading **OCI annotations** from the image manifest. For multi-arch images, these annotations must be applied to the **image index** (manifest list), not just the individual platform images.
-
-**Why annotations matter:**
-
-- GitHub shows "No description provided" warning without `org.opencontainers.image.description`
-- Source repository linking requires `org.opencontainers.image.source`
-- License information displayed from `org.opencontainers.image.licenses`
-- All standard OCI annotations improve discoverability and documentation
-
-### Application Method
-
-Annotations are applied using `docker buildx imagetools create` with `--annotation` flags. The `index:` prefix indicates the annotation applies to the image index (multi-arch manifest list) rather than individual platform manifests.
-
-**Shape of the command** that `scripts/docker/create-manifest.ts` (merge job) and `scripts/release/promote-image.ts` (release job) run:
+GitHub Container Registry shows a package's description, licence and source link from the **OCI annotations of the image index**, not from the platform images. The `merge` job sets them once (`indexAnnotations` in `scripts/release/publish-image.ts`). Promotion copies that index unchanged, so an equal digest proves every production tag carries the same platforms and annotations.
 
 ```bash
-docker buildx imagetools create \
-  -t ghcr.io/fluxo-kt/aza-pg:testing-sha \
-  --annotation "index:org.opencontainers.image.title=aza-pg Single-Node PostgreSQL" \
-  --annotation "index:org.opencontainers.image.description=PostgreSQL {version} with {count} extensions..." \
-  --annotation "index:org.opencontainers.image.authors=Art Shendrik" \
-  --annotation "index:org.opencontainers.image.version={version}-{timestamp}-single-node" \
-  --annotation "index:org.opencontainers.image.source=https://github.com/fluxo-kt/aza-pg" \
-  --annotation "index:org.opencontainers.image.licenses=LicenseRef-MITNC-1.1" \
-  ghcr.io/fluxo-kt/aza-pg@sha256:{amd64-digest} \
-  ghcr.io/fluxo-kt/aza-pg@sha256:{arm64-digest}
-```
-
-**Critical notes:**
-
-- Annotations must be reapplied when creating new tags (they don't automatically propagate)
-- Both merge and release jobs apply annotations to ensure all tags have proper metadata
-- The `index:` prefix is required for multi-arch manifests (OCI 1.1 spec)
-- Annotations are applied to the manifest list, not individual platform images
-
-### Verification
-
-Verify annotations are present in the image index:
-
-```bash
-# View manifest in raw format
 docker buildx imagetools inspect ghcr.io/fluxo-kt/aza-pg:19-single-node --raw | jq '.annotations'
-
-# Check specific annotation
-docker buildx imagetools inspect ghcr.io/fluxo-kt/aza-pg:19-single-node --raw | \
-  jq -r '.annotations."org.opencontainers.image.description"'
-
-# Verify multi-arch structure
-docker buildx imagetools inspect ghcr.io/fluxo-kt/aza-pg:19-single-node --raw | \
-  jq -r '.manifests[] | "\(.platform.os)/\(.platform.architecture)"'
-```
-
-Expected output shows both platforms and all annotations:
-
-```json
-{
-  "org.opencontainers.image.title": "aza-pg Single-Node PostgreSQL",
-  "org.opencontainers.image.description": "PostgreSQL {version} with {count} extensions...",
-  "org.opencontainers.image.authors": "Art Shendrik",
-  "org.opencontainers.image.source": "https://github.com/fluxo-kt/aza-pg",
-  "org.opencontainers.image.licenses": "LicenseRef-MITNC-1.1"
-}
 ```
 
 ### Impact on Existing Tags
@@ -277,7 +176,7 @@ Standard OCI annotations applied to all published images:
 | `org.opencontainers.image.documentation` | Docs URL            | `https://github.com/fluxo-kt/aza-pg/blob/main/README.md`                             |
 | `org.opencontainers.image.licenses`      | License             | `LicenseRef-MITNC-1.1`                                                               |
 
-Image config labels (what `docker inspect` shows) come from `nix/image.nix`. They carry every standard key above, plus `io.fluxo-kt.aza-pg.postgresql.version`. Two differ from the annotations: `version` is the PostgreSQL version (`18.6`), because the release tag is chosen after the image is built, and `title`/`description` are worded without the extension count. The index annotations, written by `scripts/utils/oci-metadata.ts`, add two custom keys:
+Image config labels (what `docker inspect` shows) come from `nix/image.nix`. They carry every standard key above, plus `io.fluxo-kt.aza-pg.postgresql.version`. Two differ from the annotations: `version` is the PostgreSQL version (`18.6`), because the release tag is chosen after the image is built, and `title`/`description` are worded without the extension count. The index annotations add two custom keys:
 
 | Annotation                              | Purpose                 | Format/Source                                     |
 | --------------------------------------- | ----------------------- | ------------------------------------------------- |

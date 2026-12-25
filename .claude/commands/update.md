@@ -144,7 +144,7 @@ bun pm untrusted
 bun run validate
 ```
 
-**⚠️ Linter version jumps**: If Bun (bun lint) or squawk jumps multiple minor versions, new lint rules may flag
+**⚠️ Linter version jumps**: If Bun (bun lint) jumps multiple minor versions, new lint rules may flag
 existing code. Run `bun run validate` immediately and fix issues before proceeding. Do NOT blindly
 disable new rules — evaluate each one. If a rule is a false positive, suppress only that specific
 rule with a comment; if legitimate, fix the code.

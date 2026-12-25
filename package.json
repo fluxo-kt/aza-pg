@@ -3,9 +3,6 @@
   "version": "1.0.0",
   "description": "Production-Ready PostgreSQL 19 Infrastructure Stack with extensions and tools",
   "type": "module",
-  "trustedDependencies": [
-    "squawk-cli"
-  ],
   "author": "Art Shendrik",
   "license": "SEE LICENSE IN LICENSE",
   "scripts": {
@@ -29,7 +26,6 @@
     "lint:ts:fix": "bun lint --no-script --fix --max-warnings 0",
     "fmt:check": "bun fmt --no-script --check",
     "fmt:write": "bun fmt --no-script",
-    "squawk": "squawk",
     "typecheck": "bun check --no-script"
   },
   "devDependencies": {
@@ -40,7 +36,6 @@
     "bun-git-hooks": "^0.3.3",
     "bun-osv-scanner-extended": "^1.0.0",
     "sql-formatter": "^15.10.1",
-    "squawk-cli": "^2.77.0",
     "typescript": "^7.1.2",
     "yaml": "^2.9.1"
   },

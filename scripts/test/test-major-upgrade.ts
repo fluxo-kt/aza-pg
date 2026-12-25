@@ -311,4 +311,4 @@ SH
   expect(await onVolume(`test -f ${newData}/PG_VERSION && echo initdb ran || echo none`)).toBe(
     "none\n"
   );
-}, 280_000);
+});

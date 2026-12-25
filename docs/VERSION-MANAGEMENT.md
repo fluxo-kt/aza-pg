@@ -139,7 +139,7 @@ The [locked nixpkgs](https://github.com/NixOS/nixpkgs/blob/a349d4b3ce421fa2a68b2
 
 ### Upgrade acceptance
 
-Test first start from the published predecessor digest with real data, compressed hypertables and operator settings. A run between two images of one major rehearses the steps and proves no major upgrade. If the target lacks libraries referenced by that cluster, a matching old-major release must precede the transition. Verify refusal and recovery on failure, restart after success and [rollback from backup](UPGRADING.md).
+Test first start from the published predecessor digest with real data, compressed hypertables and operator settings. If the target lacks libraries referenced by that cluster, a matching old-major release must precede the transition. Verify refusal and recovery on failure, restart after success and [rollback from backup](UPGRADING.md).
 
 ---
 

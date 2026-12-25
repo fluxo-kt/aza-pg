@@ -23,20 +23,11 @@ export const MANIFEST_METADATA = {
   bunImage:
     "oven/bun:1.5.0-distroless@sha256:68cb4fac8a13b70a8f4921ef471fef7978959debf5b7381210665a873b354df2",
   /**
-   * Ship the major-upgrade machinery (previous-release symlinks, curl, tar, the upgrade step) in the released image.
-   * Off while every data directory it can meet is this major's (minor releases): off, those parts have no consumer in
-   * the image, so they stay out. Turn on in the release that bumps the major. A release with it off stops, naming the
-   * cluster, when it meets an older-major data directory, so an operator reaches the new major through a release that
-   * carries it.
-   */
-  shipMajorUpgrade: true,
-  /**
    * The release whose server upgrades older data directories: the last release of the previous PostgreSQL major, by
    * index digest (a tag can move). A data directory from an older major is upgraded with pg_upgrade by this release's
-   * server, fetched at first start (generate-previous-image.ts records its layers and store paths). `/update` repins it
-   * in the round that bumps the major; within one major it stays the newest release, so the suite can rehearse the
-   * steps. Shipped only when shipMajorUpgrade is true; the flake's image-major-upgrade output always includes it. A
-   * same-major rehearsal proves no major upgrade: only an image of the next major started on this release does.
+   * server, fetched at first start (generate-previous-image.ts records its layers and store paths). Every release of
+   * this major carries that upgrade, because operators come from the old major to whichever release is newest. `/update`
+   * repins it in the round that bumps the major, and when another release of the old major is published.
    */
   previousImage:
     "ghcr.io/fluxo-kt/aza-pg:18.7-202612242154-single-node@sha256:4353902399ea7ba5bd9133c14900dad580c3fde9d5df4d14e7825aba6d95d002",

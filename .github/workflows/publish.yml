@@ -46,7 +46,6 @@ jobs:
     outputs:
       pg_version_major: ${{ steps.pg-version.outputs.major }}
       pg_version_full: ${{ steps.pg-version.outputs.full }}
-      needs_migration_image: ${{ steps.pg-version.outputs.needs_migration_image }}
       timestamp: ${{ steps.timestamp.outputs.timestamp }}
       version_tag: ${{ steps.tags.outputs.version_tag }}
       image_tag: ${{ steps.tags.outputs.image_tag }}
@@ -209,25 +208,6 @@ jobs:
         with:
           name: digests-${{ matrix.artifact }}
           path: ${{ runner.temp }}/digests/*
-          overwrite: true
-          if-no-files-found: error
-          retention-days: 1
-
-      # The features job needs the migration variant when the candidate omits it.
-      - name: Pack the migration test image
-        if: needs.prep.outputs.needs_migration_image == 'true'
-        run: |
-          set -euo pipefail
-          bun scripts/nix/build-image.ts --major-upgrade --tag aza-pg:publish-migration
-          docker save aza-pg:publish-migration | gzip > "$RUNNER_TEMP/aza-pg-ci-image.tar.gz"
-
-      - name: Upload the migration test image
-        if: needs.prep.outputs.needs_migration_image == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: publish-migration-${{ matrix.artifact }}
-          path: ${{ runner.temp }}/aza-pg-ci-image.tar.gz
-          compression-level: 0
           overwrite: true
           if-no-files-found: error
           retention-days: 1
@@ -411,16 +391,6 @@ jobs:
           image-source: registry
           image-name: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}:testing-${{ env.RELEASE_SHA }}
           registry-image: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}@${{ needs.merge.outputs.image_digest }}
-
-      - name: Load the migration test image
-        if: matrix.group == 'features' && needs.prep.outputs.needs_migration_image == 'true'
-        uses: ./.github/actions/load-test-image
-        with:
-          source: artifact
-          artifact-name: publish-migration-linux-${{ matrix.runner && 'arm64' || 'amd64' }}
-          artifact-path: ${{ runner.temp }}
-          expected-revision: ${{ env.RELEASE_SHA }}
-          image-name: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}:testing-${{ env.RELEASE_SHA }}-major-upgrade
 
       - name: Run ${{ matrix.group }} suites
         env:

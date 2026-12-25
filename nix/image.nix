@@ -16,11 +16,11 @@
 #                         references only glibc, so util-linux's other outputs stay out
 #   gzip xz zstd          upstream entrypoint: /docker-entrypoint-initdb.d/*.sql.gz|.xz|.zst; zstd also unpacks the
 #                         previous release's layers for a major upgrade
-#   curl gnutar           major upgrade (only when majorUpgrade): fetch and unpack the previous release's layers
+#   curl gnutar           major upgrade: fetch and unpack the previous release's layers
 #   su-exec (as gosu)     `--user root`: upstream and ours drop to postgres with `gosu postgres`
 #   cacert                pg_net and http make HTTPS requests
 #   locales               lc_monetary/lc_numeric/lc_time per session (MANIFEST_METADATA.locales)
-{ pkgs, lib, postgresql, manifest, upstreamEntrypoint, source, curl, majorUpgrade ? manifest.metadata.shipMajorUpgrade }:
+{ pkgs, lib, postgresql, manifest, upstreamEntrypoint, source, curl }:
 let
   meta = manifest.metadata;
   pgMajor = lib.versions.major meta.pgVersion;
@@ -130,7 +130,8 @@ let
     pkgs.gzip
     pkgs.xz
     pkgs.zstd
-  ] ++ lib.optionals majorUpgrade [ curl.bin pkgs.gnutar ];
+    curl.bin pkgs.gnutar
+  ];
   # Major upgrade: pg_upgrade needs the previous major's server, which only runs from its own absolute /nix/store
   # paths, and postgres cannot write the root-owned store. So every store path of the previous release missing from
   # this image is a symlink into the data volume, which the entrypoint fills from that release's layers at first
@@ -166,9 +167,9 @@ pkgs.dockerTools.streamLayeredImage rec {
   name = "aza-pg";
   # docker load creates this name, so the variant carrying an unshipped upgrade gets its own: under the shipped name,
   # loading it re-pointed aza-pg:pg<major> (the image every suite tests as the release) at the variant.
-  tag = "pg${pgMajor}${lib.optionalString (majorUpgrade && !manifest.metadata.shipMajorUpgrade) "-major-upgrade"}";
+  tag = "pg${pgMajor}";
   inherit contents;
-  extraCommands = baseCommands + lib.optionalString majorUpgrade ''
+  extraCommands = baseCommands + ''
     install -Dm0755 ${src "docker/postgres/major-upgrade.sh"} usr/local/bin/aza-pg-major-upgrade
     install -Dm0644 ${previousLayers} usr/local/share/aza-pg/previous-layers
     mkdir -p nix/store

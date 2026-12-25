@@ -183,10 +183,6 @@ rm -f "$new_data/.clone-probe"
 log "upgrading ${old_data} into ${new_data} (pg_upgrade ${mode})"
 pg_upgrade -b "$old_bin" -B "$new_bin" -d "$old_data" -D "$new_data" -U "$superuser" -o "$server_opts" -O "$server_opts" "$mode" >&2
 trap - ERR
-# The carried marker tells the entrypoint's first-start migration which server the data last ran on. A cluster pg_upgrade
-# just made has never been migrated by this image, so a marker naming this very server (previous release built from the
-# same server, as in the same-major upgrade suite) would skip that migration: drop it, and the migration runs.
-[ "$(cat "$new_data/aza-pg-image" 2>/dev/null)" != "$(readlink -f "$(command -v postgres)")" ] || rm "$new_data/aza-pg-image"
 [ "$template1_closed" = no ] || set_template1_connections "$new_bin" "$new_data" false
 # Commit the transfer before reclaiming binaries. A cache deletion failure cannot invalidate the finalized cluster.
 rm "$upgrade_pending"

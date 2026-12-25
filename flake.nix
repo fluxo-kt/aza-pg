@@ -176,7 +176,7 @@
             (pkgs.lib.mapAttrsToList (name: path: { inherit name path; }) unshippedExtensions);
           postgresql = server;
           # A script that streams the image tarball: scripts/nix/build-image.ts pipes it into `docker load`.
-          image = pkgs.lib.makeOverridable (import ./nix/image.nix) {
+          image = import ./nix/image.nix {
             inherit pkgs manifest curl;
             source = inputs.self;
             inherit (pkgs) lib;
@@ -187,9 +187,6 @@
           # config references every layer's store paths, the ones only Env names (the locales) included. `image`
           # itself is the stream script, whose closure adds the Python streamer that never ships.
           contents = image.conf;
-          # The image with the major-upgrade machinery whatever shipMajorUpgrade says, so the upgrade suite can run its
-          # steps on every change. While previousImage has this major, that is a rehearsal: it proves no major upgrade.
-          image-major-upgrade = image.override { majorUpgrade = true; };
           # The scanner: vulnix 1.12.5 fails its NVD update when NVD serves only the .json.zip feed; upstream PR 183
           # falls back to it and keeps an older feed from replacing newer cached data. Keep the exact upstream
           # patch in Git so a cold build can run the CVE gate when GitHub's patch download is unavailable.
@@ -205,6 +202,6 @@
         };
     in
     {
-      packages = nixpkgs.lib.genAttrs systems (s: let r = perSystem s; in { inherit (r) upstream-tests pg_jsonschema-tests vectorscale-tests pg_plan_filter-tests timescaledb-tests-release timescaledb-tests-debug postgresql image image-major-upgrade contents vulnix unshipped actionlint trivy yamllint; } // r.extensions);
+      packages = nixpkgs.lib.genAttrs systems (s: let r = perSystem s; in { inherit (r) upstream-tests pg_jsonschema-tests vectorscale-tests pg_plan_filter-tests timescaledb-tests-release timescaledb-tests-debug postgresql image contents vulnix unshipped actionlint trivy yamllint; } // r.extensions);
     };
 }

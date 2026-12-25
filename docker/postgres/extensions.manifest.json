@@ -1121,7 +1121,6 @@
   "metadata": {
     "pgVersion": "19.0",
     "bunImage": "oven/bun:1.5.0-distroless@sha256:68cb4fac8a13b70a8f4921ef471fef7978959debf5b7381210665a873b354df2",
-    "shipMajorUpgrade": true,
     "previousImage": "ghcr.io/fluxo-kt/aza-pg:18.7-202612242154-single-node@sha256:4353902399ea7ba5bd9133c14900dad580c3fde9d5df4d14e7825aba6d95d002",
     "locales": [
       "en_US",

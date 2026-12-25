@@ -139,7 +139,7 @@ Each platform builds on its own native runner in parallel; no QEMU emulation.
 1. **prep** - Validation and metadata (version, tags, labels, annotations)
 2. **build** - Matrix builds on native runners (amd64 + arm64 in parallel), pushed by digest
 3. **merge** - Multi-arch manifest from platform digests under the `testing-<sha>` tag
-4. **test** and **scan** - Both start after merge and use its digest. Tests run every suite group on amd64 and `extensions` on arm64. Trivy gates both platform images on native runners. Dockle checks the amd64 image.
+4. **test** and **scan** - Both start after merge and use its digest. Tests run every suite group on amd64, and `extensions` and `features` (which holds the upgrade tests) on arm64. Trivy gates both platform images on native runners. Dockle checks the amd64 image.
 5. **release** - Waits for every test and scan before signing, promotion, and attestation
 6. **create-release** - GitHub Release with generated notes
 7. **verify-public-release** - Verifies the published GitHub Release, manifests, signatures, SBOM and attestation

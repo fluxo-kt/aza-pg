@@ -120,7 +120,7 @@ A newly-published `warn`-level CVE in a transitive (even dev) dep makes the non-
    - `scripts/format-sql.ts` - PostgreSQL formatter
    - `scripts/check-sql.ts` - Custom validator + Squawk linter
 
-**Scope**: every `*.sql` in the repo. `format-sql.ts` and `check-sql.ts` skip `tests/regression/` (upstream test fixtures); `check-sql.ts` also skips the vendored `tests/fixtures/pgflow/`.
+**Scope**: every `*.sql` in the repo. `check-sql.ts` skips the vendored `tests/fixtures/pgflow/`.
 
 ---
 

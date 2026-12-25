@@ -1,75 +1,61 @@
 name: "Test Job Setup"
-description: "Set up Bun, login to GHCR (optional), and load Docker test image"
+description: "Set up Bun and make the image under test available locally as image-name"
 author: "fluxo-kt"
 
 inputs:
-  ghcr-login:
-    description: "Whether to login to GHCR (default: false)"
-    required: false
-    default: "false"
-  ghcr-token:
-    description: "GitHub token for GHCR auth (required if ghcr-login=true)"
-    required: false
-  image-source:
-    description: "Image source: 'artifact', 'cache' or 'registry'"
-    required: true
   image-name:
-    description: "Docker image name/tag to use locally"
+    description: "Local tag the suites use"
     required: true
-  artifact-name:
-    description: "Artifact name (required if image-source=artifact)"
-    required: false
-    default: "docker-image"
-  artifact-path:
-    description: "Artifact download path (used if image-source=artifact)"
-    required: false
-    default: "/tmp"
   cache-key:
-    description: "actions/cache key of the image tarball (required if image-source=cache)"
+    description: "actions/cache key of the tarball ci.yml's build job saved (instead of registry-image)"
     required: false
   registry-image:
-    description: "Full registry image reference (required if image-source=registry)"
+    description: "Registry reference to pull and tag as image-name (instead of cache-key)"
     required: false
-  max-retries:
-    description: "Max retries for registry pull (default: 3)"
+  ghcr-token:
+    description: "Token for the registry pull"
     required: false
-    default: "3"
-
-outputs:
-  bun-version:
-    description: "The Bun version that was installed (only set if image-source is artifact or cache)"
-    value: ${{ steps.setup-bun-artifact.outputs.bun-version }}
-  cache-hit:
-    description: "Whether there was a Bun cache hit (only set if image-source is artifact or cache)"
-    value: ${{ steps.setup-bun-artifact.outputs.cache-hit }}
 
 runs:
   using: "composite"
   steps:
-    # Step 1: Always set up Bun (unless load-test-image will do it)
-    # NOTE: load-test-image calls setup-bun internally when source=registry,
-    # so we only call it here for the artifact and cache sources
     - name: Set up Bun and dependencies
-      id: setup-bun-artifact
-      if: inputs.image-source != 'registry'
       uses: ./.github/actions/setup-bun
 
-    # Step 2: Conditionally login to GHCR
+    # The build job saved the tarball under this key; a miss means it did not run or failed to save, so the test job
+    # fails here instead of testing nothing.
+    - name: Restore image from cache
+      if: inputs.cache-key != ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: /tmp/aza-pg-ci-image.tar.gz
+        key: ${{ inputs.cache-key }}
+        fail-on-cache-miss: true
+
+    # The archive carries the tag ci.yml built; inspect fails here if that is not the tag the suites will ask for.
+    - name: Load image
+      if: inputs.cache-key != ''
+      shell: bash
+      env:
+        IMAGE_NAME: ${{ inputs.image-name }}
+      run: |
+        set -euo pipefail
+        docker load < /tmp/aza-pg-ci-image.tar.gz
+        docker image inspect "$IMAGE_NAME" > /dev/null
+
     - name: Log in to GitHub Container Registry
-      if: inputs.ghcr-login == 'true'
+      if: inputs.registry-image != ''
       uses: ./.github/actions/ghcr-login
       with:
         token: ${{ inputs.ghcr-token }}
 
-    # Step 3: Load test image (from artifact or registry)
-    # NOTE: When source=registry, this step calls setup-bun internally
-    - name: Load test image
-      uses: ./.github/actions/load-test-image
-      with:
-        source: ${{ inputs.image-source }}
-        image-name: ${{ inputs.image-name }}
-        artifact-name: ${{ inputs.artifact-name }}
-        artifact-path: ${{ inputs.artifact-path }}
-        cache-key: ${{ inputs.cache-key }}
-        registry-image: ${{ inputs.registry-image }}
-        max-retries: ${{ inputs.max-retries }}
+    - name: Pull image
+      if: inputs.registry-image != ''
+      shell: bash
+      env:
+        REGISTRY_IMAGE: ${{ inputs.registry-image }}
+        IMAGE_NAME: ${{ inputs.image-name }}
+      run: |
+        set -euo pipefail
+        bun scripts/docker/pull-with-retry.ts --image "$REGISTRY_IMAGE"
+        docker tag "$REGISTRY_IMAGE" "$IMAGE_NAME"

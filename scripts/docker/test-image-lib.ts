@@ -857,6 +857,24 @@ export function testPgmqQueue(container: string): Promise<TestResult> {
   });
 }
 
+/** pgmq calls pg_partman by schema, so this breaks when either moves or their versions stop matching. */
+export function testPgmqPartitionedQueue(container: string): Promise<TestResult> {
+  return check("pgmq - partitioned queue through pg_partman", async () => {
+    await psql(container, "SELECT pgmq.drop_queue('test_part_queue')");
+    await sqlOk(container, "SELECT pgmq.create_partitioned('test_part_queue', '10000', '100000')");
+    try {
+      const sent = await sqlOk(container, `SELECT pgmq.send('test_part_queue', '{"n": 1}'::jsonb)`);
+      const archived = await sqlOk(
+        container,
+        `SELECT pgmq.archive('test_part_queue', ${sent}::bigint)`
+      );
+      expect(archived === "t", `archive returned '${archived}'`);
+    } finally {
+      await psql(container, "SELECT pgmq.drop_queue('test_part_queue')");
+    }
+  });
+}
+
 export function testPgTrgmSimilarity(container: string): Promise<TestResult> {
   return check("pg_trgm - similarity search through a GIN index", async () => {
     await sqlOk(container, [
@@ -1061,5 +1079,6 @@ END $$`
   );
   await psql(container, "DELETE FROM partman.part_config WHERE parent_table LIKE 'public.test_%'");
   await psql(container, "SELECT pgmq.drop_queue('test_queue')");
+  await psql(container, "SELECT pgmq.drop_queue('test_part_queue')");
   await psql(container, "SELECT cron.unschedule('test-cron-run')");
 }

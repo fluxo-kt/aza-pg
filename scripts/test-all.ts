@@ -7,7 +7,7 @@
  * fails `validate` when a `scripts/**\/test-*.ts` suite is missing from SUITES or a workflow names an unknown group.
  *
  * Every suite gets the image as POSTGRES_IMAGE, runs in its own process group, and is reported when it finishes.
- * Then every container, volume, network and fixture tag carrying its scope is removed (TEST_SCOPE_ENV in utils/docker.ts): a suite
+ * Then every container, volume and network carrying its scope is removed (TEST_SCOPE_ENV in utils/docker.ts): a suite
  * killed at its timeout never runs its own teardown, and one that passed but left anything behind fails. Suites
  * run in parallel up to half the Docker daemon's CPUs (reason at `workers`): each one isolates its containers, volumes, networks and ports, so order and
  * neighbours must not matter (--shuffle proves it). A local run stops dispatching before its five-minute ceiling
@@ -36,7 +36,7 @@ import {
 import { DEFAULT_TEST_IMAGE } from "./test/image-resolver";
 import { staleImageReason } from "./nix/image-inputs";
 
-export const GROUPS = ["extensions", "security", "stacks", "features", "regression"] as const;
+export const GROUPS = ["extensions", "security", "stacks", "features"] as const;
 export type Group = (typeof GROUPS)[number];
 
 export interface Suite {
@@ -44,7 +44,6 @@ export interface Suite {
   path: string;
   group: Group;
   args?: string[];
-  importsImages?: boolean;
 }
 
 export const SUITES: Suite[] = [
@@ -52,7 +51,6 @@ export const SUITES: Suite[] = [
   { path: "scripts/test/test-timescaledb-tsl.ts", group: "extensions" },
   { path: "scripts/test/test-pg-partman-bgw.ts", group: "extensions" },
   { path: "scripts/test/test-healthcheck-init.ts", group: "features" },
-  { path: "scripts/test/test-pgmq-functional.ts", group: "extensions" },
   { path: "scripts/test/test-supautils-functional.ts", group: "extensions" },
   { path: "scripts/test/test-pg-net-functional.ts", group: "extensions" },
   { path: "scripts/test/test-hook-extensions.ts", group: "extensions" },
@@ -66,19 +64,18 @@ export const SUITES: Suite[] = [
   { path: "scripts/test/test-memory-fit.ts", group: "features" },
   { path: "scripts/test/test-backup-restore.ts", group: "features" },
   { path: "scripts/test/test-negative-scenarios.ts", group: "features" },
-  { path: "scripts/test/test-load-test-image.ts", group: "features", importsImages: true },
   { path: "scripts/test/test-data-dir-lock.ts", group: "features" },
   { path: "scripts/test/test-major-upgrade.ts", group: "features" },
   { path: "scripts/test/test-pg-cron-postgres-db.ts", group: "features" },
   { path: "scripts/test/test-pgflow.ts", group: "features" },
   { path: "scripts/test/test-pgflow-upgrade.ts", group: "features" },
-  // Pin both modes. An inherited TEST_MODE=regression would run each suite twice without testing the shipped defaults.
-  ...["production", "regression"].flatMap((mode) =>
-    [
-      "scripts/test/test-extension-regression.ts",
-      "scripts/test/test-extension-interactions.ts",
-    ].map((path): Suite => ({ path, group: "regression", args: [`--mode=${mode}`] }))
-  ),
+  // Once with the image's own preload list, once with every optional library added.
+  { path: "scripts/test/test-extension-interactions.ts", group: "extensions" },
+  {
+    path: "scripts/test/test-extension-interactions.ts",
+    group: "extensions",
+    args: ["--all-preloads"],
+  },
 ];
 
 const LOCAL_RUN = Bun.env.CI !== "true";
@@ -275,7 +272,6 @@ async function runSuiteUnguarded(
   const logs = code === 0 ? "" : await scopeLogs(scopePattern, drainBy);
   // A killed suite never ran its teardown; one that passed and still left something behind has a cleanup defect.
   const { found, remaining: leftovers } = await sweepTestScope(scopePattern, {
-    images: !!suite.importsImages,
     deadlineMs: Math.max(1, Math.min(TEST_SCOPE_SWEEP_MS, drainBy - performance.now())),
   });
   // `remaining` also holds listings that failed until the deadline: an unread scope is not a clean one.
@@ -378,7 +374,6 @@ async function main(): Promise<void> {
   // A killed client's create can land after its suite's sweep found the scope empty; one more sweep of the whole run,
   // once every suite has finished, catches those. `\d+-` stops one run's token matching a longer pid's.
   const late = await sweepTestScope(new RegExp(`-${runToken}\\d+-`), {
-    images: queue.some((suite) => suite.importsImages),
     deadlineMs: Math.max(1, Math.min(TEST_SCOPE_SWEEP_MS, finishBy - performance.now())),
   });
 

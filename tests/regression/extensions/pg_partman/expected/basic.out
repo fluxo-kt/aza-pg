@@ -1,8 +1,0 @@
-create_parent
-t
-has_partitions
-t
-parent_table,partition_interval,premake
-public.test_partitioned,@ 1 day,2
-routed
-t

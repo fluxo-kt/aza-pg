@@ -163,21 +163,6 @@ bun run test:all                                    # Full suite
 bun run validate                                    # Validation only (fast)
 ```
 
-**Regression Testing:**
-
-```bash
-# Run all regression tests (extension SQL vs expected output, extension interactions), each with the default
-# preloads and again with the optional preload libraries added; disabled extensions never run
-bun scripts/test-all.ts --group regression
-```
-
-**Test Tiers:**
-
-- **Tier 2**: each extension's SQL against its expected output
-- **Tier 3**: extension interactions
-
-See [docs/REGRESSION-TESTING.md](docs/REGRESSION-TESTING.md) for comprehensive regression testing documentation.
-
 See [docs/BUILD.md](docs/BUILD.md) and [docs/TESTING.md](docs/TESTING.md).
 
 ## Operations

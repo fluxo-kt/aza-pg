@@ -5,12 +5,11 @@ Start with the failure an operator would notice. Reuse an existing suite unless 
 ## Table of Contents
 
 1. [Writing a Docker Suite](#writing-a-docker-suite)
-2. [Regression Testing](#regression-testing)
-3. [Session Isolation Pattern](#session-isolation-pattern)
-4. [Testing Extension Functionality](#testing-extension-functionality)
-5. [Common Pitfalls](#common-pitfalls)
-6. [Coverage](#coverage)
-7. [Running Tests](#running-tests)
+2. [Session Isolation Pattern](#session-isolation-pattern)
+3. [Testing Extension Functionality](#testing-extension-functionality)
+4. [Common Pitfalls](#common-pitfalls)
+5. [Coverage](#coverage)
+6. [Running Tests](#running-tests)
 
 ## Writing a Docker Suite
 
@@ -24,13 +23,7 @@ Every suite must:
 - [ ] Observe readiness with `await waitForPostgres({ container, timeout })` (`scripts/utils/docker.ts`), never a fixed sleep.
 - [ ] Name containers with `generateUniqueContainerName()` and remove them with `docker rm -f -v` in `finally`, never only on the success path.
 
-Use the disposable server lifecycle in `scripts/test/test-extension-regression.ts` for one-shot tests. Reuse `TEST_SERVER` and the shared startup timeout. Diagnose a timeout from the logs before changing the limit.
-
-## Regression Testing
-
-Run `bun scripts/test-all.ts --group regression` for both preload modes. See [regression testing](REGRESSION-TESTING.md) for mode selection and [fixture guidance](../tests/regression/extensions/AGENTS.md) before generating expected rows.
-
-For PGMQ, prefer `bun scripts/test-all.ts scripts/test/test-pgmq-functional.ts`. Direct `--container=NAME` runs require a test server where the postgres role can create and drop a private database and install the extensions. A hard kill can leave that database behind. Verify ownership before removing anything.
+Reuse `TEST_SERVER` and the shared startup timeout. Diagnose a timeout from the logs before changing the limit.
 
 ## Session Isolation Pattern
 
@@ -242,7 +235,7 @@ Stack tests use `scripts/utils/docker-test-config.ts`. It selects isolated confi
 
 ### 9. Missing preloads
 
-Leave `POSTGRES_SHARED_PRELOAD_LIBRARIES` unset when testing image defaults. An incomplete override can hide or cause a failure. Compare the running server's `SHOW shared_preload_libraries` with [the generated preload order](../docker/postgres/IMAGE-CONTENTS.txt). Use `preloadOverride` from `scripts/test/lib/test-mode.ts` for optional regression preloads.
+Leave `POSTGRES_SHARED_PRELOAD_LIBRARIES` unset when testing image defaults. An incomplete override can hide or cause a failure. Compare the running server's `SHOW shared_preload_libraries` with [the generated preload order](../docker/postgres/IMAGE-CONTENTS.txt). To add an optional library, append it to `defaultPreloads` from `scripts/test/lib/default-preloads.ts`.
 
 ## Coverage
 
@@ -250,12 +243,12 @@ The extension catalogue is the generated table in [EXTENSIONS.md](EXTENSIONS.md)
 
 **When to update tests:**
 
-- Extension added or changed → its behaviour check in `scripts/docker/test-image-lib.ts`, and a regression directory if its SQL output is worth pinning ([fixture guidance](../tests/regression/extensions/AGENTS.md))
+- Extension added or changed → its behaviour check in `scripts/docker/test-image-lib.ts`; never a retest of upstream functions we ship unpatched (a patched extension runs its upstream's own suite, `nix/extension-upstream-tests.nix`)
 - Auto-config logic changed → `scripts/test/test-auto-config.ts` and `scripts/test/test-auto-config-units.test.ts`
 
 ## Running Tests
 
-`SUITES` in `scripts/test-all.ts` is the only list of Docker suites; each suite belongs to one group. CI, publish and the manual build workflow run suites only as `bun scripts/test-all.ts --group <group> --image <ref>`.
+`SUITES` in `scripts/test-all.ts` is the only list of Docker suites; each suite belongs to one group. CI and publish run suites only as `bun scripts/test-all.ts --group <group> --image <ref>`.
 
 ```bash
 bun run test                                  # every routine group against the local build (aza-pg:pg19)
@@ -266,13 +259,12 @@ bun scripts/test-all.ts --shuffle             # random order; prints the seed, r
 bun scripts/test-all.ts scripts/test/test-pgflow.ts   # one suite (bun:test suites need this runner)
 ```
 
-| Group        | Proves                                                                                                                      |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| `extensions` | every enabled extension and tool works in the image; disabled ones are absent                                               |
-| `security`   | authentication, roles, pgAudit and network binding defaults                                                                 |
-| `stacks`     | the compose stacks (PgBouncer, exporters, replica) in private staged copies                                                 |
-| `features`   | auto-config, backup/restore, pgflow and its upgrade command, pg_cron, error handling                                        |
-| `regression` | each enabled extension's SQL against its expected output, and extension interactions, also with the optional preloads added |
+| Group        | Proves                                                                                                      |
+| ------------ | ----------------------------------------------------------------------------------------------------------- |
+| `extensions` | every enabled extension and tool works in the image, alone and preloaded together; disabled ones are absent |
+| `security`   | authentication, roles, pgAudit and network binding defaults                                                 |
+| `stacks`     | the compose stacks (PgBouncer, exporters, replica) in private staged copies                                 |
+| `features`   | auto-config, backup/restore, pgflow and its upgrade command, pg_cron, error handling                        |
 
 The runner sizes parallelism from Docker's CPUs. Each suite owns its process and resources. Use `--shuffle` to expose order dependencies. The runner reports each result on completion and exits nonzero on failure.
 

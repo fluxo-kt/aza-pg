@@ -86,7 +86,7 @@ Apply [major compatibility](../../docs/VERSION-MANAGEMENT.md#major-postgresql-co
 
 5. **Trace affected consumers once before edits.** Search the tracked tree for each changed component's name, actual old version, install path and PostgreSQL major path. Include tests, generated inputs, deployments and docs. Inspect partial version assertions and dedicated suites even if the full tag never appears. Keep historical migration inputs intact. Fix active assumptions at their owner.
    - Tools take `binaryPath` or `soFileName` from the manifest. Check callers for hardcoded paths.
-   - `scripts/docker/extension-version-check.ts` owns versions. Keep version strings out of [SQL fixtures](../../tests/regression/extensions/AGENTS.md). When an install method changes, migrate distinct behaviour checks before removing obsolete files.
+   - `scripts/docker/extension-version-check.ts` owns versions. When an install method changes, migrate distinct behaviour checks before removing obsolete files.
 
 6. **Upstream build changes**: for each extension being updated, check the upstream build system and
    dependencies at the exact new tag. An entry with `nix.package` reuses nixpkgs' recipe, which may not follow an
@@ -535,11 +535,6 @@ Incompatibility starts investigation, not permission to remove a shipped capabil
 }
 ```
 
-**Also remove from `scripts/config/size-baselines.json`** if the extension is listed there.
-A disabled extension can never be size-checked (no Docker image runs it), so keeping its entry
-creates false confidence that it's being validated. The `postgis` incident: it was disabled AND
-had the wrong `.so` filename — the dead entry went unnoticed until an explicit audit.
-
 ### 5.5: Updating Disabled Extensions
 
 **Identify** from the generated manifest (manifest-data.ts may compute `enabled`, so grepping it misses entries):
@@ -625,7 +620,7 @@ Prefer the shipped dependency's native configuration probe or validation command
 ### Where Tests Live
 
 Docker suites are `scripts/**/test-*.ts` files listed in `SUITES` in `scripts/test-all.ts`, each with a
-group (`extensions`, `security`, `stacks`, `features`, `regression`); CI runs each group as
+group (`extensions`, `security`, `stacks`, `features`); CI runs each group as
 one job. A new suite must be added to `SUITES` (`bun run validate` fails naming any unregistered one).
 Extension behaviour belongs in the suite of group `extensions` that already owns the extension: `rg`
 the extension name in `scripts/` first. Run one group with
@@ -714,7 +709,6 @@ Follow [the changelog rules](../../docs/CHANGELOG-RULES.md). Compare the last re
   (`versionChunk`, `authHeader`) and rerun Phase 10.
 
 - Verify changed references, versions, URLs, generated outputs and toolchain pins at their consumers. Follow validator diagnostics on a failing case. Replace duplicated policy with its canonical source.
-- Investigate size warnings on the built candidate with `bun scripts/check-size-regression.ts`. Check the actual library, build flags and runtime behavior before adjusting `scripts/config/size-baselines.json`. Only intentional changes justify a new measured range with 10–20% headroom.
 
 ## Phase 10: Final Verification Gate (MANDATORY — The Only Acceptable End State)
 

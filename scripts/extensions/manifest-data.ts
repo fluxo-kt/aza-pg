@@ -131,11 +131,6 @@ export interface RuntimeSpec {
   defaultEnable?: boolean;
   preloadOnly?: boolean; // Extension has no .control file, cannot use CREATE EXTENSION
   /**
-   * If true, enable this shared preload library in regression test mode.
-   * Only applicable when sharedPreload: true and defaultEnable: false.
-   */
-  preloadInComprehensiveTest?: boolean;
-  /**
    * Override the library name for shared_preload_libraries.
    * Defaults to extension name if not specified.
    * Example: pg_partman extension uses pg_partman_bgw.so library
@@ -461,7 +456,6 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     runtime: {
       sharedPreload: true,
       defaultEnable: true,
-      preloadInComprehensiveTest: true,
       preloadLibraryName: "safeupdate",
       notes: ["Requires shared_preload_libraries to intercept UPDATE/DELETE queries."],
     },
@@ -1017,7 +1011,6 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     runtime: {
       sharedPreload: true,
       defaultEnable: false,
-      preloadInComprehensiveTest: true,
       preloadLibraryName: "pg_partman_bgw",
       notes: [
         "Ships the pg_partman_bgw background worker; the Python helper scripts are not included",
@@ -1147,7 +1140,6 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     runtime: {
       sharedPreload: true,
       defaultEnable: false,
-      preloadInComprehensiveTest: true,
     },
     sourceUrl: "https://github.com/pgaudit/set_user",
     docsUrl: "https://github.com/pgaudit/set_user#readme",

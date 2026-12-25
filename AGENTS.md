@@ -75,7 +75,7 @@ bun run lint                # Alias for validate
 bun run test                # Optimized: uses existing build
 bun run test:all            # Complete: rebuilds image + all tests
 bun run test:unit           # Alias for validate (fast checks + unit tests, no Docker)
-bun scripts/test-all.ts scripts/test/test-x.ts  # one suite. Use this runner for bun:test and both regression modes.
+bun scripts/test-all.ts scripts/test/test-x.ts  # one suite. bun:test suites need this runner.
 # Suite runs are evidence only with nothing else loading the host: run builds, scans (security:scan, vulnix) and other
 # test runs before or after, never beside. A starved suite dies at its timeout and looks like an image defect;
 # the verdict prints host load against CPUs.
@@ -90,7 +90,7 @@ bun run cleanup             # Reclaim aza-pg Docker artifacts (cleanup:dry to pr
 
 - **auto_explain**: Module (shared_preload_libraries), NOT extension — NO CREATE EXTENSION needed
 - **Shell safety**: ALL RUN commands MUST use `set -euo pipefail` (not just `set -eu`). In a pipeline, redirect normal `grep` output to `/dev/null` so a match cannot close the pipe early and fail the producer.
-- **Version changes**: Update `manifest-data.ts` (`source.tag`; `pgVersion` follows nixpkgs, `flake.nix` refuses a mismatch) → regenerate → rebuild. Regression expected files (`tests/regression/extensions/*/expected/basic.out`) hold no version strings — `scripts/docker/extension-version-check.ts` checks versions — so never add one
+- **Version changes**: Update `manifest-data.ts` (`source.tag`; `pgVersion` follows nixpkgs, `flake.nix` refuses a mismatch) → regenerate → rebuild. `scripts/docker/extension-version-check.ts` checks versions, so never write one into another test
 - **PgBouncer .pgpass**: Escape ONLY ":" and "\\" (NOT "@" or "&")
 - **Tools vs extensions**: No CREATE EXTENSION on tools (pgbackrest, wal2json, pg_safeupdate)
 - **Container teardown**: remove containers with `docker rm -f -v` — the `-v` drops PG18's anonymous `/var/lib/postgresql` PGDATA volume (named volumes always survive); omitting it orphans one per teardown → silent multi-GB bloat. A test container that is never restarted puts PGDATA on tmpfs (`...TEST_SERVER`, `scripts/utils/docker.ts`; reasons and exceptions there): no volume exists to leak or to mistake for an operator's data. An ad-hoc probe (`docker run <image> psql --version`, a smoke start) takes `--rm`, or its stopped container keeps that volume; a bare `docker create` (e.g. to copy files out) makes the same volume, empty and without the aza-pg marker (no initdb ran), so `bun run cleanup` never finds it: remove it with `docker rm -v`. `-v` is enforced by `Subprocess Calls` in `validate`. Test leftovers clean themselves: test-all sweeps each suite, and both test-all (at start) and `bun run cleanup` remove any test container, volume or network whose creating process is gone (`sweepOrphanedTestResources`; generated names carry that pid), so name test resources only through `generateUnique*Name`. `bun run cleanup` also removes superseded aza-pg images and only lists unattached anonymous aza-pg data volumes, since one may hold an operator's database. `docker run -v <name>:…` creates a named volume that does not exist, so never probe for a volume that way (`docker volume inspect <name>` only reads)

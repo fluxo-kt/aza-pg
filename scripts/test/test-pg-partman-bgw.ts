@@ -13,7 +13,7 @@ import { $ } from "bun";
 import { TIMEOUTS } from "../config/test-timeouts";
 import { TEST_SERVER, generateUniqueContainerName, waitForPostgres } from "../utils/docker";
 import { resolveImageTag } from "./image-resolver";
-import { defaultPreloads } from "./lib/test-mode";
+import { defaultPreloads } from "./lib/default-preloads";
 import { sqlOk } from "../utils/psql";
 
 const container = generateUniqueContainerName("aza-pg-partman-bgw");

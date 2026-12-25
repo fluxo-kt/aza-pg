@@ -27,7 +27,7 @@
 # - build job keys the image by the files the flake reads (flake.lock pins nixpkgs, so they are every input) and
 #   builds + saves the tarball to actions/cache only when no entry has that key, so a commit that changes no image
 #   input reuses the image
-# - test jobs restore the tarball by the same key (via load-test-image, source: cache)
+# - test jobs restore the tarball by the same key (via test-job-setup)
 #
 # Single-platform amd64 with no registry push; publish.yml builds and tests both platforms before each release.
 #
@@ -114,9 +114,6 @@ jobs:
         env:
           CI: "true"
 
-      - name: Repository health check
-        run: bun scripts/ci/repository-health-check.ts
-
   # ==========================================================================
   # Job 2: Build (only when no cached image has this commit's image-input key)
   # ==========================================================================
@@ -158,18 +155,6 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: bun scripts/nix/build-image.ts --tag aza-pg-ci:test
 
-      - name: Monitor cache usage
-        if: steps.cache.outputs.cache-hit != 'true'
-        continue-on-error: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          bun scripts/ci/monitor-cache-usage.ts \
-            --repository ${{ github.repository }} \
-            --platform "linux/amd64" \
-            --github-summary
-
       - name: Export image as tarball
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
@@ -204,8 +189,6 @@ jobs:
             timeout: 7
           - group: features
             timeout: 20
-          - group: regression
-            timeout: 6
 
     steps:
       - name: Checkout repository
@@ -214,8 +197,6 @@ jobs:
       - name: Set up test environment
         uses: ./.github/actions/test-job-setup
         with:
-          ghcr-login: "false"
-          image-source: cache
           cache-key: ${{ needs.build.outputs.image-key }}
           image-name: aza-pg-ci:test
 

@@ -340,7 +340,7 @@ See [EXTENSIONS.md](EXTENSIONS.md) for complete details.
 
 ## Testing & Validation
 
-Run regression test suite:
+Run the test suites:
 
 ```bash
 # Full: build image, validate:all, every routine suite group
@@ -359,7 +359,7 @@ The test suite includes:
 
 - **Validation**: manifest, TypeScript, linting, formatting, docs, shell scripts, YAML
 - **Build**: Docker image build (`bun run build`)
-- **Functional**: the Docker suite groups in `SUITES` of `scripts/test-all.ts` (extensions, security, stacks, features, regression)
+- **Functional**: the Docker suite groups in `SUITES` of `scripts/test-all.ts` (extensions, security, stacks, features)
 
 See [TESTING.md](TESTING.md) for detailed testing documentation.
 

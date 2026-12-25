@@ -1,10 +1,4 @@
-/**
- * Validation result tallying — extracted as a pure function so the pass/skip/fail accounting is
- * unit-testable in isolation.
- */
-
-/** Opt-in subprocess result for a check whose input was unavailable. */
-export const SKIPPED = 77;
+/** Validation result tallying for scripts/validate.ts. */
 
 /** Minimal shape needed to tally an outcome — ValidationResult is assignable to this. */
 export type CheckOutcome = {

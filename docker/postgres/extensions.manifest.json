@@ -299,7 +299,6 @@
       "runtime": {
         "sharedPreload": true,
         "defaultEnable": false,
-        "preloadInComprehensiveTest": true,
         "preloadLibraryName": "pg_partman_bgw",
         "notes": [
           "Ships the pg_partman_bgw background worker; the Python helper scripts are not included",
@@ -388,7 +387,6 @@
       "runtime": {
         "sharedPreload": true,
         "defaultEnable": true,
-        "preloadInComprehensiveTest": true,
         "preloadLibraryName": "safeupdate",
         "notes": [
           "Requires shared_preload_libraries to intercept UPDATE/DELETE queries."
@@ -830,8 +828,7 @@
       },
       "runtime": {
         "sharedPreload": true,
-        "defaultEnable": false,
-        "preloadInComprehensiveTest": true
+        "defaultEnable": false
       },
       "sourceUrl": "https://github.com/pgaudit/set_user",
       "docsUrl": "https://github.com/pgaudit/set_user#readme"

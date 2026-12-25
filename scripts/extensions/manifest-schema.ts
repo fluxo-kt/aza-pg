@@ -66,7 +66,6 @@ export const BuildSpecSchema = type({
  * - defaultEnable: Whether extension should be enabled by default
  * - preloadOnly: Whether extension is SQL-only schema (no CREATE EXTENSION support)
  * - preloadLibraryName: Library name in shared_preload_libraries (if different from extension name)
- * - preloadInComprehensiveTest: Include in comprehensive test preload (even if defaultEnable is false)
  * - notes: Optional runtime configuration notes for users
  */
 export const RuntimeSpecSchema = type({
@@ -74,7 +73,6 @@ export const RuntimeSpecSchema = type({
   "defaultEnable?": "boolean",
   "preloadOnly?": "boolean",
   "preloadLibraryName?": "string",
-  "preloadInComprehensiveTest?": "boolean",
   "notes?": "string[]",
 });
 

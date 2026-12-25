@@ -77,6 +77,7 @@ const PHASES: Array<[string, Check[]]> = [
       lib.testPgPlanFilter,
       lib.testPgRepack,
       lib.testPgmqQueue,
+      lib.testPgmqPartitionedQueue,
       lib.testPgTrgmSimilarity,
       lib.testPgroongaFullText,
       lib.testRumRankedSearch,

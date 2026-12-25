@@ -57,5 +57,5 @@ runs:
         IMAGE_NAME: ${{ inputs.image-name }}
       run: |
         set -euo pipefail
-        bun scripts/docker/pull-with-retry.ts --image "$REGISTRY_IMAGE"
+        docker pull "$REGISTRY_IMAGE" || { sleep 15; docker pull "$REGISTRY_IMAGE"; }
         docker tag "$REGISTRY_IMAGE" "$IMAGE_NAME"

@@ -7,7 +7,7 @@
  */
 import { getErrorMessage } from "./errors";
 
-import { spawn } from "bun";
+import { $, spawn } from "bun";
 import { error, info, success } from "./logger";
 
 /**
@@ -99,6 +99,13 @@ export async function dockerCleanup(containerName: string): Promise<void> {
   } catch {
     // Ignore errors (container might not exist)
   }
+}
+
+/** The registry index's digest, whatever platform is pulled locally. */
+export function inspectDigest(ref: string) {
+  return $`docker buildx imagetools inspect ${ref} --format "{{.Manifest.Digest}}"`
+    .nothrow()
+    .quiet();
 }
 
 export async function hasLocalImage(image: string): Promise<boolean> {

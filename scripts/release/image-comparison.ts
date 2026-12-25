@@ -1,9 +1,7 @@
 import { $ } from "bun";
-import { type } from "arktype";
+import { formatDockerSize, warning } from "../utils/logger";
 import { newestRelease } from "./changelog";
-import { decodeRegistryManifest } from "./registry-retention";
-import { getUncompressedSize } from "../docker/image-metrics";
-import { warning } from "../utils/logger";
+import { runnablePlatforms } from "./verify-sbom";
 
 function megabyteChange(delta: number): string {
   // Release sizes follow Docker's decimal MB, including changes smaller than one MB.
@@ -17,55 +15,22 @@ export function previousRelease(changelog: string, version: string): string | un
   return current < 0 ? undefined : newestRelease(lines.slice(current + 1).join("\n"))?.version;
 }
 
-/** Both inputs are rounded Docker display sizes, so their difference is approximate too. */
-export function sizeDelta(current: string | undefined, previous: string | undefined): string {
-  function bytes(value: string | undefined): number | undefined {
-    const match = /^(\d+(?:\.\d+)?)\s*(B|kB|MB|GB|TB)$/.exec(value ?? "");
-    if (!match) return undefined;
-    return Number(match[1]) * 1000 ** ["B", "kB", "MB", "GB", "TB"].indexOf(match[2] ?? "");
-  }
-  const before = bytes(previous);
-  const after = bytes(current);
-  if (before === undefined || after === undefined) return "unavailable";
-  const delta = after - before;
-  return `≈${megabyteChange(delta)}`;
-}
+type Blob = { digest: string; size: number };
 
-function countReusedLayers(current: readonly string[], previous: readonly string[]): number {
-  // Blob identity, independent of layer position, determines whether a pull can reuse content.
-  const available = new Set(previous);
-  return current.filter((digest) => available.has(digest)).length;
-}
-
-async function platformLayers(reference: string) {
-  const inspect = async (ref: string) =>
-    decodeRegistryManifest(await $`docker buildx imagetools inspect --raw ${ref}`.quiet().json());
-  const index = await inspect(reference);
-  if (!("manifests" in index)) throw new Error(`Expected a platform index for ${reference}`);
-  const repository = reference.split("@")[0];
-  const platforms = index.manifests.filter(
-    (entry) => entry.platform?.os === "linux" && entry.platform.architecture !== "unknown"
-  );
-  if (!platforms.length) throw new Error(`No runnable platforms in ${reference}`);
+/** Compressed layers and download size of each platform image, keyed `linux/amd64`. */
+async function platformImages(repository: string, digest: string) {
+  const inspect = (ref: string) =>
+    $`docker buildx imagetools inspect --raw ${`${repository}@${ref}`}`.quiet().json();
   return new Map(
     await Promise.all(
-      platforms.map(async (entry) => {
-        const platform = entry.platform;
-        if (!platform) throw new Error(`Missing platform for ${entry.digest}`);
-        const key = [platform.os, platform.architecture, platform.variant]
-          .filter(Boolean)
-          .join("/");
-        const manifest = await inspect(`${repository}@${entry.digest}`);
-        if (!("layers" in manifest) || !manifest.layers.length)
-          throw new Error(`No image layers for ${key} in ${reference}`);
-        const blobs = [manifest.config, ...manifest.layers];
-        if (blobs.some((blob) => blob.size === undefined))
-          throw new Error(`Missing compressed blob size for ${key} in ${reference}`);
+      runnablePlatforms(await inspect(digest)).map(async (entry) => {
+        const { config, layers }: { config: Blob; layers: Blob[] } = await inspect(entry.digest);
         return [
-          key,
+          `${entry.platform?.os}/${entry.platform?.architecture}`,
           {
-            layers: manifest.layers.map((layer) => layer.digest),
-            compressedBytes: blobs.reduce((sum, blob) => sum + (blob.size ?? 0), 0),
+            digest: entry.digest,
+            layers: layers.map((layer) => layer.digest),
+            bytes: layers.reduce((sum, layer) => sum + layer.size, config.size),
           },
         ] as const;
       })
@@ -73,66 +38,77 @@ async function platformLayers(reference: string) {
   );
 }
 
-/** Preserve byte measurements in notes so later releases can compare without pulling old images. */
-export async function imageComparison(
+/**
+ * Takes the platform image by its own digest: a Docker store holding the index for another platform refuses to run it.
+ *
+ * Unpacked size of the amd64 image's files, counted inside a throwaway container. `docker image inspect` .Size is the
+ * compressed size under the containerd image store (Docker 29's default, as on the CI runners). `du` counts the files
+ * whatever the store: root so no unreadable directory is skipped, `-x` so /proc, /sys and /dev are not counted.
+ */
+async function unpackedBytes(image: string): Promise<number> {
+  const du =
+    await $`docker run --rm --platform linux/amd64 --network none --user 0 --entrypoint du ${image} -sxb /`
+      .quiet()
+      .text();
+  const bytes = Number.parseInt(du, 10);
+  if (!Number.isFinite(bytes)) throw new Error(`du printed no size for ${image}: ${du}`);
+  return bytes;
+}
+
+/**
+ * Size lines for the release notes, compared with the previous release. The image is already public when they are
+ * written, so a failed measurement is reported in them instead of stopping the release.
+ */
+export async function imageDetails(
   repository: string,
   digest: string,
-  previousVersion: string,
-  sizes: { uncompressedSize?: string; uncompressedBytes?: number }
+  previousVersion: string | undefined
 ): Promise<string[]> {
-  const release = type({ body: "string", url: "string" })(
-    await $`gh release view ${`v${previousVersion}`} --repo fluxo-kt/aza-pg --json body,url`
-      .quiet()
-      .json()
-  );
-  if (release instanceof type.errors) throw new Error(release.summary);
-  const previousDigest = /^- \*\*Digest\*\*: `(sha256:[a-f0-9]{64})`$/m.exec(release.body)?.[1];
-  if (!previousDigest) throw new Error("Previous release has no immutable image digest");
-  const [current, previous] = await Promise.all([
-    platformLayers(`${repository}@${digest}`),
-    platformLayers(`${repository}@${previousDigest}`),
-  ]);
-  const platforms = [...current].sort(([a], [b]) => a.localeCompare(b));
-  const approximateSizeChange = () =>
-    `${sizeDelta(sizes.uncompressedSize, /^- \*\*Uncompressed Size\*\*: ([0-9.]+(?:B|kB|MB|GB|TB))/m.exec(release.body)?.[1])} (rounded published sizes)`;
-  let uncompressedDelta: string;
-  if (sizes.uncompressedBytes !== undefined) {
-    if (!Number.isSafeInteger(sizes.uncompressedBytes) || sizes.uncompressedBytes < 0)
-      throw new Error("Uncompressed size must be a nonnegative integer byte count");
-    const recorded = /^- \*\*Uncompressed Size\*\*: .+\(disk usage, (\d+) bytes\)$/m.exec(
-      release.body
-    )?.[1];
-    let before = recorded === undefined ? undefined : Number(recorded);
-    try {
-      if (before === undefined) {
-        // Older notes contain rounded sizes only. Measure the same amd64 du route once.
-        const reference = `${repository}@${previousDigest}`;
-        await $`docker pull --platform linux/amd64 ${reference}`.quiet();
-        before = await getUncompressedSize(reference);
-      }
-      if (!Number.isSafeInteger(before) || before < 0)
-        throw new Error("Previous release has an invalid uncompressed byte count");
-      uncompressedDelta = megabyteChange(sizes.uncompressedBytes - before);
-    } catch (cause) {
-      // Filesystem metrics are independent of registry blob reuse. Keep the evidence already read.
-      warning(
-        `Using rounded published sizes because the previous image measurement failed (${String(cause)})`
+  const lines: string[] = [];
+  try {
+    const current = await platformImages(repository, digest);
+    const amd64 = current.get("linux/amd64");
+    if (!amd64) throw new Error(`${digest} has no linux/amd64 image`);
+    const unpacked = await unpackedBytes(`${repository}@${amd64.digest}`);
+    lines.push(
+      `- **Compressed Size**: ${formatDockerSize(amd64.bytes)} (wire transfer)`,
+      // The next release reads this byte count back, so it can compare without pulling this image.
+      `- **Uncompressed Size**: ${formatDockerSize(unpacked)} (disk usage, ${unpacked} bytes)`,
+      `- **Layers**: ${amd64.layers.length}`
+    );
+    if (!previousVersion) return lines;
+
+    const release: { body: string; url: string } =
+      await $`gh release view ${`v${previousVersion}`} --repo fluxo-kt/aza-pg --json body,url`
+        .quiet()
+        .json();
+    const previousDigest = /^- \*\*Digest\*\*: `(sha256:[a-f0-9]{64})`$/m.exec(release.body)?.[1];
+    const previousBytes = /\(disk usage, (\d+) bytes\)$/m.exec(release.body)?.[1];
+    if (!previousDigest || !previousBytes)
+      throw new Error(`v${previousVersion}'s notes hold no image digest or byte count`);
+    const previous = await platformImages(repository, previousDigest);
+    const comparison = [`- **Compared with**: [v${previousVersion}](${release.url})`];
+    for (const [platform, { layers, bytes }] of [...current].sort(([a], [b]) =>
+      a.localeCompare(b)
+    )) {
+      const before = previous.get(platform);
+      if (!before) continue;
+      // A pull reuses a layer by its digest, wherever it sits in the image.
+      const reused = layers.filter((layer) => before.layers.includes(layer)).length;
+      comparison.push(
+        `- **Unchanged layers (${platform})**: ${reused} of ${layers.length}`,
+        `- **Compressed size change (${platform})**: ${megabyteChange(bytes - before.bytes)}`
       );
-      uncompressedDelta = approximateSizeChange();
     }
-  } else uncompressedDelta = approximateSizeChange();
-  return [
-    `- **Compared with**: [v${previousVersion}](${release.url})`,
-    ...platforms.map(([platform, { layers }]) => {
-      const before = previous.get(platform);
-      return `- **Unchanged layers (${platform})**: ${before ? `${countReusedLayers(layers, before.layers)} of ${layers.length}` : "unavailable (platform absent from previous release)"}`;
-    }),
-    ...platforms.map(([platform, image]) => {
-      const before = previous.get(platform);
-      // Bytes come from the same manifest descriptors as promotion's compressed-size metric.
-      const delta = before ? image.compressedBytes - before.compressedBytes : undefined;
-      return `- **Compressed size change (${platform})**: ${delta === undefined ? "unavailable" : megabyteChange(delta)}`;
-    }),
-    `- **Uncompressed size change (linux/amd64)**: ${uncompressedDelta}`,
-  ];
+    lines.push(
+      "",
+      ...comparison,
+      `- **Uncompressed size change (linux/amd64)**: ${megabyteChange(unpacked - Number(previousBytes))}`
+    );
+  } catch (cause) {
+    const reason = cause instanceof $.ShellError ? cause.stderr.toString() : String(cause);
+    warning(`Image size details incomplete: ${reason}`);
+    lines.push("- **Size comparison**: unavailable");
+  }
+  return lines;
 }

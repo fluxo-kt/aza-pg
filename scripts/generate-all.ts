@@ -18,7 +18,6 @@ const phases = [
     ["Configs", "scripts/config-generator/generator.ts"],
     ["Docs Data", "scripts/generate-docs-data.ts"],
     ["Markdown", "scripts/extensions/render-markdown.ts"],
-    ["Workflow Config", "scripts/ci/generate-workflow-config.ts"],
     ["Entrypoint", "scripts/docker/generate-entrypoint.ts"],
     ["Image Contents", "scripts/docker/generate-image-contents.ts"],
   ],

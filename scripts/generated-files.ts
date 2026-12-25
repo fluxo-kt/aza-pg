@@ -14,7 +14,6 @@
 export const GENERATED_JSON_TO_FORMAT = [
   "docker/postgres/extensions.manifest.json",
   "docker/postgres/previous-image.json",
-  ".github/workflow-config.json",
 ] as const;
 
 export const GENERATED_FILES = [

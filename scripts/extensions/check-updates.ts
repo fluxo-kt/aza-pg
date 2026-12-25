@@ -21,7 +21,7 @@ import { MANIFEST_ENTRIES, MANIFEST_METADATA } from "./manifest-data";
 import type { SourceSpec } from "./manifest-data";
 import { workingTreeTrackedFiles } from "../utils/git-files";
 import { pinnedImages, type PinnedImage } from "../utils/stack-images";
-import { inspectDigest } from "../utils/oci-metadata";
+import { inspectDigest } from "../utils/docker";
 import { TOOLS, TOOL_NAMES, toolVersions } from "../nix/tools";
 
 import { summarizeUpdates, type UpdateInfo } from "./update-report";

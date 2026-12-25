@@ -510,8 +510,8 @@ sudo chown 999:999 stacks/primary/certs/server.key stacks/primary/certs/server.c
 cd stacks/primary
 docker compose up -d
 
-# 5. Enable TLS with ALTER SYSTEM (stored in the data directory; stacks/*/configs files are generated
-#    and overwritten by `bun run generate`). One -c per statement: ALTER SYSTEM cannot run in a transaction.
+# 5. Enable TLS with ALTER SYSTEM (stored in the data directory, so updating the stack files
+#    keeps it). One -c per statement: ALTER SYSTEM cannot run in a transaction.
 docker exec aza-pg-postgres-primary psql -U postgres \
   -c "ALTER SYSTEM SET ssl_cert_file = '/etc/postgresql/certs/server.crt'" \
   -c "ALTER SYSTEM SET ssl_key_file = '/etc/postgresql/certs/server.key'" \
@@ -528,7 +528,7 @@ docker exec aza-pg-postgres-primary psql -U postgres -c "SHOW ssl;"  # Should sh
 # 1. Generate and mount certs (see Scenario 1)
 
 # 2. Edit stacks/primary/configs/pg_hba.conf - change 'host' to 'hostssl'
-#    (the file is generated: `bun run generate` overwrites it, so keep this change in your deployment copy)
+#    (repeat this after replacing the stack files with a newer version)
 #    Before: host    all    all    10.0.0.0/8    scram-sha-256
 #    After:  hostssl all    all    10.0.0.0/8    scram-sha-256
 

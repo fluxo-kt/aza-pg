@@ -27,24 +27,4 @@ export const GENERATED_FILES = [
   // Documentation
   "docs/.generated/docs-data.json",
   "docs/EXTENSIONS.md",
-
-  // PostgreSQL configs - base
-  "docker/postgres/configs/postgresql-base.conf",
-
-  // PostgreSQL configs - primary stack
-  "stacks/primary/configs/postgresql-primary.conf",
-  "stacks/primary/configs/pg_hba.conf",
-  "stacks/primary/configs/pg_ident.conf",
-
-  // PostgreSQL configs - replica stack
-  "stacks/replica/configs/postgresql-replica.conf",
-  "stacks/replica/configs/pg_hba.conf",
-  "stacks/replica/configs/pg_ident.conf",
-
-  // PostgreSQL configs - single stack
-  "stacks/single/configs/postgresql.conf",
-  "stacks/single/configs/pg_hba.conf",
-  "stacks/single/configs/pg_ident.conf",
 ] as const;
-
-export type GeneratedFile = (typeof GENERATED_FILES)[number];

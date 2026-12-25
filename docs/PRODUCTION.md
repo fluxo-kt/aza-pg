@@ -66,7 +66,7 @@ The primary stack uses **asynchronous replication** by default (`synchronous_sta
 
 To enable synchronous replication:
 
-1. Run `ALTER SYSTEM SET synchronous_standby_names = 'walreceiver'` on the primary (not in `stacks/primary/configs/postgresql-primary.conf`: that file is generated and `bun run generate` overwrites it)
+1. Run `ALTER SYSTEM SET synchronous_standby_names = 'walreceiver'` on the primary (it is stored in the data directory; an edit to `stacks/primary/configs/postgresql-primary.conf` is lost when you replace the stack files with a newer version)
 2. Use `'walreceiver'` — the replica stack's `primary_conninfo` (written by `pg_basebackup -R`) sets no `application_name`, so the standby reports PostgreSQL's default `walreceiver`; check `SELECT application_name FROM pg_stat_replication;`
 3. Reload: `SELECT pg_reload_conf();` (the setting needs no restart)
 4. Verify: `SELECT sync_state FROM pg_stat_replication;` should show `sync` instead of `async`

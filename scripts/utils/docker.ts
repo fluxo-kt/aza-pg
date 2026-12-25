@@ -355,18 +355,6 @@ export async function dockerRun(args: string[]): Promise<{ success: boolean; out
 }
 
 /**
- * Run docker command and stream output
- */
-export async function dockerRunLive(args: string[]): Promise<number> {
-  const proc = spawn(["docker", ...args], {
-    stdout: "inherit",
-    stderr: "inherit",
-  });
-
-  return await proc.exited;
-}
-
-/**
  * test-all sets this per suite to a token of [a-z0-9] only (it goes into a regex and into hostnames). Every name below
  * carries it between dashes, so sweepTestScope can find whatever a suite left behind — a suite killed at its
  * timeout never runs its own teardown. Child processes inherit it, so suites that run other suites are covered.

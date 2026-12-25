@@ -279,8 +279,7 @@ async function validate(
     {
       name: "PostgreSQL Config Validation",
       command: ["bun", "scripts/config-generator/validate-configs.ts"],
-      description:
-        "Shipped postgresql.conf files: valid GUC names, no setting the entrypoint auto-tunes",
+      description: "Shipped postgresql.conf files set nothing the entrypoint auto-tunes",
       required: true,
     },
     {

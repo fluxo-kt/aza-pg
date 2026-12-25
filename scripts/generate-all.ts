@@ -15,7 +15,7 @@ const phases = [
     ["Previous Image", "scripts/docker/generate-previous-image.ts"],
   ],
   [
-    ["Configs", "scripts/config-generator/generator.ts"],
+    ["Extension init and health check", "scripts/config-generator/generator.ts"],
     ["Docs Data", "scripts/generate-docs-data.ts"],
     ["Markdown", "scripts/extensions/render-markdown.ts"],
     ["Entrypoint", "scripts/docker/generate-entrypoint.ts"],

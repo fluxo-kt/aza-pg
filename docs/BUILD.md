@@ -576,7 +576,7 @@ bun run test:all                      # Full test suite
 bun run validate                      # Validation only (fast)
 
 # Generate
-bun run generate                      # Regenerate all configs
+bun run generate                      # Regenerate files from the manifest
 
 # Deploy
 cd stacks/primary && docker compose up  # Test locally

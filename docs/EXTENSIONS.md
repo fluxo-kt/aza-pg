@@ -560,7 +560,6 @@ If validation fails incorrectly:
 
 - Type safety for manifest structure
 - Fast execution (Bun native JSON parsing)
-- Consistent with config-generator tooling
 
 **Why Preflight vs Post-Build?**
 

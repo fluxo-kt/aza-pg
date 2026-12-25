@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **vectorscale 0.9.1** carries upstream's unreleased PostgreSQL 19 port.
 - **pg_jsonschema 0.3.4** is built with pgrx 0.19.5 for PostgreSQL 19.
 - **pg_plan_filter 1.0.0** carries an unmerged upstream pull request for PostgreSQL 19.
+- The ARM64 image grows from 441 MB to 448 MB (`docker images`). It now includes `curl` and `tar`, which fetch and unpack the 18 server for the upgrade; the rest is PostgreSQL 19 and a larger pgvectorscale library.
 
 ### Compose deployments
 

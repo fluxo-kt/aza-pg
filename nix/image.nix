@@ -165,8 +165,6 @@ let
 in
 pkgs.dockerTools.streamLayeredImage rec {
   name = "aza-pg";
-  # docker load creates this name, so the variant carrying an unshipped upgrade gets its own: under the shipped name,
-  # loading it re-pointed aza-pg:pg<major> (the image every suite tests as the release) at the variant.
   tag = "pg${pgMajor}";
   inherit contents;
   extraCommands = baseCommands + ''

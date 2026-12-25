@@ -37,7 +37,7 @@ The entrypoint looks for the previous cluster beside an empty target data direct
 - Its first-start migration then updates every extension, analyses statistics `pg_upgrade` does not carry, and runs `pgbackrest stanza-upgrade` for each configured stanza. The repository must be reachable. Unmeasured: the stanza's next backup is expected to be a full one.
 - If startup fails, keep the logs and both directories. Follow [rollback procedures](#rollback-procedures) before starting either image.
 
-The container stops instead of upgrading, naming the reason, for a **replica** (upgrade the primary, then re-clone the replica from it) and on an image that does not carry the upgrade, for a cluster of a major other than the one the image upgrades from, and beside a cluster of a newer major (run the image that made it; this image only serves its own PGDATA beside one, as a rollback from that upgrade).
+The container stops instead of upgrading, naming the reason, for a **replica** (upgrade the primary, then re-clone the replica from it), for a cluster of a major other than the one the image upgrades from, and beside a cluster of a newer major (run the image that made it; this image only serves its own PGDATA beside one, as a rollback from that upgrade).
 
 #### PostgreSQL 18 to 19
 

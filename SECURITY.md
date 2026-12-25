@@ -4,8 +4,8 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 18.x    | :white_check_mark: |
-| < 18.0  | :x:                |
+| 19.x    | :white_check_mark: |
+| < 19.0  | :x:                |
 
 ## Reporting Security Vulnerabilities
 

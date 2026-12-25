@@ -37,7 +37,7 @@ The entrypoint looks for the previous cluster beside an empty target data direct
 - Its first-start migration then updates every extension, analyses statistics `pg_upgrade` does not carry, and runs `pgbackrest stanza-upgrade` for each configured stanza. The repository must be reachable. Unmeasured: the stanza's next backup is expected to be a full one.
 - If startup fails, keep the logs and both directories. Follow [rollback procedures](#rollback-procedures) before starting either image.
 
-The container stops instead of upgrading, naming the reason, for a **replica** (upgrade the primary, then re-clone the replica from it) and on an image that does not carry the upgrade, for a cluster of a major other than the one the image upgrades from, and beside a cluster of a newer major (run the image that made it; this image only serves its own PGDATA beside one, as a rollback from that upgrade).
+The container stops instead of upgrading, naming the reason, for a **replica** (upgrade the primary, then re-clone the replica from it), for a cluster of a major other than the one the image upgrades from, and beside a cluster of a newer major (run the image that made it; this image only serves its own PGDATA beside one, as a rollback from that upgrade).
 
 #### PostgreSQL 18 to 19
 
@@ -110,7 +110,7 @@ docker compose exec postgres postgres -C <parameter-name>
 
 Stop writes, preserve both clusters and record the transfer mode and whether the target server started. Elapsed time cannot determine whether the old cluster is safe.
 
-- **Link mode:** after the new server starts, shared files can have changed even before clients connect. Never restart the old cluster. Restore the verified backup to a separate volume using the original digest and key. Before first target startup, reuse the old directory only after confirming the upgrade script restored it. See [PostgreSQL recovery rules](https://www.postgresql.org/docs/18/pgupgrade.html) (read 2026-12-12).
+- **Link mode:** after the new server starts, shared files can have changed even before clients connect. Never restart the old cluster. Restore the verified backup to a separate volume using the original digest and key. Before first target startup, reuse the old directory only after confirming the upgrade script restored it. See [PostgreSQL recovery rules](https://www.postgresql.org/docs/19/pgupgrade.html) (read 2026-12-25).
 - **Clone or copy:** an intact old cluster can be started with the original image and its original data path after stopping the target. It lacks later writes. If either side accepted writes, reconcile them before switching traffic. Never remove a directory to bypass a divergence warning.
 - **Unknown state or incompatible in-place extension changes:** recover on a separate volume from the verified backup. Confirm data, keys and application behavior before switching over.
 

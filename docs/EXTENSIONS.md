@@ -133,7 +133,7 @@ The tables below are generated from `extensions.manifest.json`. Columns indicate
 
 | Extension                                                            | Version                                                               | Enabled by Default | Shared Preload | Documentation                                           | Notes                                                                |
 | -------------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------ | -------------- | ------------------------------------------------------- | -------------------------------------------------------------------- |
-| [`pgaudit`](https://github.com/pgaudit/pgaudit)                      | [18.1](https://github.com/pgaudit/pgaudit/releases/tag/18.1)          | Yes                | Yes            | [Docs](https://www.pgaudit.org)                         | Detailed auditing for DDL/DML activity with class-level granularity. |
+| [`pgaudit`](https://github.com/pgaudit/pgaudit)                      | [19.0](https://github.com/pgaudit/pgaudit/releases/tag/19.0)          | Yes                | Yes            | [Docs](https://www.pgaudit.org)                         | Detailed auditing for DDL/DML activity with class-level granularity. |
 | [`pgsodium`](https://github.com/michelp/pgsodium)                    | [v3.1.11](https://github.com/michelp/pgsodium/releases/tag/v3.1.11)   | Yes                | Yes            | [Docs](https://michelp.github.io/pgsodium)              | Modern cryptography and envelope encryption with libsodium.          |
 | [`set_user (pgaudit_set_user)`](https://github.com/pgaudit/set_user) | [REL4_3_0](https://github.com/pgaudit/set_user/releases/tag/REL4_3_0) | No                 | Yes            | [Docs](https://github.com/pgaudit/set_user#readme)      | Audited SET ROLE helper complementing pgaudit.                       |
 | [`supabase_vault (vault)`](https://github.com/supabase/vault)        | [v0.3.2](https://github.com/supabase/vault/releases/tag/v0.3.2)       | Yes                | Yes            | [Docs](https://supabase.com/docs/guides/database/vault) | Supabase secret store for encrypted application credentials.         |
@@ -254,7 +254,7 @@ SELECT http_set_curlopt('CURLOPT_SSL_VERIFYPEER', '1');
 
 ## Compatibility Exceptions
 
-- **Citus** – not in the manifest: it failed to build against PostgreSQL 18. Re-check upstream PG18 support before adding it.
+- **Citus** – not in the manifest: it failed to build against PostgreSQL 18. Check that upstream supports the current major before adding it.
 
 ## Enabling and Disabling Extensions
 
@@ -564,7 +564,7 @@ If validation fails incorrectly:
 
 **Why Preflight vs Post-Build?**
 
-- Catch errors before a long Docker build
+- Catch errors before a long image build
 - Immediate feedback loop
 - Prevents CI/CD failures late in pipeline
 

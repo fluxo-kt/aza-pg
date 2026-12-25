@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { TEST_SERVER_MEMORY, generateUniqueContainerName, waitForPostgres } from "../utils/docker";
 import { resolveImageTag } from "./image-resolver";
-import { defaultPreloads } from "./lib/test-mode";
+import { defaultPreloads } from "./lib/default-preloads";
 import { sqlOk } from "../utils/psql";
 
 const image = resolveImageTag();

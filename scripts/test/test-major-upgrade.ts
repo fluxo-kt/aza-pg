@@ -4,13 +4,7 @@
  * this image's PostgreSQL major with no operator step, never lose it, and stop where it cannot.
  *
  * The old cluster is made by the real previous release (MANIFEST_METADATA.previousImage), so the upgrade fetches and
- * runs that release's server. Images built with shipMajorUpgrade off lack the upgrade; for
- * those the suite checks the shipped image refuses (stops, data untouched) and runs the upgrade on the variant
- * `bun scripts/nix/build-image.ts --major-upgrade` builds, tagged `<image>-major-upgrade`.
- * While the previous release has this image's major (pg_upgrade works within one major), its cluster is placed at the
- * path of the major below, which is all the entrypoint uses to tell majors apart. That is a rehearsal of the steps: old
- * and new server share every setting, catalog and major-numbered path, so it cannot show what a new major breaks. The
- * suite prints that, because its pass is what readers quote. Only a candidate image of the next major proves the upgrade.
+ * runs that release's server.
  *
  * Usage: bun scripts/test-all.ts scripts/test/test-major-upgrade.ts
  */
@@ -18,10 +12,9 @@
 import { dirname } from "node:path";
 import { $ } from "bun";
 import { afterAll, expect, test } from "bun:test";
-import { MANIFEST_ENTRIES, MANIFEST_METADATA } from "../extensions/manifest-data";
+import { MANIFEST_METADATA } from "../extensions/manifest-data";
 import { sqlOk } from "../utils/psql";
 import { TEST_SERVER_MEMORY, generateUniqueContainerName, waitForPostgres } from "../utils/docker";
-import { staleImageReason } from "../nix/image-inputs";
 import { resolveImageTag } from "./image-resolver";
 
 const IMAGE = resolveImageTag({ argv: [] });
@@ -50,13 +43,6 @@ afterAll(async () => {
   for (const name of created) await $`docker rm -f -v ${name}`.nothrow().quiet();
   await $`docker volume rm -f ${volume}`.nothrow().quiet();
 });
-
-const hasUpgrade = async (image: string) =>
-  (
-    await $`docker run --rm --pull=never --entrypoint sh ${image} -c ${"command -v aza-pg-major-upgrade"}`
-      .nothrow()
-      .quiet()
-  ).exitCode === 0;
 
 /** Starts `image` detached on the shared volume. */
 async function start(
@@ -116,56 +102,27 @@ test("the previous release's cluster is upgraded at start, refused where it must
   const major = Number(
     (await $`docker run --rm --entrypoint sh ${IMAGE} -c ${"echo $PG_MAJOR"}`.quiet().text()).trim()
   );
-  // The flag decides which image carries the upgrade, never what IMAGE happens to contain: a tag re-pointed at the
-  // variant once made every suite test it as the release, while this suite silently skipped the shipped refusal.
-  const shipsUpgrade = MANIFEST_METADATA.shipMajorUpgrade;
-  if ((await hasUpgrade(IMAGE)) !== shipsUpgrade)
-    throw new Error(
-      `${IMAGE} ${shipsUpgrade ? "lacks" : "carries"} the upgrade although shipMajorUpgrade is ${shipsUpgrade}: it is not the release image; rebuild it with bun run build`
-    );
-  const upgradeImage = shipsUpgrade ? IMAGE : `${IMAGE}-major-upgrade`;
-  if (!(await hasUpgrade(upgradeImage)))
-    throw new Error(
-      `${upgradeImage} is missing or lacks the upgrade: bun scripts/nix/build-image.ts --major-upgrade --tag ${upgradeImage}`
-    );
-  // test-all checks only the image it was given; a variant built from older sources would test old code.
-  const stale = await staleImageReason(upgradeImage);
-  if (stale) throw new Error(stale);
   const oldMajor = Number(
     (
       await $`docker run --rm --entrypoint sh ${PREVIOUS} -c ${"echo $PG_MAJOR"}`.quiet().text()
     ).trim()
   );
-  if (oldMajor === major)
-    console.log(
-      `REHEARSAL ONLY: both images are PostgreSQL ${major}. A pass shows the upgrade steps run; it does NOT show that a cluster can move to PostgreSQL ${major + 1}. Only this suite on a PostgreSQL ${major + 1} candidate image shows that.`
-    );
-  const oldData = `/var/lib/postgresql/${oldMajor === major ? major - 1 : oldMajor}/docker`;
+  const oldData = `/var/lib/postgresql/${oldMajor}/docker`;
   const newData = `/var/lib/postgresql/${major}/docker`;
   const pending = "/var/lib/postgresql/.aza-upgrade-pending";
 
   // The candidate must refuse an unsupported cluster when it is the only one.
   const decoy = "/var/lib/postgresql/16/docker/PG_VERSION";
   await onVolume(`mkdir -p ${dirname(decoy)} && echo 16 > ${decoy}`);
-  const unsupported = await stopped(await start(upgradeImage));
+  const unsupported = await stopped(await start(IMAGE));
   expect(unsupported.code).toBe(1);
   expect(unsupported.log).toContain(`upgrades only from PostgreSQL ${oldMajor}`);
 
   // The previous release makes the cluster; regproc is a type pg_upgrade refuses in user tables (a real failure).
-  // Keep the repository bound to the source even when the test places it under a synthetic major.
-  const oldEnv = [`PGDATA=${oldData}`, `PGBACKREST_PG1_PATH=${oldData}`, ...BACKREST];
+
   // Only the candidate should see the unsupported sibling during initialization.
-  const old = await start(PREVIOUS, oldEnv, ["--tmpfs", dirname(decoy)]);
+  const old = await start(PREVIOUS, BACKREST, ["--tmpfs", dirname(decoy)]);
   await waitForPostgres({ container: old, timeout: 120 });
-  const oldTimescaleVersion = await sqlOk(
-    old,
-    "SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'"
-  );
-  const timescaleSource = MANIFEST_ENTRIES.find(({ name }) => name === "timescaledb")?.source;
-  if (timescaleSource?.type !== "git")
-    throw new Error("Missing TimescaleDB release in the manifest");
-  const sameMajorLibraryMismatch =
-    oldMajor === major && oldTimescaleVersion !== timescaleSource.tag;
   await sqlOk(old, [
     "CREATE TABLE kept (v int)",
     "INSERT INTO kept VALUES (42)",
@@ -180,6 +137,8 @@ test("the previous release's cluster is upgraded at start, refused where it must
     // Operator state outside relation data, each lost by a bare pg_upgrade: ALTER SYSTEM's file, and pgsodium's root key.
     "ALTER SYSTEM SET log_min_duration_statement = 4321",
     "ALTER SYSTEM SET archive_mode = on",
+    "ALTER SYSTEM SET io_workers = 5",
+    "ALTER ROLE postgres SET escape_string_warning = off",
     "ALTER SYSTEM SET archive_command = 'pgbackrest archive-push %p'",
     `SELECT vault.create_secret('${SECRET}')`,
   ]);
@@ -188,51 +147,19 @@ test("the previous release's cluster is upgraded at start, refused where it must
   await pgbackrest(old, "stanza-create");
   await $`docker stop ${old}`.quiet();
 
-  if (sameMajorLibraryMismatch) {
-    // Test the real minor upgrade on a copy before removing the versioned extension from the synthetic transfer.
-    // pg_upgrade must resolve the old library name, which a minor release intentionally replaces.
-    // The failed startup above can already have made the target directory. Copy its contents into the exact PGDATA.
-    await onVolume(
-      `mkdir -p ${newData} && rmdir ${newData} && cp -a ${oldData} ${newData} && test -s ${newData}/PG_VERSION`
-    );
-    const minor = await start(
-      IMAGE,
-      [`PGDATA=${newData}`],
-      [],
-      ["postgres", "-c", "archive_mode=off"]
-    );
-    await waitForPostgres({ container: minor, timeout: 120 });
-    expect(
-      await sqlOk(minor, "SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'")
-    ).toBe(timescaleSource.tag);
-    await checkCompressedRows(minor);
-    await $`docker stop ${minor}`.quiet();
-    await onVolume(`rm -r ${newData}`);
-    const source = await start(PREVIOUS, oldEnv);
-    await waitForPostgres({ container: source, timeout: 120 });
-    await sqlOk(source, ["DROP TABLE metrics", "DROP EXTENSION timescaledb"]);
-    await $`docker stop ${source}`.quiet();
-  }
-
-  if (upgradeImage !== IMAGE) {
-    const shipped = await stopped(await start(IMAGE));
-    expect(shipped.code).toBe(1);
-    expect(shipped.log).toContain("this image does not upgrade from that major");
-  }
-
   await onVolume(`touch ${oldData}/standby.signal`);
-  const standby = await stopped(await start(upgradeImage));
+  const standby = await stopped(await start(IMAGE));
   expect(standby.code).toBe(1);
   expect(standby.log).toContain("a standby is not upgraded");
   await onVolume(`rm ${oldData}/standby.signal && touch ${oldData}/recovery.signal`);
-  const restoring = await stopped(await start(upgradeImage));
+  const restoring = await stopped(await start(IMAGE));
   expect(restoring.code).toBe(1);
   expect(restoring.log).toContain("its restore is not finished");
   await onVolume(`rm ${oldData}/recovery.signal`);
 
   // Offline: the stop must come before anything touches the data and print the command that fills the old server from
   // the previous image; running exactly that command (volume substituted) must make every later start work offline.
-  const offline = await stopped(await start(upgradeImage, [], ["--network", "none"]));
+  const offline = await stopped(await start(IMAGE, [], ["--network", "none"]));
   expect(offline.code).toBe(1);
   const fill = offline.log.split("\n").find((l) => l.trim().startsWith("docker run"));
   if (!fill) throw new Error(`no copy command in the offline stop:\n${offline.log}`);
@@ -241,13 +168,13 @@ test("the previous release's cluster is upgraded at start, refused where it must
 
   // An unrecognized file in the target can be operator data. An initdb failure must never delete it.
   await onVolume(`printf retained > ${newData}/operator-file`);
-  const nonempty = await stopped(await start(upgradeImage, [], ["--network", "none"]));
+  const nonempty = await stopped(await start(IMAGE, [], ["--network", "none"]));
   expect(nonempty.code).toBe(1);
   expect(await onVolume(`cat ${newData}/operator-file`)).toBe("retained");
   expect(nonempty.log).toContain("upgrade target is not empty");
   await onVolume(`rm ${newData}/operator-file`);
 
-  const failed = await stopped(await start(upgradeImage, [], ["--network", "none"]));
+  const failed = await stopped(await start(IMAGE, [], ["--network", "none"]));
   expect(failed.code).toBe(1);
   expect(failed.log).toContain("upgrade failed");
   // pg_upgrade's report file, which the cleanup deletes, is printed first and names the cause (the regproc table); the
@@ -255,7 +182,7 @@ test("the previous release's cluster is upgraded at start, refused where it must
   expect(failed.log).toMatch(/^--- \S+\.txt:\n(?:.*\n)*?.*\bblocks\b/m);
   // Rollback: the previous release starts on the old cluster again, data intact, and PGDATA holds no half cluster.
   expect(await onVolume(`ls -A ${newData}`)).toBe("");
-  const restored = await start(PREVIOUS, oldEnv);
+  const restored = await start(PREVIOUS, BACKREST);
   await waitForPostgres({ container: restored, timeout: 120 });
   expect(await sqlOk(restored, "SELECT v FROM kept")).toBe("42");
   await sqlOk(restored, "DROP TABLE blocks");
@@ -267,7 +194,7 @@ test("the previous release's cluster is upgraded at start, refused where it must
   // server, already fetched into the volume's store, must then open the old cluster and read its row.
   // Docker's default tmpfs is noexec. The previous server's binaries are on this mount, so allow execution here.
   const linked = (
-    await $`docker run --rm -u postgres ${TEST_SERVER_MEMORY} --tmpfs /var/lib/postgresql:exec -v ${volume}:/src:ro --entrypoint bash ${upgradeImage} -c ${`
+    await $`docker run --rm -u postgres ${TEST_SERVER_MEMORY} --tmpfs /var/lib/postgresql:exec -v ${volume}:/src:ro --entrypoint bash ${IMAGE} -c ${`
       cp -a /src/.aza-old-store /var/lib/postgresql/ && mkdir -p ${dirname(oldData)} && cp -a /src${oldData.slice("/var/lib/postgresql".length)} ${oldData}
       mkdir /tmp/shim && printf '#!/bin/bash\\n"%s" "$@" || exit\\necho "linked upgrade completed before forced failure"\\nexit 1\\n' "$(command -v pg_upgrade)" > /tmp/shim/pg_upgrade && chmod +x /tmp/shim/pg_upgrade
       spl=$(sed -n 's/^readonly DEFAULT_SHARED_PRELOAD_LIBRARIES="\\(.*\\)"$/\\1/p' /usr/local/bin/docker-auto-config-entrypoint.sh)
@@ -300,7 +227,7 @@ test("the previous release's cluster is upgraded at start, refused where it must
 
   // POSTGRES_BIND_IP as the stacks set it, so a TCP login reaches the carried pg_hba.conf's scram rule.
   const upgraded = await start(
-    upgradeImage,
+    IMAGE,
     [...BACKREST, "POSTGRES_BIND_IP=0.0.0.0"],
     ["--entrypoint", "bash"],
     [
@@ -325,11 +252,14 @@ SH
   await waitForPostgres({ container: upgraded, timeout: 180 });
   expect(await sqlOk(upgraded, "SELECT v FROM kept")).toBe("42");
   expect(await sqlOk(upgraded, "SHOW server_version_num")).toStartWith(String(major));
-  if (!sameMajorLibraryMismatch) await checkCompressedRows(upgraded);
+  await checkCompressedRows(upgraded);
   expect(await sqlOk(upgraded, `SELECT decrypted_secret FROM vault.decrypted_secrets`)).toBe(
     SECRET
   );
   expect(await sqlOk(upgraded, "SHOW log_min_duration_statement")).toBe("4321ms");
+  expect((await $`docker logs ${upgraded}`.quiet()).stderr.toString()).toContain(
+    "io_workers no longer exists"
+  );
   expect(await tcpLogin(upgraded, "upgrade-test")).toBe("");
   expect(await tcpLogin(upgraded, "wrong-password")).toContain("password authentication failed");
   // check switches WAL and waits for the archive: the stanza was upgraded and archive_command works on the new major.
@@ -345,7 +275,7 @@ SH
   expect(state).toContain(".aza-old-store");
   expect(state).not.toContain(".aza-upgrade-pending");
   const server =
-    await $`docker run --rm --entrypoint sh ${upgradeImage} -c ${'readlink -f "$(command -v postgres)"'}`
+    await $`docker run --rm --entrypoint sh ${IMAGE} -c ${'readlink -f "$(command -v postgres)"'}`
       .quiet()
       .text();
   expect(state.trim().split("\n").at(-1)).toBe(server.trim());
@@ -361,22 +291,19 @@ SH
       "pg_upgrade --link: the kept cluster is no rollback, so the rollback guard is not exercised"
     );
   } else {
-    // In a same-major rehearsal the predecessor sees the destination as its own major, so it
-    // mistakes it for an older source. Hide it for this mount only. Real cross-major rollback
-    // and the candidate's stale-copy check below must see both clusters.
-    const back = await start(PREVIOUS, oldEnv, oldMajor === major ? ["--tmpfs", newData] : []);
+    const back = await start(PREVIOUS, BACKREST);
     await waitForPostgres({ container: back, timeout: 120 });
     await $`docker stop ${back}`.quiet();
     await onVolume(
       `mkdir -p ${newer}/global && echo 99 > ${newer}/PG_VERSION && touch ${newer}/global/pg_control`
     );
-    const refused = await stopped(await start(upgradeImage));
+    const refused = await stopped(await start(IMAGE));
     expect(refused.code).toBe(1);
     expect(refused.log).toContain(`cluster ${oldData} beside ${newData}: it ran after`);
   }
   // With PGDATA empty, a newer cluster holds the newest data: neither the older cluster is upgraded nor initdb runs.
   await onVolume(`mkdir -p ${newer} && echo 99 > ${newer}/PG_VERSION && rm -rf ${newData}`);
-  const hidden = await stopped(await start(upgradeImage));
+  const hidden = await stopped(await start(IMAGE));
   expect(hidden.code).toBe(1);
   expect(hidden.log).toContain(
     `cluster ${newer} beside ${newData}: it is newer than this PostgreSQL`
@@ -384,4 +311,4 @@ SH
   expect(await onVolume(`test -f ${newData}/PG_VERSION && echo initdb ran || echo none`)).toBe(
     "none\n"
   );
-}, 280_000);
+});

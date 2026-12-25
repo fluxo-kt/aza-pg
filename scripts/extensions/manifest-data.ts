@@ -15,7 +15,7 @@
  */
 export const MANIFEST_METADATA = {
   /** PostgreSQL version (e.g., "18.1") */
-  pgVersion: "18.7",
+  pgVersion: "19.0",
   /**
    * The pg_net echo server needs only Bun. Use the distroless index to omit Alpine's BusyBox and OpenSSL
    * packages. Check the tag against .tool-versions and the running binary against the tag in the suite.
@@ -23,23 +23,14 @@ export const MANIFEST_METADATA = {
   bunImage:
     "oven/bun:1.5.0-distroless@sha256:68cb4fac8a13b70a8f4921ef471fef7978959debf5b7381210665a873b354df2",
   /**
-   * Ship the major-upgrade machinery (previous-release symlinks, curl, tar, the upgrade step) in the released image.
-   * Off while every data directory it can meet is this major's (minor releases): off, those parts have no consumer in
-   * the image, so they stay out. Turn on in the release that bumps the major. A release with it off stops, naming the
-   * cluster, when it meets an older-major data directory, so an operator reaches the new major through a release that
-   * carries it.
-   */
-  shipMajorUpgrade: false,
-  /**
    * The release whose server upgrades older data directories: the last release of the previous PostgreSQL major, by
    * index digest (a tag can move). A data directory from an older major is upgraded with pg_upgrade by this release's
-   * server, fetched at first start (generate-previous-image.ts records its layers and store paths). `/update` repins it
-   * in the round that bumps the major; within one major it stays the newest release, so the suite can rehearse the
-   * steps. Shipped only when shipMajorUpgrade is true; the flake's image-major-upgrade output always includes it. A
-   * same-major rehearsal proves no major upgrade: only an image of the next major started on this release does.
+   * server, fetched at first start (generate-previous-image.ts records its layers and store paths). Every release of
+   * this major carries that upgrade, because operators come from the old major to whichever release is newest. `/update`
+   * repins it in the round that bumps the major, and when another release of the old major is published.
    */
   previousImage:
-    "ghcr.io/fluxo-kt/aza-pg:18.7-202612122123-single-node@sha256:99042d031fe05801bdc0ac2f02852b0285e86cf9e13fe3a41c71eb8abd51cf20",
+    "ghcr.io/fluxo-kt/aza-pg:18.7-202612242154-single-node@sha256:4353902399ea7ba5bd9133c14900dad580c3fde9d5df4d14e7825aba6d95d002",
   /**
    * glibc locales the image ships (UTF-8), so a session can `SET lc_monetary|lc_numeric|lc_time = '<name>.utf8'`.
    * PostgreSQL reads these from glibc, never from ICU, for to_char's L/D/G/TM patterns and the money type. New
@@ -139,11 +130,6 @@ export interface RuntimeSpec {
   sharedPreload?: boolean;
   defaultEnable?: boolean;
   preloadOnly?: boolean; // Extension has no .control file, cannot use CREATE EXTENSION
-  /**
-   * If true, enable this shared preload library in regression test mode.
-   * Only applicable when sharedPreload: true and defaultEnable: false.
-   */
-  preloadInComprehensiveTest?: boolean;
   /**
    * Override the library name for shared_preload_libraries.
    * Defaults to extension name if not specified.
@@ -293,7 +279,7 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     source: {
       type: "git",
       repository: "https://github.com/pgaudit/pgaudit.git",
-      tag: "18.1",
+      tag: "19.0",
       pgMajorTags: true,
     },
     build: { type: "pgxs" },
@@ -314,10 +300,10 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     runtime: {
       sharedPreload: true,
       defaultEnable: true,
-      notes: ["PostgreSQL 18 contrib module"],
+      notes: ["PostgreSQL 19 contrib module"],
     },
-    sourceUrl: "https://www.postgresql.org/docs/18/pgstatstatements.html",
-    docsUrl: "https://www.postgresql.org/docs/18/pgstatstatements.html",
+    sourceUrl: "https://www.postgresql.org/docs/19/pgstatstatements.html",
+    docsUrl: "https://www.postgresql.org/docs/19/pgstatstatements.html",
   },
   {
     name: "auto_explain",
@@ -329,10 +315,10 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
       sharedPreload: true,
       defaultEnable: true,
       preloadOnly: true,
-      notes: ["PostgreSQL 18 contrib module"],
+      notes: ["PostgreSQL 19 contrib module"],
     },
-    sourceUrl: "https://www.postgresql.org/docs/18/auto-explain.html",
-    docsUrl: "https://www.postgresql.org/docs/18/auto-explain.html",
+    sourceUrl: "https://www.postgresql.org/docs/19/auto-explain.html",
+    docsUrl: "https://www.postgresql.org/docs/19/auto-explain.html",
   },
   {
     name: "pg_trgm",
@@ -343,10 +329,10 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     runtime: {
       sharedPreload: false,
       defaultEnable: true,
-      notes: ["PostgreSQL 18 contrib module"],
+      notes: ["PostgreSQL 19 contrib module"],
     },
-    sourceUrl: "https://www.postgresql.org/docs/18/pgtrgm.html",
-    docsUrl: "https://www.postgresql.org/docs/18/pgtrgm.html",
+    sourceUrl: "https://www.postgresql.org/docs/19/pgtrgm.html",
+    docsUrl: "https://www.postgresql.org/docs/19/pgtrgm.html",
   },
   {
     name: "btree_gin",
@@ -357,10 +343,10 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     runtime: {
       sharedPreload: false,
       defaultEnable: false,
-      notes: ["PostgreSQL 18 contrib module"],
+      notes: ["PostgreSQL 19 contrib module"],
     },
-    sourceUrl: "https://www.postgresql.org/docs/18/btree-gin.html",
-    docsUrl: "https://www.postgresql.org/docs/18/btree-gin.html",
+    sourceUrl: "https://www.postgresql.org/docs/19/btree-gin.html",
+    docsUrl: "https://www.postgresql.org/docs/19/btree-gin.html",
   },
   {
     name: "btree_gist",
@@ -371,10 +357,10 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     runtime: {
       sharedPreload: false,
       defaultEnable: false,
-      notes: ["PostgreSQL 18 contrib module"],
+      notes: ["PostgreSQL 19 contrib module"],
     },
-    sourceUrl: "https://www.postgresql.org/docs/18/btree-gist.html",
-    docsUrl: "https://www.postgresql.org/docs/18/btree-gist.html",
+    sourceUrl: "https://www.postgresql.org/docs/19/btree-gist.html",
+    docsUrl: "https://www.postgresql.org/docs/19/btree-gist.html",
   },
   {
     name: "plpgsql",
@@ -385,10 +371,10 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     runtime: {
       sharedPreload: false,
       defaultEnable: true,
-      notes: ["PostgreSQL 18 contrib module"],
+      notes: ["PostgreSQL 19 contrib module"],
     },
-    sourceUrl: "https://www.postgresql.org/docs/18/plpgsql.html",
-    docsUrl: "https://www.postgresql.org/docs/18/plpgsql.html",
+    sourceUrl: "https://www.postgresql.org/docs/19/plpgsql.html",
+    docsUrl: "https://www.postgresql.org/docs/19/plpgsql.html",
   },
   {
     name: "hypopg",
@@ -470,7 +456,6 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     runtime: {
       sharedPreload: true,
       defaultEnable: true,
-      preloadInComprehensiveTest: true,
       preloadLibraryName: "safeupdate",
       notes: ["Requires shared_preload_libraries to intercept UPDATE/DELETE queries."],
     },
@@ -743,8 +728,9 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     },
     build: {
       type: "cargo-pgrx",
-      features: ["pg18"],
+      features: ["pg19"],
       noDefaultFeatures: true,
+      patches: ["pg_jsonschema-pg19.patch"],
     },
     runtime: {
       sharedPreload: false,
@@ -919,7 +905,7 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
       tag: "v1.0.0",
     },
     soFileName: "plan_filter.so",
-    build: { type: "pgxs" },
+    build: { type: "pgxs", patches: ["pg_plan_filter-pg19.patch"] },
     runtime: {
       sharedPreload: true,
       defaultEnable: false,
@@ -933,7 +919,7 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
   },
   {
     name: "timescaledb",
-    nix: { package: "timescaledb", pgMajors: [16, 17, 18] },
+    nix: { package: "timescaledb", pgMajors: [16, 17, 18, 19] },
     kind: "extension",
     soFileName: "timescaledb.so",
     category: "timeseries",
@@ -946,6 +932,7 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     },
     build: {
       type: "timescaledb",
+      patches: ["timescaledb-pg19.patch"],
     },
     runtime: {
       sharedPreload: true,
@@ -1024,7 +1011,6 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     runtime: {
       sharedPreload: true,
       defaultEnable: false,
-      preloadInComprehensiveTest: true,
       preloadLibraryName: "pg_partman_bgw",
       notes: [
         "Ships the pg_partman_bgw background worker; the Python helper scripts are not included",
@@ -1036,7 +1022,7 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
   },
   {
     name: "vectorscale",
-    nix: { package: "pgvectorscale" },
+    nix: { package: "pgvectorscale", pgMajors: [16, 17, 18, 19] },
     displayName: "pgvectorscale",
     kind: "extension",
     soFileName: "vectorscale-0.9.1.so",
@@ -1054,9 +1040,13 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     build: {
       type: "cargo-pgrx",
       subdir: "pgvectorscale",
-      features: ["pg18", "build_parallel"],
+      features: ["pg19", "build_parallel"],
       noDefaultFeatures: true,
-      patches: ["vectorscale-runtime-dispatch.patch", "vectorscale-cargo-lock.patch"],
+      patches: [
+        "vectorscale-pg19.patch",
+        "vectorscale-runtime-dispatch.patch",
+        "vectorscale-cargo-lock.patch",
+      ],
     },
     dependencies: ["vector"],
     runtime: {
@@ -1150,7 +1140,6 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     runtime: {
       sharedPreload: true,
       defaultEnable: false,
-      preloadInComprehensiveTest: true,
     },
     sourceUrl: "https://github.com/pgaudit/set_user",
     docsUrl: "https://github.com/pgaudit/set_user#readme",

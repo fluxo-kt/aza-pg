@@ -1,11 +1,11 @@
 # Coolify Deployment Guide
 
-Deploy aza-pg PostgreSQL 18 on [Coolify](https://coolify.io) with auto-configuration and comprehensive extensions.
+Deploy aza-pg PostgreSQL 19 on [Coolify](https://coolify.io) with auto-configuration and comprehensive extensions.
 
 ## Quick Start
 
 1. **Create PostgreSQL resource** in Coolify (Databases → PostgreSQL)
-2. **Set image**: `ghcr.io/fluxo-kt/aza-pg:18`
+2. **Set image**: `ghcr.io/fluxo-kt/aza-pg:19`
 3. **CRITICAL**: Change volume mount path (see [Storage Configuration](#storage-configuration))
 4. **Set environment variables** (at minimum: `POSTGRES_PASSWORD`)
 5. **Start container**
@@ -26,7 +26,7 @@ In Coolify's **Persistent Storage** settings:
 
 ### Why This Matters
 
-PostgreSQL 18 changed its data directory structure to support `pg_upgrade --link` for major version migrations without mount boundary issues. The actual data directory is now `/var/lib/postgresql/18/docker`.
+PostgreSQL 18 changed its data directory structure to support `pg_upgrade --link` for major version migrations without mount boundary issues. The actual data directory is now `/var/lib/postgresql/19/docker`.
 
 If you use the legacy `/var/lib/postgresql/data` mount path, you'll see this error:
 
@@ -229,16 +229,21 @@ If you have existing data in `/var/lib/postgresql/data` from a pre-18 PostgreSQL
    docker exec <container> pg_dump -U postgres -d <database> > backup.sql
    ```
 
-2. **Delete the old volume** in Coolify (Persistent Storage → Delete)
+2. **Create a new volume** mounted at `/var/lib/postgresql`. Keep the old one.
 
-3. **Create new volume** with mount at `/var/lib/postgresql`
+3. **Restore from backup**:
 
-4. **Restore from backup**:
    ```bash
    docker exec -i <container> psql -U postgres -d <database> < backup.sql
    ```
 
-**Note**: Direct data migration requires `pg_upgrade` with both PostgreSQL versions present. For Coolify deployments, dump/restore is simpler and recommended.
+4. **Check your data and roles**, then delete the old volume in Coolify (Persistent Storage → Delete).
+
+A dump of one database carries no roles; add `pg_dumpall --roles-only` if you created any.
+
+## Upgrading from PostgreSQL 18
+
+Back up, then change the image from `:18` to `:19` and keep the volume: the first start upgrades the data itself. Read [the major upgrade guide](UPGRADING.md#postgresql-major-version-upgrades) first.
 
 ## Extensions
 

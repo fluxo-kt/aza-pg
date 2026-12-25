@@ -389,12 +389,11 @@ if [ "$STARTS_SERVER" = true ]; then
     fi
 fi
 # An empty data directory beside another major's cluster (PGDATA paths carry the major) is an upgrade, never a fresh
-# initdb that would leave the operator's data behind. Images built with shipMajorUpgrade (manifest) carry the upgrade;
-# others stop instead. A standby is never upgraded: pg_upgrade cannot carry its replication state, it is re-cloned.
+# initdb that would leave the operator's data behind. A standby is never upgraded: pg_upgrade cannot carry its
+# replication state, it is re-cloned.
 # Clusters are told apart by the major in their path, against this image's: the highest one below it is the upgrade
 # source (lower ones are rollback copies earlier upgrades kept); one above it was made by a newer image, so this image is
-# the rollback of that upgrade and must never treat it as its own past. The path, not PG_VERSION, so a test can place a
-# same-major cluster at the major-below path.
+# the rollback of that upgrade and must never treat it as its own past.
 if [ "$STARTS_SERVER" = true ]; then
     upgrade_pending=/var/lib/postgresql/.aza-upgrade-pending
     # initdb writes PG_VERSION before pg_upgrade transfers the data. A killed upgrade must never serve that target.
@@ -417,7 +416,6 @@ if [ "$STARTS_SERVER" = true ]; then
         [ -z "$replica_bootstrap" ] || die "$old_data" "keep this cluster and clone the replica onto a fresh volume"
         [ ! -f "${old_data}/standby.signal" ] || die "$old_data" "a standby is not upgraded; upgrade the primary, then re-clone this replica from it"
         [ ! -f "${old_data}/recovery.signal" ] || die "$old_data" "its restore is not finished; finish it on the previous image first"
-        command -v aza-pg-major-upgrade >/dev/null || die "$old_data" "this image does not upgrade from that major; keep running the image that made it"
         # Before anything below reads PGDATA: the upgrade brings the operator's ALTER SYSTEM values, which size memory,
         # and the pgsodium key, which the key checks judge.
         as_postgres env POSTGRES_USER="$cluster_admin" SHARED_PRELOAD_LIBRARIES="$SHARED_PRELOAD_LIBRARIES" PGSODIUM_GETKEY_PATH="$PGSODIUM_GETKEY_PATH" \

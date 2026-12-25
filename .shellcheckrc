@@ -1,7 +1,7 @@
 # ShellCheck Configuration for aza-pg
 # ===================================
 # Production PostgreSQL infrastructure scripts
-# Targets PostgreSQL 18, PgBouncer, and multi-stage Docker builds
+# Targets PostgreSQL 19, PgBouncer, and multi-stage Docker builds
 
 # SC2086: Quoted variables and globbing prevention
 # DISABLED: We use intentional variable expansion in docker buildx args and

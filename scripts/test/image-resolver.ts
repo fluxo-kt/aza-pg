@@ -1,137 +1,19 @@
-/**
- * Unified image resolution utility for test scripts
- *
- * Provides consistent image tag resolution across all test scripts:
- * 1. CLI positional argument (Bun.argv[2])
- * 2. CLI named flag (--image=VALUE)
- * 3. Environment variable (POSTGRES_IMAGE or custom)
- * 4. Default fallback: DEFAULT_TEST_IMAGE, the tag `bun run build` produces locally. (The registry never publishes
- *    a `pg18` tag — its floating tags are `18`, `18.4`, `<pg>-<timestamp>-single-node` — so a ghcr default made every
- *    run without POSTGRES_IMAGE fail to pull.)
- *
- * Supports remote (ghcr.io/*), local (aza-pg:*), and digest (@sha256:*) references
- */
+/** The tag `bun run build` produces. */
+export const DEFAULT_TEST_IMAGE = "aza-pg:pg19";
 
-export const DEFAULT_TEST_IMAGE = "aza-pg:pg18";
-
-export interface ImageResolverOptions {
-  /**
-   * argv array to parse (defaults to Bun.argv)
-   */
-  argv?: string[];
-
-  /**
-   * Environment variable name to check (defaults to POSTGRES_IMAGE)
-   */
-  envKey?: string;
-
-  /**
-   * Default image tag if no CLI arg or env var provided
-   * (defaults to DEFAULT_TEST_IMAGE)
-   */
-  defaultImage?: string;
+/** The image a suite tests: first positional argument, else --image=REF, else POSTGRES_IMAGE, else the local build. */
+export function resolveImageTag({ argv = Bun.argv }: { argv?: string[] } = {}): string {
+  return (
+    argv.slice(2).find((arg) => arg && !arg.startsWith("-")) ||
+    argv.find((arg) => arg.startsWith("--image="))?.slice("--image=".length) ||
+    Bun.env.POSTGRES_IMAGE ||
+    DEFAULT_TEST_IMAGE
+  );
 }
 
-/**
- * Resolve image tag from CLI args, environment variables, or default
- *
- * Priority order:
- * 1. Positional argument (first non-flag argument)
- * 2. Named flag (--image=VALUE)
- * 3. Environment variable (POSTGRES_IMAGE or custom)
- * 4. Default (DEFAULT_TEST_IMAGE or custom)
- *
- * @param options Resolution options
- * @returns Resolved image tag
- *
- * @example
- * // Basic usage (checks Bun.argv[2], POSTGRES_IMAGE, default)
- * const image = resolveImageTag();
- *
- * @example
- * // Custom environment variable and default
- * const image = resolveImageTag({
- *   envKey: "MY_POSTGRES_IMAGE",
- *   defaultImage: "aza-pg:local"
- * });
- *
- * @example
- * // Parse custom argv (useful for testing)
- * const image = resolveImageTag({
- *   argv: ["bun", "script.ts", "ghcr.io/user/repo:tag"]
- * });
- */
-export function resolveImageTag(options: ImageResolverOptions = {}): string {
-  return resolveImageWithSource(options).image;
-}
-
-/**
- * Parse container name from CLI args
- *
- * Checks for --container=VALUE flag, useful for scripts that can optionally
- * use a pre-existing running container instead of starting a new one
- *
- * @param argv argv array to parse (defaults to Bun.argv)
- * @returns Container name if found, undefined otherwise
- *
- * @example
- * const container = parseContainerName();
- * if (container) {
- *   console.log(`Using existing container: ${container}`);
- * } else {
- *   console.log("Starting new container");
- * }
- */
+/** --container=NAME: run against this existing container instead of starting one. */
 export function parseContainerName(argv: string[] = Bun.argv): string | undefined {
-  const containerFlag = argv.find((arg) => arg.startsWith("--container="));
-  if (containerFlag) {
-    const value = containerFlag.split("=", 2)[1];
-    return value || undefined;
-  }
-  return undefined;
-}
-
-/**
- * Get a human-readable description of where the image tag came from
- *
- * Useful for logging and debugging
- *
- * @param options Same options as resolveImageTag
- * @returns Object with resolved image and source description
- *
- * @example
- * const { image, source } = resolveImageWithSource();
- * console.log(`Using image ${image} from ${source}`);
- */
-export function resolveImageWithSource(options: ImageResolverOptions = {}): {
-  image: string;
-  source: string;
-} {
-  const { argv = Bun.argv, envKey = "POSTGRES_IMAGE", defaultImage = DEFAULT_TEST_IMAGE } = options;
-
-  // Check positional argument
-  for (let i = 2; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg && !arg.startsWith("-")) {
-      return { image: arg, source: "CLI positional argument" };
-    }
-  }
-
-  // Check named flag
-  const imageFlag = argv.find((arg) => arg.startsWith("--image="));
-  if (imageFlag) {
-    const value = imageFlag.split("=", 2)[1];
-    if (value) {
-      return { image: value, source: "CLI flag (--image=...)" };
-    }
-  }
-
-  // Check environment variable
-  const envValue = Bun.env[envKey];
-  if (envValue) {
-    return { image: envValue, source: `Environment variable (${envKey})` };
-  }
-
-  // Default
-  return { image: defaultImage, source: "Default fallback" };
+  return (
+    argv.find((arg) => arg.startsWith("--container="))?.slice("--container=".length) || undefined
+  );
 }

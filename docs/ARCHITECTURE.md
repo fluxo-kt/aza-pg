@@ -23,7 +23,7 @@ High-level overview of the aza-pg PostgreSQL deployment system.
 │  └──────────────────────────────┘                                   │
 │           │                                                         │
 │           ▼                                                         │
-│     aza-pg:pg18 Image + SBOM/Provenance                             │
+│     aza-pg:pg19 Image + SBOM/Provenance                             │
 │                                                                     │
 └─────────────────────────────────────────────────────────────────────┘
 

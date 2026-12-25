@@ -9,8 +9,8 @@ Complete guide to building aza-pg PostgreSQL images locally and in CI/CD.
 bun run build
 
 # Verify build
-docker run --rm aza-pg:pg18 psql --version
-docker run --rm aza-pg:pg18 postgres --version
+docker run --rm aza-pg:pg19 psql --version
+docker run --rm aza-pg:pg19 postgres --version
 ```
 
 ## Build Methods
@@ -33,7 +33,7 @@ GitHub Actions workflows handle automated builds:
 
 #### CI (ci.yml)
 
-Runs `bun run validate:all`, builds an amd64 image, then runs one job per routine suite group (`bun scripts/test-all.ts --group <group>`). PRs from `dev` run workflow lint only because the push to `dev` runs the full lane.
+Runs `bun run validate:all`, builds an amd64 image, then runs one job per routine suite group (`bun scripts/test-all.ts --group <group>`) and the upstream test suites of the extensions we patch (`upstream-tests` in `flake.nix`). PRs from `dev` run workflow lint only because the push to `dev` runs the full lane.
 
 #### Waiting for hosted checks
 
@@ -60,19 +60,19 @@ Because `workflow_run` uses workflow definitions from the default branch, releas
 
 **Version Format:** `MM.mm-TS-TYPE`
 
-- `MM` = PostgreSQL major (18)
+- `MM` = PostgreSQL major (19)
 - `mm` = PostgreSQL minor (0)
 - `TS` = release timestamp YYYYMMDDHHmm (UTC), taken from the newest `## [v…]` heading in the release commit's CHANGELOG.md
 - `TYPE` = image type (single-node)
 
-**Example:** `18.1-202511142330-single-node`
+**Example:** `19.0-202612250140-single-node`
 
 **Convenience Tags:**
 
-- `18.0-single-node`
-- `18-single-node`
-- `18.0`
-- `18`
+- `19.0-single-node`
+- `19-single-node`
+- `19.0`
+- `19`
 
 #### Automated GitHub Releases
 
@@ -99,7 +99,7 @@ The publish workflow automatically creates GitHub Releases to showcase image con
    - Documentation links
 
 4. `create-release` job creates GitHub Release via `gh` CLI
-5. Tag format: `v{pg-version}-{timestamp}`, without the image-type suffix (e.g., `v18.1-202511132330`)
+5. Tag format: `v{pg-version}-{timestamp}`, without the image-type suffix (e.g., `v19.0-202612250140`)
 
 **Release notes include:**
 
@@ -139,7 +139,7 @@ Each platform builds on its own native runner in parallel; no QEMU emulation.
 1. **prep** - Validation and metadata (version, tags, labels, annotations)
 2. **build** - Matrix builds on native runners (amd64 + arm64 in parallel), pushed by digest
 3. **merge** - Multi-arch manifest from platform digests under the `testing-<sha>` tag
-4. **test** and **scan** - Both start after merge and use its digest. Tests run every suite group on amd64 and `extensions` on arm64. Trivy gates both platform images on native runners. Dockle checks the amd64 image.
+4. **test** and **scan** - Both start after merge and use its digest. Tests run every suite group on amd64, and `extensions` and `features` (which holds the upgrade tests) on arm64. Trivy gates both platform images on native runners. Dockle checks the amd64 image.
 5. **release** - Waits for every test and scan before signing, promotion, and attestation
 6. **create-release** - GitHub Release with generated notes
 7. **verify-public-release** - Verifies the published GitHub Release, manifests, signatures, SBOM and attestation
@@ -158,7 +158,7 @@ CI looks up the test-image archive by its exact image-input key. A hit bypasses 
 
 Before interpreting a CI timing difference, compare the runner platform, step durations, restored keys and Nix build plans. A finished-image miss explains why the builder ran. The derivation plan shows what it had to build. Attribute rebuild cost to an input only after comparing plans that isolate that input.
 
-The cache-usage step runs before the new image and store are saved. Use the repository cache API after the job finishes when deciding whether there is room for another cache generation.
+To see whether there is room for another cache generation, read the repository cache API after the job finishes (`gh api repos/fluxo-kt/aza-pg/actions/cache/usage`).
 
 ### Technical Details
 
@@ -215,7 +215,7 @@ docker buildx imagetools create \
   --annotation "index:org.opencontainers.image.authors=Art Shendrik" \
   --annotation "index:org.opencontainers.image.version={version}-{timestamp}-single-node" \
   --annotation "index:org.opencontainers.image.source=https://github.com/fluxo-kt/aza-pg" \
-  --annotation "index:org.opencontainers.image.licenses=MIT" \
+  --annotation "index:org.opencontainers.image.licenses=LicenseRef-MITNC-1.1" \
   ghcr.io/fluxo-kt/aza-pg@sha256:{amd64-digest} \
   ghcr.io/fluxo-kt/aza-pg@sha256:{arm64-digest}
 ```
@@ -233,14 +233,14 @@ Verify annotations are present in the image index:
 
 ```bash
 # View manifest in raw format
-docker buildx imagetools inspect ghcr.io/fluxo-kt/aza-pg:18-single-node --raw | jq '.annotations'
+docker buildx imagetools inspect ghcr.io/fluxo-kt/aza-pg:19-single-node --raw | jq '.annotations'
 
 # Check specific annotation
-docker buildx imagetools inspect ghcr.io/fluxo-kt/aza-pg:18-single-node --raw | \
+docker buildx imagetools inspect ghcr.io/fluxo-kt/aza-pg:19-single-node --raw | \
   jq -r '.annotations."org.opencontainers.image.description"'
 
 # Verify multi-arch structure
-docker buildx imagetools inspect ghcr.io/fluxo-kt/aza-pg:18-single-node --raw | \
+docker buildx imagetools inspect ghcr.io/fluxo-kt/aza-pg:19-single-node --raw | \
   jq -r '.manifests[] | "\(.platform.os)/\(.platform.architecture)"'
 ```
 
@@ -252,7 +252,7 @@ Expected output shows both platforms and all annotations:
   "org.opencontainers.image.description": "PostgreSQL {version} with {count} extensions...",
   "org.opencontainers.image.authors": "Art Shendrik",
   "org.opencontainers.image.source": "https://github.com/fluxo-kt/aza-pg",
-  "org.opencontainers.image.licenses": "MIT"
+  "org.opencontainers.image.licenses": "LicenseRef-MITNC-1.1"
 }
 ```
 
@@ -275,7 +275,7 @@ Standard OCI annotations applied to all published images:
 | `org.opencontainers.image.source`        | Repository URL      | `https://github.com/fluxo-kt/aza-pg`                                                 |
 | `org.opencontainers.image.url`           | Homepage URL        | `https://github.com/fluxo-kt/aza-pg`                                                 |
 | `org.opencontainers.image.documentation` | Docs URL            | `https://github.com/fluxo-kt/aza-pg/blob/main/README.md`                             |
-| `org.opencontainers.image.licenses`      | License             | `MIT`                                                                                |
+| `org.opencontainers.image.licenses`      | License             | `LicenseRef-MITNC-1.1`                                                               |
 
 Image config labels (what `docker inspect` shows) come from `nix/image.nix`. They carry every standard key above, plus `io.fluxo-kt.aza-pg.postgresql.version`. Two differ from the annotations: `version` is the PostgreSQL version (`18.6`), because the release tag is chosen after the image is built, and `title`/`description` are worded without the extension count. The index annotations, written by `scripts/utils/oci-metadata.ts`, add two custom keys:
 
@@ -340,7 +340,7 @@ See [EXTENSIONS.md](EXTENSIONS.md) for complete details.
 
 ## Testing & Validation
 
-Run regression test suite:
+Run the test suites:
 
 ```bash
 # Full: build image, validate:all, every routine suite group
@@ -359,7 +359,7 @@ The test suite includes:
 
 - **Validation**: manifest, TypeScript, linting, formatting, docs, shell scripts, YAML
 - **Build**: Docker image build (`bun run build`)
-- **Functional**: the Docker suite groups in `SUITES` of `scripts/test-all.ts` (extensions, security, stacks, features, regression)
+- **Functional**: the Docker suite groups in `SUITES` of `scripts/test-all.ts` (extensions, security, stacks, features)
 
 See [TESTING.md](TESTING.md) for detailed testing documentation.
 

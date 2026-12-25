@@ -1,7 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Writes the release's PostgreSQL version and whether its test job needs a separate migration image:
- * `bun scripts/release/pg-version.ts`
+ * Writes the release's PostgreSQL version: `bun scripts/release/pg-version.ts`
  *
  * MANIFEST_METADATA.pgVersion is the one source: flake.nix refuses to build when nixpkgs' server is another version,
  * so tags and labels taken from it always name the PostgreSQL inside the image.
@@ -16,7 +15,7 @@ if (!/^\d+\.\d+$/.test(full) || !major) {
   process.exit(1);
 }
 const output = Bun.env.GITHUB_OUTPUT;
-const metadata = `full=${full}\nmajor=${major}\nneeds_migration_image=${!MANIFEST_METADATA.shipMajorUpgrade}\n`;
+const metadata = `full=${full}\nmajor=${major}\n`;
 if (!output) {
   process.stdout.write(metadata);
 } else {

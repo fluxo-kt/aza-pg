@@ -29,12 +29,12 @@ docker run -d \
   -e POSTGRES_PASSWORD=secure_password \
   -e PGSODIUM_KEY_FILE=/run/secrets/pgsodium.key \
   -v "$PWD/pgsodium.key:/run/secrets/pgsodium.key:ro" \
-  ghcr.io/fluxo-kt/aza-pg:18
+  ghcr.io/fluxo-kt/aza-pg:19
 ```
 
-For an existing database the file must hold the key it already uses; another key stops the container (`PGSODIUM_KEY_FILE=… holds a different key than this data directory uses`), because data encrypted under the old one would be unreadable. Copy the key out of the data directory, even from a stopped container: `docker cp <container>:/var/lib/postgresql/18/docker/pgsodium_root.key pgsodium.key`. From the first start with the file, the data directory records `PGSODIUM_KEY_FILE` as its key source, so the copy inside it may be deleted. To move to a new key, follow the rotation steps below first. A data directory from an image older than per-database keys whose key came from your own mounted `pgsodium_getkey` has no record of that: keep the script mounted and record the switch first, `docker exec -u postgres <container> sh -c 'echo PGSODIUM_KEY_FILE > "$PGDATA/pgsodium_key_source"'`.
+For an existing database the file must hold the key it already uses; another key stops the container (`PGSODIUM_KEY_FILE=… holds a different key than this data directory uses`), because data encrypted under the old one would be unreadable. Copy the key out of the data directory, even from a stopped container: `docker cp <container>:/var/lib/postgresql/19/docker/pgsodium_root.key pgsodium.key`. From the first start with the file, the data directory records `PGSODIUM_KEY_FILE` as its key source, so the copy inside it may be deleted. To move to a new key, follow the rotation steps below first. A data directory from an image older than per-database keys whose key came from your own mounted `pgsodium_getkey` has no record of that: keep the script mounted and record the switch first, `docker exec -u postgres <container> sh -c 'echo PGSODIUM_KEY_FILE > "$PGDATA/pgsodium_key_source"'`.
 
-To fetch the key from a secret manager instead of a file, mount your own executable at `/usr/share/postgresql/18/extension/pgsodium_getkey`; it must print the 64 hex characters on stdout and exit 0. Examples: [pgsodium getkey scripts](https://github.com/michelp/pgsodium/tree/main/getkey_scripts). A failing script stops the server.
+To fetch the key from a secret manager instead of a file, mount your own executable at `/usr/share/postgresql/19/extension/pgsodium_getkey`; it must print the 64 hex characters on stdout and exit 0. Examples: [pgsodium getkey scripts](https://github.com/michelp/pgsodium/tree/main/getkey_scripts). A failing script stops the server.
 
 ## Rotating the Published Key
 
@@ -51,12 +51,12 @@ A data directory created by an image that shipped a fixed key keeps using that k
 
 ## Coolify Deployment
 
-PostgreSQL 18 needs the volume at `/var/lib/postgresql` (not `/var/lib/postgresql/data`; [Coolify issue](https://github.com/coollabsio/coolify/issues/7279)). pgsodium and Vault need nothing else; to supply your own key with Docker Compose:
+PostgreSQL 18 and later need the volume at `/var/lib/postgresql` (not `/var/lib/postgresql/data`; [Coolify issue](https://github.com/coollabsio/coolify/issues/7279)). pgsodium and Vault need nothing else; to supply your own key with Docker Compose:
 
 ```yaml
 services:
   postgres:
-    image: ghcr.io/fluxo-kt/aza-pg:18
+    image: ghcr.io/fluxo-kt/aza-pg:19
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
       POSTGRES_MEMORY: ${POSTGRES_MEMORY:-2048}

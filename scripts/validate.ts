@@ -22,7 +22,7 @@ import { error, info, section, success, warning } from "./utils/logger";
 import { isDockerDaemonRunning } from "./utils/docker";
 import { isScript, stagedChanges } from "./utils/git-files";
 import { native } from "./nix/nix";
-import { SKIPPED, summarizeResults } from "./validate-summary";
+import { summarizeResults } from "./validate-summary";
 
 /**
  * Validation check configuration
@@ -33,7 +33,6 @@ export type ValidationCheck = {
   description: string;
   required: boolean; // If false, failure only warns but doesn't fail the whole validation
   nixReady?: () => boolean | Promise<boolean>;
-  skipExitCode?: number; // Only for optional checks that explicitly distinguish missing input from failure.
   envOverride?: string; // Environment variable to make check non-critical
   // Extended check cheap + safety-critical enough to ALSO run in default (fast) mode. Such a check
   // costs milliseconds and needs no Docker, so gating it behind --all/CI would let its defect land via
@@ -135,11 +134,6 @@ async function runCheckUntimed(
     }
 
     const exitCode = await proc.exited;
-
-    if (!effectivelyRequired && exitCode !== 0 && exitCode === check.skipExitCode) {
-      if (!bufferOutput) warning(`${check.name} skipped`);
-      return { passed: false, skipped: true, critical: false, name: check.name, stdout, stderr };
-    }
 
     if (exitCode === 0) {
       if (!bufferOutput) success(`${check.name} passed`);
@@ -473,13 +467,6 @@ async function validate(
       description: "Audit bun OSV install gate (ignore schema, scanner pin, wiring, env bypass)",
       required: true,
       fast: true,
-    },
-    {
-      name: "Extension Size Regression",
-      command: ["bun", "scripts/check-size-regression.ts", "--report-skip"],
-      skipExitCode: SKIPPED,
-      description: "Check for unexpected extension binary size increases (warn-only)",
-      required: Bun.env.REQUIRE_DOCKER === "true",
     },
   ];
 

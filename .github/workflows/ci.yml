@@ -13,7 +13,8 @@
 # 2. lint-workflows - Workflow lint for PRs from dev, where the full lane is skipped
 # 3. build          - Build the image unless actions/cache already holds one with its image-input key
 # 4. test           - One job per suite group of scripts/test-all.ts (the only list of Docker suites)
-# 5. ci-complete    - Final gate, summary
+# 5. upstream-tests - The extensions we patch for this PostgreSQL major, each tested by its upstream's own suite
+# 6. ci-complete    - Final gate, summary
 #
 # PARALLELIZATION:
 # ---------------
@@ -26,7 +27,7 @@
 # - build job keys the image by the files the flake reads (flake.lock pins nixpkgs, so they are every input) and
 #   builds + saves the tarball to actions/cache only when no entry has that key, so a commit that changes no image
 #   input reuses the image
-# - test jobs restore the tarball by the same key (via load-test-image, source: cache)
+# - test jobs restore the tarball by the same key (via test-job-setup)
 #
 # Single-platform amd64 with no registry push; publish.yml builds and tests both platforms before each release.
 #
@@ -113,9 +114,6 @@ jobs:
         env:
           CI: "true"
 
-      - name: Repository health check
-        run: bun scripts/ci/repository-health-check.ts
-
   # ==========================================================================
   # Job 2: Build (only when no cached image has this commit's image-input key)
   # ==========================================================================
@@ -157,29 +155,11 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: bun scripts/nix/build-image.ts --tag aza-pg-ci:test
 
-      # test-major-upgrade.ts runs the upgrade on this variant while shipMajorUpgrade is off; it shares all but a few
-      # small layers with the image: the gzipped tarball grew by under 0.1 MB (measured with both images).
-      - name: Build the major-upgrade variant
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: bun scripts/nix/build-image.ts --major-upgrade --tag aza-pg-ci:test-major-upgrade
-
-      - name: Monitor cache usage
-        if: steps.cache.outputs.cache-hit != 'true'
-        continue-on-error: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          bun scripts/ci/monitor-cache-usage.ts \
-            --repository ${{ github.repository }} \
-            --platform "linux/amd64" \
-            --github-summary
-
       - name: Export image as tarball
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          docker save aza-pg-ci:test aza-pg-ci:test-major-upgrade | gzip > /tmp/aza-pg-ci-image.tar.gz
+          docker save aza-pg-ci:test | gzip > /tmp/aza-pg-ci-image.tar.gz
           ls -lh /tmp/aza-pg-ci-image.tar.gz
 
       - name: Save image to cache
@@ -209,8 +189,6 @@ jobs:
             timeout: 7
           - group: features
             timeout: 20
-          - group: regression
-            timeout: 6
 
     steps:
       - name: Checkout repository
@@ -219,8 +197,6 @@ jobs:
       - name: Set up test environment
         uses: ./.github/actions/test-job-setup
         with:
-          ghcr-login: "false"
-          image-source: cache
           cache-key: ${{ needs.build.outputs.image-key }}
           image-name: aza-pg-ci:test
 
@@ -230,12 +206,65 @@ jobs:
         run: bun scripts/test-all.ts --group "${{ matrix.group }}" --image aza-pg-ci:test
 
   # ==========================================================================
-  # Job 4: CI Complete (final gate)
+  # Job 4: Upstream's own suites for the extensions we patch (flake.nix, upstream-tests)
+  # ==========================================================================
+  upstream-tests:
+    name: Upstream extension suites
+    runs-on: ubuntu-26.04
+    # The build job saves the store holding these extensions and the server; starting beside it would compile them twice.
+    needs: build
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Bun and dependencies
+        uses: ./.github/actions/setup-bun
+
+      - name: Set up Nix
+        uses: ./.github/actions/setup-nix
+        with:
+          save-store: "false"
+
+      # The derivation hash covers the tests, the extensions, the server and every flag, and nothing else, so a passed
+      # suite reruns only when one of those changes.
+      - name: Identify the suites
+        id: suites
+        run: |
+          set -euo pipefail
+          drv=$(bun scripts/nix/nix.ts eval --raw .#packages.x86_64-linux.upstream-tests.drvPath)
+          echo "key=upstream-tests-$(basename "$drv" .drv)" >> "$GITHUB_OUTPUT"
+
+      - name: Look up an earlier pass
+        id: passed
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /tmp/upstream-tests-logs
+          key: ${{ steps.suites.outputs.key }}
+
+      - name: Run the suites
+        if: steps.passed.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          bun scripts/nix/nix.ts build --keep-going -L --out-link /tmp/upstream-tests .#packages.x86_64-linux.upstream-tests
+          mkdir /tmp/upstream-tests-logs
+          for suite in /tmp/upstream-tests/*; do cp "$suite/suite.log" "/tmp/upstream-tests-logs/$(basename "$suite").log"; done
+
+      - name: Record the pass
+        if: steps.passed.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /tmp/upstream-tests-logs
+          key: ${{ steps.suites.outputs.key }}
+
+  # ==========================================================================
+  # Job 5: CI Complete (final gate)
   # ==========================================================================
   ci-complete:
     name: CI Complete
     runs-on: ubuntu-26.04
-    needs: [validate, build, test]
+    needs: [validate, build, test, upstream-tests]
     timeout-minutes: 1
     # PRs from dev run lint only. Every prerequisite must succeed on the full CI route.
     if: always() && !(github.event_name == 'pull_request' && github.head_ref == 'dev')
@@ -246,6 +275,7 @@ jobs:
           VALIDATE: ${{ needs.validate.result }}
           BUILD: ${{ needs.build.result }}
           TEST: ${{ needs.test.result }}
+          UPSTREAM: ${{ needs.upstream-tests.result }}
         run: |
           set -euo pipefail
           {
@@ -256,8 +286,9 @@ jobs:
             echo "| Validate | $VALIDATE |"
             echo "| Build | $BUILD |"
             echo "| Test (all groups) | $TEST |"
+            echo "| Upstream extension suites | $UPSTREAM |"
           } >> "$GITHUB_STEP_SUMMARY"
-          for job in VALIDATE BUILD TEST; do
+          for job in VALIDATE BUILD TEST UPSTREAM; do
             if [ "${!job}" != success ]; then
               echo "::error::$job ended with: ${!job}"
               exit 1

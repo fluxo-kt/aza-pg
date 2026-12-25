@@ -42,7 +42,7 @@ Choose a [backup and recovery method](docs/ARCHITECTURE.md#backup-strategy) for 
 
 ```
 CPX31 VPS (4 vCPU, 8GB RAM)
-├── PostgreSQL 18 (auto-tuned for POSTGRES_MEMORY=5120 and the web workload: 170 connections)
+├── PostgreSQL 19 (auto-tuned for POSTGRES_MEMORY=5120 and the web workload: 170 connections)
 ├── PgBouncer (2000 clients → 25 DB connections)
 └── Prometheus + Grafana (metrics + dashboards)
 ```
@@ -72,11 +72,11 @@ git clone https://github.com/fluxo-kt/aza-pg.git
 cd aza-pg
 
 # Optional: build and push your own image. The deployment compose file uses
-# ghcr.io/fluxo-kt/aza-pg:18 unless POSTGRES_IMAGE names another.
+# ghcr.io/fluxo-kt/aza-pg:19 unless POSTGRES_IMAGE names another.
 bun run validate
-bun run build                      # produces aza-pg:pg18
-docker tag aza-pg:pg18 ghcr.io/USERNAME/aza-pg:18
-docker push ghcr.io/USERNAME/aza-pg:18
+bun run build                      # produces aza-pg:pg19
+docker tag aza-pg:pg19 ghcr.io/USERNAME/aza-pg:19
+docker push ghcr.io/USERNAME/aza-pg:19
 ```
 
 ### 2. Provision Hetzner VPS
@@ -116,7 +116,7 @@ See verification procedures in:
 
 **Expected results:**
 
-- PostgreSQL 18 running with auto-tuned configuration
+- PostgreSQL 19 running with auto-tuned configuration
 - All extensions available (pg_stat_statements, pgvector, timescaledb, etc.)
 - Connection pooling working (2000 clients → 25 DB connections)
 - Monitoring stack accessible
@@ -376,7 +376,7 @@ docker logs pgbouncer --tail 100 -f
 
 After Phase 1 deployment, you should have:
 
-- ✅ PostgreSQL 18 running with auto-tuned config
+- ✅ PostgreSQL 19 running with auto-tuned config
 - ✅ PgBouncer pooling 2000 clients → 25 server connections
 - The selected backup restores usable application data.
 - ✅ Prometheus + Grafana monitoring with metrics

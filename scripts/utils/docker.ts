@@ -366,14 +366,6 @@ export async function dockerRunLive(args: string[]): Promise<number> {
  */
 export const TEST_SCOPE_ENV = "AZA_PG_TEST_SCOPE";
 
-// An interrupted import leaves a tagged image. Its other aliases can belong to
-// the operator, so identify both the fixture and the specific tags we create.
-export const ARCHIVE_FIXTURE = {
-  prefix: "aza-pg-archive",
-  label: "io.fluxo-kt.aza-pg.test-archive=true",
-  tags: ["primary", "migration", "alias"],
-} as const;
-
 /**
  * `{prefix}--{pid}-[{scope}-]{stamp}`, numbers in base36: unique per process and call, findable by its test-all
  * scope, and owned by `pid` (testResourceOwnerPid). `--` marks the owner because no prefix or human-chosen name uses it,
@@ -440,7 +432,7 @@ function processAlive(pid: number): boolean {
 }
 
 /**
- * Removes test containers, volumes, networks and archive tags whose creating process has exited: a suite run on its own and killed
+ * Removes test containers, volumes and networks whose creating process has exited: a suite run on its own and killed
  * (Ctrl-C, crash), or a test-all that was itself killed, never reaches its teardown or test-all's per-suite sweep.
  * A live owner means a run still in progress, perhaps in another worktree, so its resources are left alone; a reused
  * pid only postpones removal to a later sweep. Liveness is checked on this host: with a Docker daemon shared by several
@@ -461,7 +453,7 @@ export function sweepOrphanedTestResources(dryRun = false) {
 export const TEST_SCOPE_SWEEP_MS = 30_000;
 
 /**
- * Removes every container, volume, network and marked archive tag whose name `names` accepts (see TEST_SCOPE_ENV); `dryRun` only lists
+ * Removes every container, volume and network whose name `names` accepts (see TEST_SCOPE_ENV); `dryRun` only lists
  * them. Returns every name it
  * found and those still present when it gave up. Containers go first: a volume or network still attached to one
  * cannot be removed.
@@ -476,7 +468,7 @@ export const TEST_SCOPE_SWEEP_MS = 30_000;
  */
 export async function sweepTestScope(
   names: { test(name: string): boolean },
-  { deadlineMs = TEST_SCOPE_SWEEP_MS, dryRun = false, images = true } = {}
+  { deadlineMs = TEST_SCOPE_SWEEP_MS, dryRun = false } = {}
 ): Promise<{ found: string[]; remaining: string[] }> {
   const deadline = performance.now() + deadlineMs;
   const untilDeadline = () => Math.max(1, Math.ceil(deadline - performance.now()));
@@ -516,26 +508,10 @@ export async function sweepTestScope(
       list(["ps", "-a"], "{{.Names}}"),
       list(["volume", "ls"]),
       list(["network", "ls"]),
-      images
-        ? list(
-            [
-              "image",
-              "ls",
-              "--filter",
-              `label=${ARCHIVE_FIXTURE.label}`,
-              ...ARCHIVE_FIXTURE.tags.flatMap((tag) => [
-                "--filter",
-                `reference=${ARCHIVE_FIXTURE.prefix}--*:${tag}`,
-              ]),
-            ],
-            "{{.Repository}}:{{.Tag}}"
-          )
-        : { names: [], failure: null },
     ]);
-    const [{ names: containers }, { names: volumes }, { names: networks }, { names: tags }] =
-      listings;
+    const [{ names: containers }, { names: volumes }, { names: networks }] = listings;
     const failures = listings.flatMap((l) => (l.failure ? [l.failure] : []));
-    const present = [...containers, ...volumes, ...networks, ...tags];
+    const present = [...containers, ...volumes, ...networks];
     if (dryRun) return { found: present, remaining: failures };
     if ((present.length === 0 && failures.length === 0) || performance.now() >= deadline)
       return { found: [...found], remaining: [...present, ...failures] };
@@ -546,7 +522,6 @@ export async function sweepTestScope(
     await Promise.all([
       remove(["volume", "rm", "-f"], volumes),
       remove(["network", "rm"], networks),
-      remove(["image", "rm"], tags),
     ]);
   }
 }

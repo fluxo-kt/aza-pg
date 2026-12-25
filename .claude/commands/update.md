@@ -86,7 +86,7 @@ Apply [major compatibility](../../docs/VERSION-MANAGEMENT.md#major-postgresql-co
 
 5. **Trace affected consumers once before edits.** Search the tracked tree for each changed component's name, actual old version, install path and PostgreSQL major path. Include tests, generated inputs, deployments and docs. Inspect partial version assertions and dedicated suites even if the full tag never appears. Keep historical migration inputs intact. Fix active assumptions at their owner.
    - Tools take `binaryPath` or `soFileName` from the manifest. Check callers for hardcoded paths.
-   - `scripts/docker/extension-version-check.ts` owns versions. Keep version strings out of [SQL fixtures](../../tests/regression/extensions/AGENTS.md). When an install method changes, migrate distinct behaviour checks before removing obsolete files.
+   - `scripts/docker/extension-version-check.ts` owns versions. When an install method changes, migrate distinct behaviour checks before removing obsolete files.
 
 6. **Upstream build changes**: for each extension being updated, check the upstream build system and
    dependencies at the exact new tag. An entry with `nix.package` reuses nixpkgs' recipe, which may not follow an
@@ -353,10 +353,10 @@ container with `qemu-user` run `qemu-x86_64 -cpu Nehalem -L <rootfs> <rootfs><th
 postgres`> --single -D <pgdata> postgres` and feed it SQL on stdin.
 
 **⚠️ PG MAJOR version bump** (18→19): additional files need updating beyond manifest-data.ts:
-- Existing data directories upgrade automatically at the first start on the new image (AGENTS.md "Data directories made by older images…"; entrypoint plus `docker/postgres/major-upgrade.sh`). Set `MANIFEST_METADATA.previousImage` to the newest old-major release (`tag@digest`) and `shipMajorUpgrade: true`, then `bun run generate`: a release without it stops on an old-major volume instead of upgrading it. Ship the major as two releases: first a last old-major release whose extension versions equal the new major's, because `pg_upgrade` refuses an old cluster whose versioned libraries (`timescaledb-<version>.so`) the new image lacks. `test-major-upgrade.ts` runs that real pair, so its failure at "Checking for presence of required libraries" is the parity verdict
-- Every round, outside major bumps too: `previousImage` names the newest release of the previous major (of this major while none exists), so the upgrade suite starts from a cluster operators really have; repin it when that release changes. While both images share a major, a pass rehearses the steps and proves no major upgrade: it cannot meet a removed setting, a path containing the major or a changed catalog
+- Existing data directories upgrade automatically at the first start on the new image (AGENTS.md "Data directories made by older images…"; entrypoint plus `docker/postgres/major-upgrade.sh`). Set `MANIFEST_METADATA.previousImage` to the newest old-major release (`tag@digest`), then `bun run generate`. Ship the major as two releases: first a last old-major release whose extension versions equal the new major's, because `pg_upgrade` refuses an old cluster whose versioned libraries (`timescaledb-<version>.so`) the new image lacks. `test-major-upgrade.ts` runs that real pair, so its failure at "Checking for presence of required libraries" is the parity verdict
+- Between major bumps `previousImage` stays the newest release of the previous major, and every release upgrades from it: operators come from the old major to whichever release is newest, so a release without the upgrade would stop them. Repin it only when another old-major release is published
 - Compare `postgres --describe-config` of both majors: each setting the new one removed must be handled wherever a cluster can carry it (configuration files, `ALTER SYSTEM`, roles, databases, functions, generated settings). Search shipped defaults and extension settings for paths containing the old major: the old server runs inside the new image, where those paths do not exist
-- When a TimescaleDB bump changes the versioned library and `previousImage` has the same PostgreSQL major, run the real same-major startup migration against its compressed-data fixture. Keep that proof in `test-major-upgrade.ts` before the synthetic transfer, which uses a fixture without the old library reference. For a real major transition, the transferred fixture must retain its compressed TimescaleDB data and the previous release must provide the matching version.
+- A TimescaleDB bump breaks the upgrade from `previousImage`, whose cluster names the old `timescaledb-<version>.so`: `test-major-upgrade.ts` fails at "Checking for presence of required libraries". In the same round publish an old-major release with the new version and repin `previousImage` to it; never drop the compressed rows from the test
 - Tool checks need no edit: `testToolsPresent` finds each tool by its manifest entry's `binaryPath`/`soFileName` and takes PG-major paths from `pg_config`; still grep `scripts/` for hardcoded `postgresql/[0-9]+/` paths
 - pgrx feature flags in manifest-data.ts (e.g., `features: ["pg18"]` → `features: ["pg19"]`)
 - For `pgMajorTags` entries, verify the newest stable compatible tag on the selected major.
@@ -535,11 +535,6 @@ Incompatibility starts investigation, not permission to remove a shipped capabil
 }
 ```
 
-**Also remove from `scripts/config/size-baselines.json`** if the extension is listed there.
-A disabled extension can never be size-checked (no Docker image runs it), so keeping its entry
-creates false confidence that it's being validated. The `postgis` incident: it was disabled AND
-had the wrong `.so` filename — the dead entry went unnoticed until an explicit audit.
-
 ### 5.5: Updating Disabled Extensions
 
 **Identify** from the generated manifest (manifest-data.ts may compute `enabled`, so grepping it misses entries):
@@ -606,7 +601,7 @@ docker buildx imagetools inspect ORG/REPO:TAG --format '{{json .Manifest.Digest}
 
 Exercise the consumers identified in pre-flight. For TimescaleDB compression or continuous aggregate changes, include `scripts/test/test-timescaledb-tsl.ts`.
 
-Run TimescaleDB's own suite when its version, its patches or the PostgreSQL major changes: `bun scripts/nix/nix.ts build --keep-going --no-link -L .#packages.aarch64-linux.timescaledb-tests-release .#packages.aarch64-linux.timescaledb-tests-debug`. It takes the tests from the pinned source. The debug build adds the tests upstream compiles only there, so run both. No CI job runs it, and the image suites do not replace it: they show the extension works, not that a patched build still behaves as upstream expects.
+The extensions we patch are tested by their upstreams' own suites (`upstream-tests` in `flake.nix`), read from the pinned source. The image suites do not replace them: they show an extension works, not that a patched build still behaves as upstream expects. CI runs them on Intel when an extension, the server or a build flag changes. Run the same on ARM64 when an extension's version, its patches or the PostgreSQL major changes: `bun scripts/nix/nix.ts build --keep-going --no-link -L .#packages.aarch64-linux.upstream-tests`. When you patch another extension, add its suite there.
 
 For each changed extension, identify the material consumer failure that existing checks cannot expose. Add a test only when its additional evidence justifies its maintenance and normal-run cost; feature presence and facts already guaranteed by types do not earn tests. **ALWAYS verify the actual SQL API** by
 reading the extension's SQL files or docs before writing tests — planned API signatures are
@@ -625,7 +620,7 @@ Prefer the shipped dependency's native configuration probe or validation command
 ### Where Tests Live
 
 Docker suites are `scripts/**/test-*.ts` files listed in `SUITES` in `scripts/test-all.ts`, each with a
-group (`extensions`, `security`, `stacks`, `features`, `regression`); CI runs each group as
+group (`extensions`, `security`, `stacks`, `features`); CI runs each group as
 one job. A new suite must be added to `SUITES` (`bun run validate` fails naming any unregistered one).
 Extension behaviour belongs in the suite of group `extensions` that already owns the extension: `rg`
 the extension name in `scripts/` first. Run one group with
@@ -656,7 +651,7 @@ bun run build   # flake.nix refuses a pgVersion that differs from nixpkgs' serve
 ```
 
 After `bun run build` and before the Phase 10 suites, record the candidate's ID with
-`docker image inspect aza-pg:pg18 --format '{{.Id}}'` and run `bun run security:scan HEAD aza-pg:pg18`:
+`docker image inspect aza-pg:pg19 --format '{{.Id}}'` and run `bun run security:scan HEAD aza-pg:pg19`:
 vulnix on HEAD's closure, Trivy on the local image (Rust crates, bundled JS). Without the image argument Trivy scans
 the last release, not HEAD.
 Read every surface's verdict. Repair and retry a `SCAN FAILED` result before deciding exposure.
@@ -670,8 +665,8 @@ pin only `deployments/` uses, and the last release's package list for the librar
 
 ```bash
 # Last release vs local build: every store name whose version moved (glibc, OpenSSL, libraries) needs CHANGELOG wording
-for i in ghcr.io/fluxo-kt/aza-pg:18 aza-pg:pg18; do docker run --rm --entrypoint sh "$i" -c 'ls /nix/store' | sed 's/^[a-z0-9]\{32\}-//' | sort > "$t/$(echo "$i" | tr /: __)"; done
-diff "$t/ghcr.io_fluxo-kt_aza-pg_18" "$t/aza-pg_pg18"   # $t from mktemp -d
+for i in ghcr.io/fluxo-kt/aza-pg:19 aza-pg:pg19; do docker run --rm --entrypoint sh "$i" -c 'ls /nix/store' | sed 's/^[a-z0-9]\{32\}-//' | sort > "$t/$(echo "$i" | tr /: __)"; done
+diff "$t/ghcr.io_fluxo-kt_aza-pg_19" "$t/aza-pg_pg19"   # $t from mktemp -d
 ```
 
 When PostgreSQL, nixpkgs or any extension moved, run `bun scripts/test/test-memory-fit.ts --all` after
@@ -714,7 +709,6 @@ Follow [the changelog rules](../../docs/CHANGELOG-RULES.md). Compare the last re
   (`versionChunk`, `authHeader`) and rerun Phase 10.
 
 - Verify changed references, versions, URLs, generated outputs and toolchain pins at their consumers. Follow validator diagnostics on a failing case. Replace duplicated policy with its canonical source.
-- Investigate size warnings on the built candidate with `bun scripts/check-size-regression.ts`. Check the actual library, build flags and runtime behavior before adjusting `scripts/config/size-baselines.json`. Only intentional changes justify a new measured range with 10–20% headroom.
 
 ## Phase 10: Final Verification Gate (MANDATORY — The Only Acceptable End State)
 
@@ -740,7 +734,7 @@ Check the Docker image ID against the ID recorded at the scan before and after t
 since the scan, rebuild and rescan first. The suite runner also checks local image inputs before it starts.
 
 ```bash
-bun run validate:all && bun scripts/test-all.ts --image aza-pg:pg18
+bun run validate:all && bun scripts/test-all.ts --image aza-pg:pg19
 ```
 
 Fix failures, commit the fix, and rerun Phase 10 until it passes with zero failures on the committed code.

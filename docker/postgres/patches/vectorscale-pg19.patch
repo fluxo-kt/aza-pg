@@ -1,0 +1,700 @@
+diff --git a/pgvectorscale/Cargo.toml b/pgvectorscale/Cargo.toml
+index 0517fc17..d1145c6d 100644
+--- a/pgvectorscale/Cargo.toml
++++ b/pgvectorscale/Cargo.toml
+@@ -6,10 +6,6 @@ edition = "2021"
+ [lib]
+ crate-type = ["cdylib", "rlib"]
+ 
+-[[bin]]
+-name = "pgrx_embed_vectorscale"
+-path = "./src/bin/pgrx_embed.rs"
+-
+ [features]
+ default = ["pg18", "build_parallel"]
+ pg14 = ["pgrx/pg14", "pgrx-tests/pg14"]
+@@ -17,18 +13,18 @@ pg15 = ["pgrx/pg15", "pgrx-tests/pg15"]
+ pg16 = ["pgrx/pg16", "pgrx-tests/pg16"]
+ pg17 = ["pgrx/pg17", "pgrx-tests/pg17"]
+ pg18 = ["pgrx/pg18", "pgrx-tests/pg18"]
++pg19 = ["pgrx/pg19", "pgrx-tests/pg19"]
+ pg_test = []
+ build_parallel = []
+ 
+ [lints.rust]
+ unexpected_cfgs = { level = "allow", check-cfg = [
+-    'cfg(pgrx_embed)',
+     'cfg(pg12)',
+ ] }
+ 
+ [dependencies]
+ memoffset = "0.9.0"
+-pgrx = "=0.16.1"
++pgrx = "=0.19.5"
+ rkyv = { version = "0.7.43", features = ["validation"] }
+ simdeez = { version = "1.0.8" }
+ rand = { version = "0.8", features = ["small_rng"] }
+@@ -39,8 +35,8 @@ once_cell = "1.20.1"
+ lru = "0.16.3"
+ 
+ [dev-dependencies]
+-pgrx-tests = "=0.16.1"
+-pgrx-pg-config = "=0.16.1"
++pgrx-tests = "=0.19.5"
++pgrx-pg-config = "=0.19.5"
+ criterion = "0.5.1"
+ tempfile = "3.15.0"
+ 
+diff --git a/pgvectorscale/src/access_method/cost_estimate.rs b/pgvectorscale/src/access_method/cost_estimate.rs
+index edc35f76..58c86f2b 100644
+--- a/pgvectorscale/src/access_method/cost_estimate.rs
++++ b/pgvectorscale/src/access_method/cost_estimate.rs
+@@ -20,7 +20,7 @@ pub unsafe extern "C-unwind" fn amcostestimate(
+         *index_selectivity = 0.;
+         *index_correlation = 0.;
+         *index_pages = 0.;
+-        #[cfg(any(feature = "pg18"))]
++        #[cfg(any(feature = "pg18", feature = "pg19"))]
+         {
+             // Following in the footsteps of pgvector's PG18+ cost estimate change
+             // https://github.com/pgvector/pgvector/commit/1291b12090bbb03bd92b92e42a1567ae5b1c96ad
+diff --git a/pgvectorscale/src/access_method/debugging.rs b/pgvectorscale/src/access_method/debugging.rs
+index 07da943b..507d5614 100644
+--- a/pgvectorscale/src/access_method/debugging.rs
++++ b/pgvectorscale/src/access_method/debugging.rs
+@@ -25,15 +25,22 @@ unsafe fn print_graph_from_disk_visitor(
+     sb: &mut String,
+ ) {
+     let mut stats = GreedySearchStats::default();
+-    let data_node = PlainNode::read(index, index_pointer, &mut stats);
+-    let node = data_node.get_archived_node();
+-    let v = node.vector.as_slice();
+-    let copy: Vec<f32> = v.to_vec();
++    // Copy the node out and release its page before recursing: neighbors
++    // commonly live on the same page, and a backend may not lock a buffer
++    // whose content lock it already holds.
++    let (copy, neighbors) = {
++        let data_node = PlainNode::read(index, index_pointer, &mut stats);
++        let node = data_node.get_archived_node();
++        (
++            node.vector.as_slice().to_vec(),
++            node.iter_neighbors().collect::<Vec<_>>(),
++        )
++    };
+     let name = format!("node {:?}", &copy);
+ 
+     map.insert(index_pointer, copy);
+ 
+-    for neighbor_pointer in node.iter_neighbors() {
++    for &neighbor_pointer in neighbors.iter() {
+         let p = neighbor_pointer;
+         if !map.contains_key(&p) {
+             print_graph_from_disk_visitor(index, p, map, sb);
+@@ -42,7 +49,7 @@ unsafe fn print_graph_from_disk_visitor(
+     sb.push_str(&name);
+     sb.push('\n');
+ 
+-    for neighbor_pointer in node.iter_neighbors() {
++    for neighbor_pointer in neighbors {
+         let neighbor = map.get(&neighbor_pointer).unwrap();
+         sb.push_str(&format!("->{:?}\n", neighbor))
+     }
+diff --git a/pgvectorscale/src/access_method/distance/mod.rs b/pgvectorscale/src/access_method/distance/mod.rs
+index e4fb4105..805ebda6 100644
+--- a/pgvectorscale/src/access_method/distance/mod.rs
++++ b/pgvectorscale/src/access_method/distance/mod.rs
+@@ -117,8 +117,8 @@ pub fn distance_l2_unoptimized(a: &[f32], b: &[f32]) -> f32 {
+ }
+ 
+ /* PQ computes distances on subsegments that have few dimensions (e.g. 6). This function optimizes that.
+-* We optimize by telling the compiler exactly how long the slices are. This allows the compiler to figure
+-* out SIMD optimizations. Look at the benchmark results. */
++ * We optimize by telling the compiler exactly how long the slices are. This allows the compiler to figure
++ * out SIMD optimizations. Look at the benchmark results. */
+ #[inline]
+ pub fn distance_l2_optimized_for_few_dimensions(a: &[f32], b: &[f32]) -> f32 {
+     let norm: f32 = match a.len() {
+diff --git a/pgvectorscale/src/access_method/labels/filtering_tests.rs b/pgvectorscale/src/access_method/labels/filtering_tests.rs
+index 380a248b..bf7bb731 100644
+--- a/pgvectorscale/src/access_method/labels/filtering_tests.rs
++++ b/pgvectorscale/src/access_method/labels/filtering_tests.rs
+@@ -410,7 +410,7 @@ pub mod tests {
+         assert_eq!(2, res.unwrap(), "Should find 2 documents with label 1");
+ 
+         // Ensure that the index is used.  Test seems to be unreliable pre-pg17.
+-        #[cfg(any(feature = "pg17", feature = "pg18"))]
++        #[cfg(any(feature = "pg17", feature = "pg18", feature = "pg19"))]
+         {
+             let res = Spi::explain(
+                 "SELECT * FROM test_complex_order_by WHERE labels && '{1}' ORDER BY embedding <=> '[0,0,0]', labels;"
+@@ -466,7 +466,7 @@ pub mod tests {
+         assert_eq!(2, res.unwrap(), "Should find 2 documents with label 1");
+ 
+         // Ensure that the index is used.  Test seems to be unreliable pre-pg17.
+-        #[cfg(any(feature = "pg17", feature = "pg18"))]
++        #[cfg(any(feature = "pg17", feature = "pg18", feature = "pg19"))]
+         {
+             let res = Spi::explain(
+                 "SELECT * FROM test_complex_order_by WHERE labels && '{1}' ORDER BY embedding <=> '[0,0,0]', labels;"
+@@ -877,7 +877,7 @@ pub mod tests {
+ 
+     // For simplicity, only run this test on pg version 16 and above.  Otherwise, we have
+     // to choose different seeds for different pg versions to get the test to pass.
+-    #[cfg(any(feature = "pg16", feature = "pg17", feature = "pg18"))]
++    #[cfg(any(feature = "pg16", feature = "pg17", feature = "pg18", feature = "pg19"))]
+     #[pg_test]
+     pub unsafe fn test_labeled_recall() -> spi::Result<()> {
+         // Ensure clean environment
+diff --git a/pgvectorscale/src/access_method/meta_page.rs b/pgvectorscale/src/access_method/meta_page.rs
+index 7e4ca6d7..6e001ef6 100644
+--- a/pgvectorscale/src/access_method/meta_page.rs
++++ b/pgvectorscale/src/access_method/meta_page.rs
+@@ -418,7 +418,13 @@ impl MetaPage {
+                     new_meta
+                 }
+                 PageType::MetaV2 => MetaPageV2::from_page(page).into(),
+-                PageType::Meta => Self::load(index),
++                PageType::Meta => {
++                    // Release the page: `load` reads the same block again, and
++                    // PG19 asserts that a backend does not already hold a
++                    // content lock on a buffer it is about to lock.
++                    std::mem::drop(page);
++                    Self::load(index)
++                }
+                 _ => pgrx::error!("Meta page is not of type Meta"),
+             };
+             crate::access_method::vector_type::ensure_valid_dimensions(
+diff --git a/pgvectorscale/src/access_method/mod.rs b/pgvectorscale/src/access_method/mod.rs
+index 43ef2052..73af554d 100644
+--- a/pgvectorscale/src/access_method/mod.rs
++++ b/pgvectorscale/src/access_method/mod.rs
+@@ -84,7 +84,10 @@ fn amhandler(_fcinfo: pg_sys::FunctionCallInfo) -> PgBox<pg_sys::IndexAmRoutine>
+ 
+     amroutine.ambuildphasename = Some(build::ambuildphasename);
+ 
+-    #[cfg(all(any(feature = "pg17", feature = "pg18"), feature = "build_parallel"))]
++    #[cfg(all(
++        any(feature = "pg17", feature = "pg18", feature = "pg19"),
++        feature = "build_parallel"
++    ))]
+     {
+         amroutine.amcanbuildparallel = true;
+     }
+diff --git a/pgvectorscale/src/access_method/options.rs b/pgvectorscale/src/access_method/options.rs
+index 9a23c392..11542068 100644
+--- a/pgvectorscale/src/access_method/options.rs
++++ b/pgvectorscale/src/access_method/options.rs
+@@ -110,6 +110,8 @@ pub unsafe extern "C-unwind" fn amoptions(
+         opttype: pg_sys::relopt_type::Type,
+         offset: i32,
+     ) -> pg_sys::relopt_parse_elt {
++        // `isset_offset` exists only in PG18: it was added there and removed
++        // again in PG19.
+         #[cfg(not(feature = "pg18"))]
+         {
+             pg_sys::relopt_parse_elt {
+diff --git a/pgvectorscale/src/access_method/plain/mod.rs b/pgvectorscale/src/access_method/plain/mod.rs
+index 76ebc48f..2d71fec3 100644
+--- a/pgvectorscale/src/access_method/plain/mod.rs
++++ b/pgvectorscale/src/access_method/plain/mod.rs
+@@ -32,9 +32,15 @@ impl PlainDistanceMeasure {
+     }
+ }
+ 
+-/* This is only applicable to plain, so keep here not in storage_common */
++/// This is only applicable to plain, so keep here not in storage_common.
++///
++/// The reference vector is copied out of the index rather than kept as a
++/// locked page.  Holding the page across `get_distance` would re-lock the same
++/// buffer whenever the compared node happens to live on the same page, which
++/// PG19 rejects.  (`SbqNodeDistanceMeasure` copies its vector out for the same
++/// reason.)
+ pub struct IndexFullDistanceMeasure<'a> {
+-    readable_node: ReadablePlainNode<'a>,
++    vector: Vec<f32>,
+     storage: &'a PlainStorage<'a>,
+ }
+ 
+@@ -44,17 +50,13 @@ impl<'a> IndexFullDistanceMeasure<'a> {
+     /// The caller must ensure that:
+     /// 1. The index_pointer is valid and points to a properly initialized PlainNode
+     /// 2. The storage reference remains valid for the lifetime 'a
+-    /// 3. The node at index_pointer is not modified while this IndexFullDistanceMeasure exists
+     pub unsafe fn with_index_pointer<T: StatsNodeRead>(
+         storage: &'a PlainStorage<'a>,
+         index_pointer: IndexPointer,
+         stats: &mut T,
+     ) -> Self {
+         let rn = unsafe { PlainNode::read(storage.index, index_pointer, stats) };
+-        Self {
+-            readable_node: rn,
+-            storage,
+-        }
++        Self::with_readable_node(storage, rn)
+     }
+ 
+     /// # Safety
+@@ -62,15 +64,12 @@ impl<'a> IndexFullDistanceMeasure<'a> {
+     /// The caller must ensure that:
+     /// 1. The readable_node is valid and points to a properly initialized PlainNode
+     /// 2. The storage reference remains valid for the lifetime 'a
+-    /// 3. The node at readable_node is not modified while this IndexFullDistanceMeasure exists
+     pub unsafe fn with_readable_node(
+         storage: &'a PlainStorage<'a>,
+         readable_node: ReadablePlainNode<'a>,
+     ) -> Self {
+-        Self {
+-            readable_node,
+-            storage,
+-        }
++        let vector = readable_node.get_archived_node().vector.as_slice().to_vec();
++        Self { vector, storage }
+     }
+ }
+ 
+@@ -81,13 +80,10 @@ impl NodeDistanceMeasure for IndexFullDistanceMeasure<'_> {
+         stats: &mut T,
+     ) -> f32 {
+         let rn1 = PlainNode::read(self.storage.index, index_pointer, stats);
+-        let rn2 = &self.readable_node;
+         let node1 = rn1.get_archived_node();
+-        let node2 = rn2.get_archived_node();
+         assert!(!node1.vector.is_empty());
+-        assert!(node1.vector.len() == node2.vector.len());
++        assert!(node1.vector.len() == self.vector.len());
+         let vec1 = node1.vector.as_slice();
+-        let vec2 = node2.vector.as_slice();
+-        (self.storage.get_distance_function())(vec1, vec2)
++        (self.storage.get_distance_function())(vec1, self.vector.as_slice())
+     }
+ }
+diff --git a/pgvectorscale/src/access_method/plain/storage.rs b/pgvectorscale/src/access_method/plain/storage.rs
+index 421db832..33edde0e 100644
+--- a/pgvectorscale/src/access_method/plain/storage.rs
++++ b/pgvectorscale/src/access_method/plain/storage.rs
+@@ -88,16 +88,22 @@ pub struct PlainStorageLsnPrivateData {
+ }
+ 
+ impl PlainStorageLsnPrivateData {
++    /// Takes the node's data by value rather than borrowing the archived node,
++    /// so that callers can release the node's page first.  With a `Builder`
++    /// store this reads other nodes, which may sit on that very page, and a
++    /// backend may not lock a buffer whose content lock it already holds.
+     pub fn new(
+         index_pointer_to_node: IndexPointer,
+-        node: &ArchivedPlainNode,
++        heap_pointer: HeapPointer,
++        disk_neighbors: Option<Vec<ItemPointer>>,
+         gns: &mut GraphNeighborStore,
+         storage: &PlainStorage,
+         stats: &mut PruneNeighborStats,
+     ) -> Self {
+-        let heap_pointer = node.heap_item_pointer.deserialize_item_pointer();
+         let neighbors = match gns {
+-            GraphNeighborStore::Disk => node.get_index_pointer_to_neighbors(),
++            GraphNeighborStore::Disk => {
++                disk_neighbors.expect("disk neighbors must be read for a Disk store")
++            }
+             GraphNeighborStore::Builder(b) => {
+                 b.get_neighbors(index_pointer_to_node, storage, stats)
+             }
+@@ -231,22 +237,40 @@ impl Storage for PlainStorage<'_> {
+             return None;
+         }
+ 
+-        let rn = unsafe { PlainNode::read(self.index, index_pointer, &mut lsr.stats) };
+-        let node = rn.get_archived_node();
++        let (distance, heap_pointer, node_neighbors) = {
++            let rn = unsafe { PlainNode::read(self.index, index_pointer, &mut lsr.stats) };
++            let node = rn.get_archived_node();
+ 
+-        let distance = match lsr.sdm.as_ref().unwrap() {
+-            PlainDistanceMeasure::Full(query) => PlainDistanceMeasure::calculate_distance(
+-                self.distance_fn,
+-                query.vec().to_index_slice(),
+-                node.vector.as_slice(),
+-                &mut lsr.stats,
+-            ),
++            let distance = match lsr.sdm.as_ref().unwrap() {
++                PlainDistanceMeasure::Full(query) => PlainDistanceMeasure::calculate_distance(
++                    self.distance_fn,
++                    query.vec().to_index_slice(),
++                    node.vector.as_slice(),
++                    &mut lsr.stats,
++                ),
++            };
++
++            (
++                distance,
++                node.heap_item_pointer.deserialize_item_pointer(),
++                // Only a Disk store reads neighbors from the node itself;
++                // skip the copy during builds.
++                matches!(gns, GraphNeighborStore::Disk)
++                    .then(|| node.get_index_pointer_to_neighbors()),
++            )
+         };
+ 
+         Some(ListSearchNeighbor::new(
+             index_pointer,
+             lsr.create_distance_with_tie_break(distance, index_pointer),
+-            PlainStorageLsnPrivateData::new(index_pointer, node, gns, self, &mut lsr.prune_stats),
++            PlainStorageLsnPrivateData::new(
++                index_pointer,
++                heap_pointer,
++                node_neighbors,
++                gns,
++                self,
++                &mut lsr.prune_stats,
++            ),
+             None,
+         ))
+     }
+@@ -269,24 +293,34 @@ impl Storage for PlainStorage<'_> {
+                 continue;
+             }
+ 
+-            let rn_neighbor =
+-                unsafe { PlainNode::read(self.index, neighbor_index_pointer, &mut lsr.stats) };
+-            let node_neighbor = rn_neighbor.get_archived_node();
++            let (distance, heap_pointer, node_neighbors) = {
++                let rn_neighbor =
++                    unsafe { PlainNode::read(self.index, neighbor_index_pointer, &mut lsr.stats) };
++                let node_neighbor = rn_neighbor.get_archived_node();
++
++                let distance = match lsr.sdm.as_ref().unwrap() {
++                    PlainDistanceMeasure::Full(query) => PlainDistanceMeasure::calculate_distance(
++                        self.distance_fn,
++                        query.vec().to_index_slice(),
++                        node_neighbor.vector.as_slice(),
++                        &mut lsr.stats,
++                    ),
++                };
+ 
+-            let distance = match lsr.sdm.as_ref().unwrap() {
+-                PlainDistanceMeasure::Full(query) => PlainDistanceMeasure::calculate_distance(
+-                    self.distance_fn,
+-                    query.vec().to_index_slice(),
+-                    node_neighbor.vector.as_slice(),
+-                    &mut lsr.stats,
+-                ),
++                (
++                    distance,
++                    node_neighbor.heap_item_pointer.deserialize_item_pointer(),
++                    matches!(gns, GraphNeighborStore::Disk)
++                        .then(|| node_neighbor.get_index_pointer_to_neighbors()),
++                )
+             };
+             let lsn = ListSearchNeighbor::new(
+                 neighbor_index_pointer,
+                 lsr.create_distance_with_tie_break(distance, neighbor_index_pointer),
+                 PlainStorageLsnPrivateData::new(
+                     neighbor_index_pointer,
+-                    node_neighbor,
++                    heap_pointer,
++                    node_neighbors,
+                     gns,
+                     self,
+                     &mut lsr.prune_stats,
+diff --git a/pgvectorscale/src/access_method/sbq/mod.rs b/pgvectorscale/src/access_method/sbq/mod.rs
+index 2084a930..ef8a50bd 100644
+--- a/pgvectorscale/src/access_method/sbq/mod.rs
++++ b/pgvectorscale/src/access_method/sbq/mod.rs
+@@ -99,8 +99,13 @@ impl SbqMeans {
+             .get_quantizer_metadata_pointer()
+             .unwrap_or_else(|| pgrx::error!("No SBQ pointer found in meta page"));
+ 
+-        let page = ReadablePage::read(index, qip.block_number);
+-        let page_type = page.get_type();
++        // Release the share lock before dispatching: both arms below read the
++        // same block again, and PG19 asserts that a backend does not already
++        // hold a content lock on a buffer it is about to lock.
++        let page_type = {
++            let page = ReadablePage::read(index, qip.block_number);
++            page.get_type()
++        };
+         match page_type {
+             PageType::SbqMeansV1 => SbqMeansV1::load(index, quantizer, qip, stats),
+             PageType::SbqMeans => {
+diff --git a/pgvectorscale/src/access_method/sbq/storage.rs b/pgvectorscale/src/access_method/sbq/storage.rs
+index 286c98b8..a7050b38 100644
+--- a/pgvectorscale/src/access_method/sbq/storage.rs
++++ b/pgvectorscale/src/access_method/sbq/storage.rs
+@@ -134,18 +134,25 @@ impl<'a> SbqSpeedupStorage<'a> {
+     ) {
+         match gns {
+             GraphNeighborStore::Disk => {
+-                let rn_visiting = unsafe {
+-                    SbqNode::read(
+-                        self.index,
+-                        lsn_index_pointer,
+-                        self.has_labels,
+-                        &mut lsr.stats,
+-                    )
++                // Copy the neighbor list out and drop the visited node's page
++                // before reading any neighbor: neighbors commonly live on the
++                // same page, and a backend may not lock a buffer whose content
++                // lock it already holds.
++                let neighbors = {
++                    let rn_visiting = unsafe {
++                        SbqNode::read(
++                            self.index,
++                            lsn_index_pointer,
++                            self.has_labels,
++                            &mut lsr.stats,
++                        )
++                    };
++                    rn_visiting
++                        .get_archived_node()
++                        .get_index_pointer_to_neighbors()
+                 };
+-                let node_visiting = rn_visiting.get_archived_node();
+-                let neighbors = node_visiting.get_index_pointer_to_neighbors();
+ 
+-                for &neighbor_index_pointer in neighbors.iter() {
++                for neighbor_index_pointer in neighbors {
+                     if !lsr.prepare_insert(neighbor_index_pointer) {
+                         continue;
+                     }
+@@ -332,18 +339,26 @@ impl Storage for SbqSpeedupStorage<'_> {
+         neighbors_of: ItemPointer,
+         stats: &mut S,
+     ) -> Vec<NeighborWithDistance> {
+-        let rn = unsafe { SbqNode::read(self.index, neighbors_of, self.has_labels, stats) };
+-        let archived = rn.get_archived_node();
+-        let q = archived.get_bq_vector();
++        // Copy the vector and the neighbor list out, then drop the page: the
++        // neighbors read below commonly live on the same page, and a backend
++        // may not lock a buffer whose content lock it already holds.
++        let (q, neighbors) = {
++            let rn = unsafe { SbqNode::read(self.index, neighbors_of, self.has_labels, stats) };
++            let archived = rn.get_archived_node();
++            (
++                archived.get_bq_vector().to_vec(),
++                archived.get_index_pointer_to_neighbors(),
++            )
++        };
+ 
+-        rn.get_archived_node()
+-            .iter_neighbors()
++        neighbors
++            .into_iter()
+             .map(|n| {
+                 //OPT: we can optimize this if num_dimensions_for_neighbors == num_dimensions_to_index
+                 let rn1 = unsafe { SbqNode::read(self.index, n, self.has_labels, stats) };
+                 let arch = rn1.get_archived_node();
+                 stats.record_quantized_distance_comparison();
+-                let dist = distance_xor_optimized(q, arch.get_bq_vector());
++                let dist = distance_xor_optimized(&q, arch.get_bq_vector());
+                 NeighborWithDistance::new(
+                     n,
+                     DistanceWithTieBreak::new(dist as f32, neighbors_of, n),
+diff --git a/pgvectorscale/src/access_method/scan.rs b/pgvectorscale/src/access_method/scan.rs
+index a5262e8c..8b99e85b 100644
+--- a/pgvectorscale/src/access_method/scan.rs
++++ b/pgvectorscale/src/access_method/scan.rs
+@@ -437,12 +437,9 @@ fn get_tuple(
+ 
+ #[pg_guard]
+ pub extern "C-unwind" fn amendscan(scan: pg_sys::IndexScanDesc) {
+-    let min_level = unsafe {
+-        let l = pg_sys::log_min_messages;
+-        let c = pg_sys::client_min_messages;
+-        std::cmp::min(l, c)
+-    };
+-    if min_level <= pg_sys::DEBUG1 as _ {
++    // Gather and log query stats only if DEBUG1 would reach the server log
++    // or the client.
++    if unsafe { pg_sys::message_level_is_interesting(pg_sys::DEBUG1 as _) } {
+         let scan: PgBox<pg_sys::IndexScanDescData> = unsafe { PgBox::from_pg(scan) };
+         let state =
+             unsafe { (scan.opaque as *mut TSVScanState).as_mut() }.expect("no scandesc state");
+diff --git a/pgvectorscale/src/access_method/upgrade_test.rs b/pgvectorscale/src/access_method/upgrade_test.rs
+index 72a4b254..1137d995 100644
+--- a/pgvectorscale/src/access_method/upgrade_test.rs
++++ b/pgvectorscale/src/access_method/upgrade_test.rs
+@@ -41,6 +41,10 @@ pub mod tests {
+             // PG18 was not supported before 0.9.0
+             return;
+         }
++        if cfg!(feature = "pg19") {
++            // No release for PG19 yet
++            return;
++        }
+         pgrx_tests::run_test(
+             "test_delete_mock_fn",
+             None,
+diff --git a/pgvectorscale/src/access_method/vacuum.rs b/pgvectorscale/src/access_method/vacuum.rs
+index 1acf9f60..4f620d84 100644
+--- a/pgvectorscale/src/access_method/vacuum.rs
++++ b/pgvectorscale/src/access_method/vacuum.rs
+@@ -91,11 +91,11 @@ fn bulk_delete_for_storage<S: Storage, N: NodeVacuum>(
+         }
+         let mut modified = false;
+ 
+-        #[cfg(feature = "pg18")]
++        #[cfg(any(feature = "pg18", feature = "pg19"))]
+         unsafe {
+             pg_sys::vacuum_delay_point(false)
+         };
+-        #[cfg(not(feature = "pg18"))]
++        #[cfg(not(any(feature = "pg18", feature = "pg19")))]
+         unsafe {
+             pg_sys::vacuum_delay_point()
+         };
+diff --git a/pgvectorscale/src/bin/pgrx_embed.rs b/pgvectorscale/src/bin/pgrx_embed.rs
+deleted file mode 100644
+index 5f5c4d85..00000000
+--- a/pgvectorscale/src/bin/pgrx_embed.rs
++++ /dev/null
+@@ -1 +0,0 @@
+-::pgrx::pgrx_embed!();
+diff --git a/pgvectorscale/src/util/buffer.rs b/pgvectorscale/src/util/buffer.rs
+index 684c067a..4a76f044 100644
+--- a/pgvectorscale/src/util/buffer.rs
++++ b/pgvectorscale/src/util/buffer.rs
+@@ -11,6 +11,8 @@ use pgrx::pg_sys::{
+     BlockNumber, Buffer, BufferGetBlockNumber, ForkNumber, InvalidBlockNumber, ReadBufferMode,
+ };
+ 
++use super::ports;
++
+ pub struct LockRelationForExtension<'a> {
+     relation: &'a PgRelation,
+ }
+@@ -83,7 +85,7 @@ impl<'a> LockedBufferExclusive<'a> {
+             std::ptr::null_mut(),
+         );
+ 
+-        pg_sys::LockBuffer(buf, pg_sys::BUFFER_LOCK_EXCLUSIVE as i32);
++        pg_sys::LockBuffer(buf, ports::BUFFER_LOCK_EXCLUSIVE);
+         LockedBufferExclusive {
+             _relation: index,
+             buffer: buf,
+@@ -163,7 +165,7 @@ impl<'a> LockedBufferShare<'a> {
+                 std::ptr::null_mut(),
+             );
+ 
+-            pg_sys::LockBuffer(buf, pg_sys::BUFFER_LOCK_SHARE as i32);
++            pg_sys::LockBuffer(buf, ports::BUFFER_LOCK_SHARE);
+             LockedBufferShare {
+                 _relation: index,
+                 buffer: buf,
+diff --git a/pgvectorscale/src/util/ports.rs b/pgvectorscale/src/util/ports.rs
+index 2531d471..b44ab7e0 100644
+--- a/pgvectorscale/src/util/ports.rs
++++ b/pgvectorscale/src/util/ports.rs
+@@ -6,10 +6,16 @@ use std::os::raw::c_int;
+ 
+ use memoffset::*;
+ 
+-#[cfg(any(feature = "pg15", feature = "pg16", feature = "pg17", feature = "pg18"))]
++#[cfg(any(
++    feature = "pg15",
++    feature = "pg16",
++    feature = "pg17",
++    feature = "pg18",
++    feature = "pg19"
++))]
+ use pg_sys::pgstat_assoc_relation;
+ 
+-use pgrx::pg_sys::{Datum, ItemId, OffsetNumber, Pointer, TupleTableSlot};
++use pgrx::pg_sys::{Datum, ItemId, OffsetNumber, TupleTableSlot};
+ use pgrx::{pg_sys, PgBox, PgRelation};
+ 
+ /// Given a valid Page pointer, return address of the "Special Pointer" (custom info at end of page)
+@@ -19,7 +25,7 @@ use pgrx::{pg_sys, PgBox, PgRelation};
+ /// This function cannot determine if the `page` argument is really a non-null pointer to a [`Page`].
+ #[inline(always)]
+ #[allow(non_snake_case)]
+-pub unsafe fn PageGetSpecialPointer(page: pgrx::pg_sys::Page) -> Pointer {
++pub unsafe fn PageGetSpecialPointer(page: pgrx::pg_sys::Page) -> *mut std::os::raw::c_char {
+     // PageValidateSpecialPointer(page);
+     // return (char *) page + ((PageHeader) page)->pd_special;
+     PageValidateSpecialPointer(page);
+@@ -91,6 +97,24 @@ pub unsafe fn PageGetMaxOffsetNumber(page: pgrx::pg_sys::Page) -> usize {
+     }
+ }
+ 
++/// PG19 turned `LockBuffer`'s mode argument into the `BufferLockMode` enum
++/// (which also renumbers the modes), so the lock modes have to be spelled
++/// differently per version.
++#[cfg(not(feature = "pg19"))]
++pub type BufferLockMode = c_int;
++#[cfg(feature = "pg19")]
++pub type BufferLockMode = pg_sys::BufferLockMode::Type;
++
++#[cfg(not(feature = "pg19"))]
++pub const BUFFER_LOCK_SHARE: BufferLockMode = pg_sys::BUFFER_LOCK_SHARE as BufferLockMode;
++#[cfg(feature = "pg19")]
++pub const BUFFER_LOCK_SHARE: BufferLockMode = pg_sys::BufferLockMode::BUFFER_LOCK_SHARE;
++
++#[cfg(not(feature = "pg19"))]
++pub const BUFFER_LOCK_EXCLUSIVE: BufferLockMode = pg_sys::BUFFER_LOCK_EXCLUSIVE as BufferLockMode;
++#[cfg(feature = "pg19")]
++pub const BUFFER_LOCK_EXCLUSIVE: BufferLockMode = pg_sys::BufferLockMode::BUFFER_LOCK_EXCLUSIVE;
++
+ pub unsafe fn slot_getattr(
+     slot: &PgBox<TupleTableSlot>,
+     attnum: pg_sys::AttrNumber,
+@@ -132,13 +156,19 @@ pub unsafe fn pgstat_count_index_scan(index_relation: pg_sys::Relation, indexrel
+         {
+             (*tmp).t_counts.t_numscans += 1;
+         }
+-        #[cfg(any(feature = "pg16", feature = "pg17", feature = "pg18"))]
++        #[cfg(any(feature = "pg16", feature = "pg17", feature = "pg18", feature = "pg19"))]
+         {
+             (*tmp).counts.numscans += 1;
+         }
+     }
+ 
+-    #[cfg(any(feature = "pg15", feature = "pg16", feature = "pg17", feature = "pg18"))]
++    #[cfg(any(
++        feature = "pg15",
++        feature = "pg16",
++        feature = "pg17",
++        feature = "pg18",
++        feature = "pg19"
++    ))]
+     if indexrel.pgstat_info.is_null() && indexrel.pgstat_enabled {
+         pgstat_assoc_relation(index_relation);
+         assert!(!indexrel.pgstat_info.is_null());
+@@ -147,7 +177,7 @@ pub unsafe fn pgstat_count_index_scan(index_relation: pg_sys::Relation, indexrel
+         {
+             (*tmp).t_counts.t_numscans += 1;
+         }
+-        #[cfg(any(feature = "pg16", feature = "pg17", feature = "pg18"))]
++        #[cfg(any(feature = "pg16", feature = "pg17", feature = "pg18", feature = "pg19"))]
+         {
+             (*tmp).counts.numscans += 1;
+         }
+@@ -188,7 +218,14 @@ pub unsafe fn IndexBuildHeapScanParallel<T>(
+     build_callback_state: *mut T,
+     tablescandesc: *mut pg_sys::ParallelTableScanDescData,
+ ) {
++    #[cfg(not(feature = "pg19"))]
+     let scan = pg_sys::table_beginscan_parallel(heap_relation, tablescandesc);
++    #[cfg(feature = "pg19")]
++    let scan = pg_sys::table_beginscan_parallel(
++        heap_relation,
++        tablescandesc,
++        pg_sys::ScanOptions::SO_NONE,
++    );
+ 
+     let heap_relation_ref = heap_relation.as_ref().unwrap();
+     let table_am = heap_relation_ref.rd_tableam.as_ref().unwrap();
+diff --git a/pgvectorscale/src/util/table_slot.rs b/pgvectorscale/src/util/table_slot.rs
+index 700036a8..971f4a65 100644
+--- a/pgvectorscale/src/util/table_slot.rs
++++ b/pgvectorscale/src/util/table_slot.rs
+@@ -27,7 +27,11 @@ impl TableSlot {
+         };
+         heap_pointer.to_item_pointer_data(&mut ctid);
+ 
++        #[cfg(not(feature = "pg19"))]
+         let scan = (*table_am).index_fetch_begin.unwrap()(heap_rel.as_ptr());
++        #[cfg(feature = "pg19")]
++        let scan =
++            (*table_am).index_fetch_begin.unwrap()(heap_rel.as_ptr(), pg_sys::ScanOptions::SO_NONE);
+         let mut call_again = false;
+         /* all_dead can be ignored, only used in optimizations we don't implement */
+         let mut all_dead = false;

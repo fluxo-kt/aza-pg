@@ -138,7 +138,7 @@ docker volume create aza-pg-stack-replica_postgres_data
 docker run --rm \
     -v aza-pg-stack-replica_postgres_data:/var/lib/postgresql \
     -e PGHOST=10.0.0.2 -e PGUSER=replicator -e PGPASSWORD='SECURE_REPLICATION_PASSWORD' \
-    ghcr.io/fluxo-kt/aza-pg:18 \
+    ghcr.io/fluxo-kt/aza-pg:19 \
     bash -c 'pg_basebackup -D "$PGDATA" -R -v -P'
 ```
 

@@ -1,8 +1,10 @@
 # aza-pg
 
-PostgreSQL 18 with auto-configuration, comprehensive extensions, and deployment stacks. Single Docker image adapts to its memory and CPU limits (512 MB minimum). Docker Compose only.
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](LICENSE)
 
-> **Open Source Notice:** This is MIT licensed open source software provided AS IS with NO WARRANTY, NO SUPPORT, and NO LIABILITY. Docker images are published for convenience but come with NO GUARANTEES of functionality, security, or maintenance. Use at your own risk.
+PostgreSQL 19 with auto-configuration, comprehensive extensions, and deployment stacks. Single Docker image adapts to its memory and CPU limits (512 MB minimum). Docker Compose only.
+
+> **Open Source Notice:** This is open source software under [MITNC 1.1](LICENSE), provided AS IS with NO WARRANTY, NO SUPPORT, and NO LIABILITY. Docker images are published for convenience but come with NO GUARANTEES of functionality, security, or maintenance. Use at your own risk.
 
 **Features:** Auto-config (RAM/CPU detection), SHA-pinned (reproducibility), PgBouncer pooling, replication, SCRAM-SHA-256, monitoring
 
@@ -14,7 +16,7 @@ PostgreSQL 18 with auto-configuration, comprehensive extensions, and deployment 
 
 **Limitations:**
 
-- PostgreSQL 18 only (no multi-version support)
+- PostgreSQL 19 only (no multi-version support)
 - Docker Compose only (no Kubernetes)
 - Auto-config sizes from `POSTGRES_MEMORY` or the cgroup v2 limit; without either it falls back to the host's RAM and warns
 - Connection limits: 60 (≤2GB), 84 (2-4GB), 102 (4-8GB), 120 (≥8GB) with `mixed` workload default
@@ -70,7 +72,7 @@ See [docs/EXTENSIONS.md](docs/EXTENSIONS.md) for complete catalog.
 
 ## Image Details
 
-amd64 + arm64. Multi-stage build: extensions compile in builder stages, and the final image carries only runtime files.
+amd64 + arm64, each built natively with Nix. Every extension compiles from its pinned commit, and the image carries only what runs, on no base image.
 
 ## Quick Start
 
@@ -81,7 +83,7 @@ amd64 + arm64. Multi-stage build: extensions compile in builder stages, and the 
 ```bash
 docker network create monitoring  # primary and replica stacks attach exporters to this external network
 bun run build
-docker run --rm aza-pg:pg18 psql --version
+docker run --rm aza-pg:pg19 psql --version
 ```
 
 ### Deploy
@@ -156,25 +158,10 @@ scrape_configs:
 ## Build & Test
 
 ```bash
-bun run build                                       # Build the image (aza-pg:pg18)
+bun run build                                       # Build the image (aza-pg:pg19)
 bun run test:all                                    # Full suite
 bun run validate                                    # Validation only (fast)
 ```
-
-**Regression Testing:**
-
-```bash
-# Run all regression tests (extension SQL vs expected output, extension interactions), each with the default
-# preloads and again with the optional preload libraries added; disabled extensions never run
-bun scripts/test-all.ts --group regression
-```
-
-**Test Tiers:**
-
-- **Tier 2**: each extension's SQL against its expected output
-- **Tier 3**: extension interactions
-
-See [docs/REGRESSION-TESTING.md](docs/REGRESSION-TESTING.md) for comprehensive regression testing documentation.
 
 See [docs/BUILD.md](docs/BUILD.md) and [docs/TESTING.md](docs/TESTING.md).
 
@@ -201,19 +188,17 @@ bun scripts/tools/generate-ssl-certs.ts stacks/primary/certs
 
 ## Troubleshooting
 
-| Issue                | Solution                                           |
-| -------------------- | -------------------------------------------------- |
-| COPY path errors     | Build from repo root: `docker build -f docker/...` |
-| Connection fails     | Check `POSTGRES_BIND_IP` (default: 127.0.0.1)      |
-| PgBouncer auth fails | Verify `PGBOUNCER_AUTH_PASS` in .env               |
-| Extension fails      | Check logs for preload errors                      |
-| High memory usage    | Set `POSTGRES_MEMORY=<MB>`                         |
-| Slow queries         | Review `pg_stat_statements`, `auto_explain` logs   |
-| Slow compilation     | Use `bun run build` (remote cache)                 |
+| Issue                | Solution                                         |
+| -------------------- | ------------------------------------------------ |
+| Connection fails     | Check `POSTGRES_BIND_IP` (default: 127.0.0.1)    |
+| PgBouncer auth fails | Verify `PGBOUNCER_AUTH_PASS` in .env             |
+| Extension fails      | Check logs for preload errors                    |
+| High memory usage    | Set `POSTGRES_MEMORY=<MB>`                       |
+| Slow queries         | Review `pg_stat_statements`, `auto_explain` logs |
 
 ## Security
 
-**Defaults:** SHA-pinned base + extensions, SCRAM-SHA-256 auth, 127.0.0.1 binding, TLS disabled.
+**Defaults:** extensions and nixpkgs pinned by commit, SCRAM-SHA-256 auth, 127.0.0.1 binding, TLS disabled.
 
 **Production:** 1) Enable TLS (certs + `sslmode=require`), 2) Set `POSTGRES_BIND_IP=0.0.0.0` with firewall, 3) `chmod 600 .env`, 4) Review pgAudit logs.
 
@@ -225,7 +210,7 @@ aza-pg works with [Coolify](https://coolify.io) with one critical configuration 
 
 ### Quick Setup
 
-1. Create PostgreSQL resource with image: `ghcr.io/fluxo-kt/aza-pg:18`
+1. Create PostgreSQL resource with image: `ghcr.io/fluxo-kt/aza-pg:19`
 2. **Change volume mount** from `/var/lib/postgresql/data` to `/var/lib/postgresql`
 3. Set `POSTGRES_PASSWORD` environment variable
 4. (Optional) Set `POSTGRES_BIND_IP=0.0.0.0` for network access
@@ -235,11 +220,13 @@ See [docs/COOLIFY.md](docs/COOLIFY.md) for complete setup guide, SSL configurati
 
 ### Why the Different Mount Path?
 
-PostgreSQL 18+ uses a new data directory structure (`/var/lib/postgresql/18/docker`) to support `pg_upgrade` for major version migrations. Mount the parent directory to let PostgreSQL manage its subdirectory structure.
+PostgreSQL 18+ uses a new data directory structure (`/var/lib/postgresql/19/docker`) to support `pg_upgrade` for major version migrations. Mount the parent directory to let PostgreSQL manage its subdirectory structure.
 
 Use storage that supports `flock` on directories. If another container on this host holds the lock, startup waits for it to stop. If locking fails, startup stops before initialization. For a custom cluster path, set `PGDATA` or pass `-D` and keep any `data_directory` setting pointed at the same directory. Use `--config-file` to store configuration elsewhere.
 
 ## FAQ
+
+**Upgrading from PostgreSQL 18?** Back up, then start this image on the same volume: the first start upgrades the data itself, whichever aza-pg 18 release made it. Plan downtime, let it reach `ghcr.io`, and re-clone replicas afterwards. Read [docs/UPGRADING.md](docs/UPGRADING.md#postgresql-major-version-upgrades) first. To stay on 18, set `POSTGRES_IMAGE=ghcr.io/fluxo-kt/aza-pg:18`.
 
 **Kubernetes support?** No. Use cloud-native operators.
 
@@ -251,7 +238,9 @@ Use storage that supports `flock` on directories. If another container on this h
 
 ## License
 
-MIT License - see [LICENSE](LICENSE) file.
+[MITNC 1.1](LICENSE) (MIT + No Capture). Use, change, ship and sell it freely, unless you are an AI lab that section 2(a) of the licence excludes. Copies you pass on keep the licence text. You can still show the code to an AI service for your own work. Releases up to `v18.7-202612242154` stay under MIT.
+
+The licence covers aza-pg's own files. PostgreSQL and every bundled extension keep their own licences, and so do the patches to other projects (`docker/postgres/patches/`, `nix/patches/`) and the pgflow files in `tests/fixtures/pgflow/`.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND. NO SUPPORT, NO GUARANTEES, NO LIABILITY. Use entirely at your own risk.
 

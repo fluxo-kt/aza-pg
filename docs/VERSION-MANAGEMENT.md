@@ -126,11 +126,11 @@ Check generated settings and retained overrides with the target binary before fi
 
 ### PostgreSQL 19 compatibility
 
-The [locked nixpkgs](https://github.com/NixOS/nixpkgs/blob/a349d4b3ce421fa2a68b233bf13609665ebf0884/pkgs/servers/sql/postgresql/19.nix) supplies 19.0. The [18.7 manifest](../scripts/extensions/manifest-data.ts) cannot move to 19 by changing the server pin alone. Sources and local checks below are from 2026-12-19.
+The [locked nixpkgs](https://github.com/NixOS/nixpkgs/blob/a349d4b3ce421fa2a68b233bf13609665ebf0884/pkgs/servers/sql/postgresql/19.nix) supplies 19.0. The [manifest](../scripts/extensions/manifest-data.ts) carries the patches below because the released extensions do not build on it. Each patch goes once a release builds on 19 without it. Sources and local checks below are from 2026-12-19.
 
 - **TimescaleDB: keep the released version and patch it; never ship `main`.** Upstream writes update scripts between releases only, so a database created by a `-dev` version has no path to the next release. [2.32.3](https://github.com/timescale/timescaledb/blob/2.32.3/CMakeLists.txt) needs its version gate raised, the [hypertable foreign-key fix](https://github.com/timescale/timescaledb/pull/11227), and `PG_USED_FOR_ASSERTS_ONLY` moved after the variable name: 19 defines it as `[[maybe_unused]]`, which Clang rejects between type and name. `main` has the same declarations, so check them again on 2.33.0. Drop the patch once a release builds on 19 unpatched.
 - **pgvectorscale and pg_jsonschema: patch the released versions for the same reason.** Upstream's [pgvectorscale port](https://github.com/timescale/pgvectorscale/compare/015ffc3...45cf139) applies to 0.9.1 under our dispatch patch. pg_jsonschema 0.3.4 needs only pgrx 0.19.5 and a `pg19` feature; its `master` adds SQL objects under the same version number.
-- **pg_plan_filter** 1.0.0 needs [PR 12](https://github.com/pgexperts/pg_plan_filter/pull/12) (the planner hook gained a parameter). **rum** 1.3.15 does not build; pin a `master` commit. [pgAudit](https://github.com/pgaudit/pgaudit/blob/19.0/README.md) tracks the server major.
+- **pg_plan_filter** 1.0.0 needs [PR 12](https://github.com/pgexperts/pg_plan_filter/pull/12) (the planner hook gained a parameter). **rum** 1.3.15 does not build; keep the pinned `master` commit until a release contains it. [pgAudit](https://github.com/pgaudit/pgaudit/blob/19.0/README.md) tracks the server major.
 - **The upgrade itself brings a cluster from any 18 release up to the pinned last one, before `pg_upgrade`.** `major-upgrade.sh` runs the entrypoint on the old directory with the old server (`AZA_PG_MIGRATE_ONLY`), so extension versions, the pgsodium key file, stale locks and crash recovery need no second implementation. `pg_upgrade` needs this because an older cluster can reference a TimescaleDB library neither server has. Rolling back then means starting that last release, not the older one.
 - **Both servers get `vault.getkey_script` during the upgrade.** Its default points into the old major's share directory, which the new image lacks, so the old server cannot start. Upgrade tests within one major cannot show this.
 - **19 removed `io_workers`, `escape_string_warning` and `standard_conforming_strings=off`.** Switch off the first two where the cluster's files, roles or databases carry them. Stop on the third: it changes what the operator's SQL means.
@@ -139,7 +139,7 @@ The [locked nixpkgs](https://github.com/NixOS/nixpkgs/blob/a349d4b3ce421fa2a68b2
 
 ### Upgrade acceptance
 
-Test first start from the published predecessor digest with real data, compressed hypertables and operator settings. A run between two images of one major rehearses the steps and proves no major upgrade. If the target lacks libraries referenced by that cluster, a matching old-major release must precede the transition. Verify refusal and recovery on failure, restart after success and [rollback from backup](UPGRADING.md).
+Test first start from the published predecessor digest with real data, compressed hypertables and operator settings. If the target lacks libraries referenced by that cluster, a matching old-major release must precede the transition. Verify refusal and recovery on failure, restart after success and [rollback from backup](UPGRADING.md).
 
 ---
 

@@ -116,8 +116,8 @@ fi
 
 # Test 3.2: Version
 PG_VERSION=$(sql "SELECT version();")
-if [[ "$PG_VERSION" == *"PostgreSQL 18"* ]]; then
-    test_pass "PostgreSQL version 18 confirmed"
+if [[ "$PG_VERSION" == *"PostgreSQL 19"* ]]; then
+    test_pass "PostgreSQL version 19 confirmed"
 else
     test_fail "PostgreSQL version unexpected: $PG_VERSION"
 fi

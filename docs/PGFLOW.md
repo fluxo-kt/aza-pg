@@ -36,11 +36,11 @@ definition changed, the worker refuses to start instead of deleting the flow and
 pgflow is automatically installed during container initialization:
 
 ```bash
-docker run -e POSTGRES_PASSWORD=secret ghcr.io/fluxo-kt/aza-pg:18
+docker run -e POSTGRES_PASSWORD=secret ghcr.io/fluxo-kt/aza-pg:19
 # pgflow schema + patches loaded automatically
 ```
 
-**Note**: `:18` is a convenience tag pointing to the latest PostgreSQL 18 build. For production, use specific timestamped tags (e.g., `18.4-202606031012-single-node`) for reproducible builds.
+**Note**: `:19` is a convenience tag pointing to the latest PostgreSQL 19 build. For production, use specific timestamped tags (`19.0-<timestamp>-single-node`) for reproducible builds.
 
 ### New Databases
 
@@ -287,7 +287,7 @@ SELECT realtime.send(
 ### Automated Tests
 
 ```bash
-bun scripts/test-all.ts scripts/test/test-pgflow.ts   # pgflow in the built image (aza-pg:pg18 by default)
+bun scripts/test-all.ts scripts/test/test-pgflow.ts   # pgflow in the built image (aza-pg:pg19 by default)
 ```
 
 ## Troubleshooting

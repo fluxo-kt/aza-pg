@@ -20,7 +20,7 @@ All tools are written in Bun TypeScript and located in `scripts/tools/`. They pr
 - **Bun runtime** installed (`bun --version`)
 - **Docker** or **Docker Compose** (for container operations)
 - **PostgreSQL client tools** (for backup/restore):
-  - `pg_dump`, `psql`, `pg_isready` at major version 18 or newer — `pg_dump` refuses a newer server (install from https://www.postgresql.org/download/)
+  - `pg_dump`, `psql`, `pg_isready` at major version 19 or newer — `pg_dump` refuses a newer server (install from https://www.postgresql.org/download/)
   - `gzip`, `gunzip` (compression tools)
 
 ### Connection Configuration
@@ -103,17 +103,14 @@ PGHOST=127.0.0.1 PGUSER=postgres PGPASSWORD=$POSTGRES_PASSWORD \
 
 **Error: "Required command not found: pg_dump"**
 
-Install PostgreSQL client tools:
+Install PostgreSQL client tools, version 19 or newer: `pg_dump` refuses a server newer than itself.
 
 ```bash
 # macOS
-brew install postgresql@18
+brew install postgresql@19
 
-# Ubuntu/Debian (PGDG apt repo; the distro's default client may be older than 18)
-sudo apt-get install postgresql-client-18
-
-# Alpine
-apk add postgresql-client
+# Ubuntu/Debian (PGDG apt repo; the distro's default client may be older)
+sudo apt-get install postgresql-client-19
 ```
 
 **Error: "PGPASSWORD environment variable required"**

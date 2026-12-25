@@ -46,7 +46,6 @@ jobs:
     outputs:
       pg_version_major: ${{ steps.pg-version.outputs.major }}
       pg_version_full: ${{ steps.pg-version.outputs.full }}
-      needs_migration_image: ${{ steps.pg-version.outputs.needs_migration_image }}
       timestamp: ${{ steps.timestamp.outputs.timestamp }}
       version_tag: ${{ steps.tags.outputs.version_tag }}
       image_tag: ${{ steps.tags.outputs.image_tag }}
@@ -152,7 +151,6 @@ jobs:
           ref: ${{ env.RELEASE_SHA }}
 
       - name: Set up Bun and dependencies
-        id: bun
         uses: ./.github/actions/setup-bun
 
       - name: Set up Nix
@@ -212,37 +210,6 @@ jobs:
           overwrite: true
           if-no-files-found: error
           retention-days: 1
-
-      # The features job needs the migration variant when the candidate omits it.
-      - name: Pack the migration test image
-        if: matrix.artifact == 'linux-amd64' && needs.prep.outputs.needs_migration_image == 'true'
-        run: |
-          set -euo pipefail
-          bun scripts/nix/build-image.ts --major-upgrade --tag aza-pg:publish-migration
-          docker save aza-pg:publish-migration | gzip > "$RUNNER_TEMP/aza-pg-ci-image.tar.gz"
-
-      - name: Upload the migration test image
-        if: matrix.artifact == 'linux-amd64' && needs.prep.outputs.needs_migration_image == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: publish-migration
-          path: ${{ runner.temp }}/aza-pg-ci-image.tar.gz
-          compression-level: 0
-          overwrite: true
-          if-no-files-found: error
-          retention-days: 1
-
-      - name: Monitor cache usage
-        if: always() && steps.bun.outcome == 'success'
-        continue-on-error: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          bun scripts/ci/monitor-cache-usage.ts \
-            --repository ${{ github.repository }} \
-            --platform "${{ matrix.platform }}" \
-            --github-summary
 
   merge:
     name: Create Multi-Platform Manifest
@@ -310,7 +277,7 @@ jobs:
             --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_modules }} extensions and ${{ needs.prep.outputs.catalog_tools }} tools (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
             --created "${{ needs.prep.outputs.timestamp }}" \
             --documentation "${{ github.server_url }}/${{ github.repository }}/blob/main/README.md" \
-            --licenses "MIT" \
+            --licenses "LicenseRef-MITNC-1.1" \
             --url "${{ github.server_url }}/${{ github.repository }}" \
             --authors "${{ env.IMAGE_AUTHORS }}" \
             --version "${{ needs.prep.outputs.image_tag }}" \
@@ -333,7 +300,7 @@ jobs:
             --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_modules }} extensions and ${{ needs.prep.outputs.catalog_tools }} tools (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
             --created "${{ needs.prep.outputs.timestamp }}" \
             --documentation "${{ github.server_url }}/${{ github.repository }}/blob/main/README.md" \
-            --licenses "MIT" \
+            --licenses "LicenseRef-MITNC-1.1" \
             --url "${{ github.server_url }}/${{ github.repository }}" \
             --authors "${{ env.IMAGE_AUTHORS }}" \
             --version "${{ needs.prep.outputs.image_tag }}" \
@@ -345,12 +312,11 @@ jobs:
             --verify-source \
             --expected-digest "${{ steps.merge.outputs.digest }}"
 
-      - name: Verify PostgreSQL version and extension sizes
+      - name: Verify PostgreSQL version
         env:
-          # Both checks must read the same artifact that is tested and promoted.
+          # Read the same artifact that is tested and promoted.
           POSTGRES_IMAGE: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}@${{ steps.merge.outputs.digest }}
           EXPECTED_PG_VERSION: ${{ needs.prep.outputs.pg_version_full }}
-          REQUIRE_DOCKER: "true"
         run: |
           set -euo pipefail
           bun scripts/docker/pull-with-retry.ts --image "$POSTGRES_IMAGE"
@@ -361,10 +327,9 @@ jobs:
             exit 1
           fi
           echo "Verified $actual from $POSTGRES_IMAGE"
-          bun scripts/check-size-regression.ts
 
   # ==========================================================================
-  # TEST GATE - every routine suite group of scripts/test-all.ts runs against the multi-arch testing image (amd64; extensions also on arm64)
+  # TEST GATE - every routine suite group of scripts/test-all.ts runs against the multi-arch testing image (amd64; extensions and features also on arm64)
   # before it is promoted to production tags. scripts/test-all.ts owns which suites a group holds.
   # ==========================================================================
   test:
@@ -385,12 +350,14 @@ jobs:
             timeout: 7
           - group: features
             timeout: 20
-          - group: regression
-            timeout: 6
-          # The arm64 image is built natively but otherwise never started before release; the extensions
-          # group loads every extension and library, so it catches arm-only build or runtime breakage.
+          # The arm64 image is built natively but otherwise never started before release. The extensions group loads
+          # every extension and library; the features group upgrades a data directory of the previous release, which
+          # arm64 operators' databases go through at their first start.
           - group: extensions
             timeout: 10
+            runner: ubuntu-24.04-arm
+          - group: features
+            timeout: 20
             runner: ubuntu-24.04-arm
 
     steps:
@@ -402,21 +369,9 @@ jobs:
       - name: Set up test environment
         uses: ./.github/actions/test-job-setup
         with:
-          ghcr-login: "true"
           ghcr-token: ${{ secrets.GITHUB_TOKEN }}
-          image-source: registry
           image-name: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}:testing-${{ env.RELEASE_SHA }}
           registry-image: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}@${{ needs.merge.outputs.image_digest }}
-
-      - name: Load the migration test image
-        if: matrix.group == 'features' && needs.prep.outputs.needs_migration_image == 'true'
-        uses: ./.github/actions/load-test-image
-        with:
-          source: artifact
-          artifact-name: publish-migration
-          artifact-path: ${{ runner.temp }}
-          expected-revision: ${{ env.RELEASE_SHA }}
-          image-name: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}:testing-${{ env.RELEASE_SHA }}-major-upgrade
 
       - name: Run ${{ matrix.group }} suites
         env:
@@ -652,7 +607,7 @@ jobs:
             --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_modules }} extensions and ${{ needs.prep.outputs.catalog_tools }} tools (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
             --created "${{ needs.prep.outputs.timestamp }}" \
             --documentation "${{ github.server_url }}/${{ github.repository }}/blob/main/README.md" \
-            --licenses "MIT" \
+            --licenses "LicenseRef-MITNC-1.1" \
             --url "${{ github.server_url }}/${{ github.repository }}" \
             --authors "${{ env.IMAGE_AUTHORS }}" \
             --version "${{ needs.prep.outputs.image_tag }}" \
@@ -680,7 +635,7 @@ jobs:
               --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_modules }} extensions and ${{ needs.prep.outputs.catalog_tools }} tools (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
               --created "${{ needs.prep.outputs.timestamp }}" \
               --documentation "${{ github.server_url }}/${{ github.repository }}/blob/main/README.md" \
-              --licenses "MIT" \
+              --licenses "LicenseRef-MITNC-1.1" \
               --url "${{ github.server_url }}/${{ github.repository }}" \
               --authors "${{ env.IMAGE_AUTHORS }}" \
               --version "${{ needs.prep.outputs.image_tag }}" \
@@ -1109,7 +1064,7 @@ jobs:
               --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_modules }} extensions and ${{ needs.prep.outputs.catalog_tools }} tools (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
               --created "${{ needs.prep.outputs.timestamp }}" \
               --documentation "${{ github.server_url }}/${{ github.repository }}/blob/main/README.md" \
-              --licenses "MIT" \
+              --licenses "LicenseRef-MITNC-1.1" \
               --url "${{ github.server_url }}/${{ github.repository }}" \
               --authors "${{ env.IMAGE_AUTHORS }}" \
               --version "${{ needs.prep.outputs.image_tag }}" \

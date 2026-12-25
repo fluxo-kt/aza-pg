@@ -22,18 +22,18 @@ Quick navigation for aza-pg documentation.
 
 ## Deployment
 
-| Document                       | Description                                          |
-| ------------------------------ | ---------------------------------------------------- |
-| [PRODUCTION.md](PRODUCTION.md) | Production deployment guide                          |
-| [COOLIFY.md](COOLIFY.md)       | Coolify platform deployment                          |
-| [DEPLOYMENT.md](DEPLOYMENT.md) | Hetzner VPS deployment (Coolify or bare), phases 1-2 |
+| Document                       | Description                                        |
+| ------------------------------ | -------------------------------------------------- |
+| [PRODUCTION.md](PRODUCTION.md) | Running the Compose stacks, image tags, signatures |
+| [COOLIFY.md](COOLIFY.md)       | One database as a Coolify resource                 |
+| [DEPLOYMENT.md](DEPLOYMENT.md) | Database, pooler and monitoring on one VPS         |
 
 ## Operations
 
 | Document                                       | Description                                        |
 | ---------------------------------------------- | -------------------------------------------------- |
-| [OPERATIONS.md](OPERATIONS.md)                 | Day-to-day operations                              |
-| [RUNBOOKS.md](RUNBOOKS.md)                     | Health checks, backup/restore, failover procedures |
+| [OPERATIONS.md](OPERATIONS.md)                 | Backup, restore, promotion and certificate scripts |
+| [RUNBOOKS.md](RUNBOOKS.md)                     | Failover, slow queries, full disk, break-in        |
 | [PGSODIUM-SETUP.md](PGSODIUM-SETUP.md)         | pgsodium root key: where it lives, backing it up   |
 | [BACKUP-PGBACKREST.md](BACKUP-PGBACKREST.md)   | pgBackRest backup configuration                    |
 | [MONITORING-GRAFANA.md](MONITORING-GRAFANA.md) | Grafana dashboards, metrics                        |

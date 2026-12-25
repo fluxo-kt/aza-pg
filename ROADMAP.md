@@ -10,6 +10,10 @@ Known defects and missing work, most severe first. Each entry says why it matter
 
 ## Medium
 
+### Application roles cannot use the VPS example's pool
+
+**Needs a decision.** In `deployments/phase1-single-vps` PgBouncer admits only the administrator and monitoring logins (`aza_pool.credentials` in `pgbouncer/credentials.psql`), so an application either pools as the superuser or connects directly under its own role. The primary stack looks up every login. Widening the function to non-superuser logins, and still refusing `aza_pool_lookup` and other superusers, would let applications pool with least privilege; `deployments/AGENTS.md` orders the narrow list today and must change with it. Prove expiry, renewal and refusal with a warm pool.
+
 ### Investigate a repeat PgBouncer failure before retrying
 
 The healthcheck and failure suites failed together at b953fd4 without retained diagnostics. Later passes cannot establish the cause. On recurrence preserve both outputs, host load, container state and logs before teardown. Distinguish resource contention from stack failure before changing limits.

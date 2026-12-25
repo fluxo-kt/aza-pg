@@ -184,7 +184,7 @@ bun scripts/tools/promote-replica.ts -c replica-container
 bun scripts/tools/generate-ssl-certs.ts stacks/primary/certs
 ```
 
-⚠️ **CRITICAL:** Replica promotion is a one-way operation. See [docs/OPERATIONS.md](docs/OPERATIONS.md) for safety warnings, detailed usage, troubleshooting, and best practices.
+⚠️ **CRITICAL:** Replica promotion is a one-way operation. Stop the old primary first: [docs/OPERATIONS.md](docs/OPERATIONS.md). Incidents and failover: [docs/RUNBOOKS.md](docs/RUNBOOKS.md).
 
 ## Troubleshooting
 
@@ -213,10 +213,10 @@ aza-pg works with [Coolify](https://coolify.io) with one critical configuration 
 1. Create PostgreSQL resource with image: `ghcr.io/fluxo-kt/aza-pg:19`
 2. **Change volume mount** from `/var/lib/postgresql/data` to `/var/lib/postgresql`
 3. Set `POSTGRES_PASSWORD` environment variable
-4. (Optional) Set `POSTGRES_BIND_IP=0.0.0.0` for network access
+4. Set `POSTGRES_BIND_IP=0.0.0.0`, or no other container can connect
 5. (Optional) Set `POSTGRES_MEMORY` to match Coolify's memory limit
 
-See [docs/COOLIFY.md](docs/COOLIFY.md) for complete setup guide, SSL configuration, and troubleshooting.
+See [docs/COOLIFY.md](docs/COOLIFY.md).
 
 ### Why the Different Mount Path?
 

@@ -2,8 +2,6 @@
 
 Grafana dashboards and queries for the metrics of the stacks' postgres_exporter and pgbouncer_exporter. `pg_replication_lag_lag_seconds`, `pg_memory_settings_value_bytes` and `pg_connection_usage_*` come from the custom queries in `docker/postgres/configs/postgres_exporter_queries.yaml`, which `stacks/*/compose.yml` mount; `deployments/phase1-single-vps` uses its own query file without them.
 
-**See also:** [OPERATIONS.md](OPERATIONS.md) for monitoring and observability operations
-
 ---
 
 ## Recommended Dashboards
@@ -102,6 +100,5 @@ A low cache hit ratio (<95%) has no rule there; build one from the Cache Hit Rat
 
 ## Related Documentation
 
-- **[OPERATIONS.md](OPERATIONS.md)** - Operations guide for database management
-- **[PRODUCTION.md](PRODUCTION.md)** - Deployment and monitoring setup
+- **[PRODUCTION.md](PRODUCTION.md)** - Exporter ports and networks
 - **[ARCHITECTURE.md](ARCHITECTURE.md)** - System design and replication architecture

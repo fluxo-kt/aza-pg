@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Compose deployments
+
+- **Two-server example:** a standby is no longer reported as unhealthy, which kept PgBouncer on it from starting. Add `POSTGRES_ROLE=replica` to its `.env` with the new Compose file.
+- **Single-VPS example:** `scripts/setup-coolify.sh` is gone; it only repeated the checks of `scripts/setup.sh --credentials-only` and printed the steps now in [DEPLOYMENT.md](docs/DEPLOYMENT.md#start-with-coolify). The `S3_*`, `GRAFANA_DOMAIN` and `POSTGRESUS_DOMAIN` values in `.env` were never read and are gone from the example.
+- **All stacks:** the files in `configs/` are plain configuration files that you can edit. The settings are the same.
+
 ## [v19.0-202612250140] - 2026-12-25
 
 ### Breaking

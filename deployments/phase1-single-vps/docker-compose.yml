@@ -16,6 +16,9 @@ services:
       POSTGRES_STORAGE_TYPE: ${POSTGRES_STORAGE_TYPE:-ssd}
       # Share of connections busy at once. See README "Auto-Config".
       POSTGRES_ACTIVE_CONNECTIONS_PERCENT: ${POSTGRES_ACTIVE_CONNECTIONS_PERCENT:-100}
+      # `replica` lets the health check accept a standby (deployments/phase2-dual-vps); without it the standby stays
+      # unhealthy and PgBouncer, which waits for a healthy database, never starts. It stays valid after a promotion.
+      POSTGRES_ROLE: ${POSTGRES_ROLE:-primary}
       # Enable shared_preload_libraries (already configured in aza-pg)
       # Overrides replace the image's list; keep timescaledb before pgaudit.
     volumes:

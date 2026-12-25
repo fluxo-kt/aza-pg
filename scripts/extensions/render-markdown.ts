@@ -22,6 +22,8 @@ type Manifest = {
     description: string;
     source: { tag?: string; commit?: string; repository?: string };
     runtime?: { sharedPreload?: boolean; defaultEnable?: boolean };
+    enabled?: boolean;
+    disabledReason?: string;
     sourceUrl?: string;
     docsUrl?: string;
   }>;
@@ -86,7 +88,10 @@ for (const category of sortedCategories) {
     const versionLink = getVersionLink(entry);
     const defaultEnable = entry.runtime?.defaultEnable ? "Yes" : "No";
     const sharedPreload = entry.runtime?.sharedPreload ? "Yes" : "No";
-    const notes = escape(entry.description);
+    // "Enabled by Default: No" also describes entries that are installed, so an absent one has to say it is absent.
+    const absent =
+      entry.enabled === false ? `**Not in the image.** ${entry.disabledReason ?? ""} ` : "";
+    const notes = escape(absent + entry.description);
 
     // Create clickable extension name
     const displayText =

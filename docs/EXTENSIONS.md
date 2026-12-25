@@ -61,18 +61,18 @@ The tables below are generated from `extensions.manifest.json`. Columns indicate
 
 ### gis
 
-| Extension                                             | Version                                                              | Enabled by Default | Shared Preload | Documentation                             | Notes                                                            |
-| ----------------------------------------------------- | -------------------------------------------------------------------- | ------------------ | -------------- | ----------------------------------------- | ---------------------------------------------------------------- |
-| [`pgrouting`](https://github.com/pgRouting/pgrouting) | [v4.0.3](https://github.com/pgRouting/pgrouting/releases/tag/v4.0.3) | No                 | No             | [Docs](https://docs.pgrouting.org)        | Routing algorithms (Dijkstra, A*, TSP) on top of PostGIS graphs. |
-| [`postgis`](https://github.com/postgis/postgis)       | [3.7.0](https://github.com/postgis/postgis/releases/tag/3.7.0)       | No                 | No             | [Docs](https://postgis.net/documentation) | Spatial types, functions, raster, and topology for PostgreSQL.   |
+| Extension                                             | Version                                                              | Enabled by Default | Shared Preload | Documentation                             | Notes                                                                                                                                                                                                                        |
+| ----------------------------------------------------- | -------------------------------------------------------------------- | ------------------ | -------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`pgrouting`](https://github.com/pgRouting/pgrouting) | [v4.0.3](https://github.com/pgRouting/pgrouting/releases/tag/v4.0.3) | No                 | No             | [Docs](https://docs.pgrouting.org)        | **Not in the image.** Disabled to reduce build time and image size. Depends on PostGIS which is also disabled. Enable when routing functionality is needed. Routing algorithms (Dijkstra, A*, TSP) on top of PostGIS graphs. |
+| [`postgis`](https://github.com/postgis/postgis)       | [3.7.0](https://github.com/postgis/postgis/releases/tag/3.7.0)       | No                 | No             | [Docs](https://postgis.net/documentation) | **Not in the image.** Disabled to reduce build time and image size. GIS functionality not currently required. Enable when spatial data support is needed. Spatial types, functions, raster, and topology for PostgreSQL.     |
 
 ### integration
 
-| Extension                                                              | Version                                                             | Enabled by Default | Shared Preload | Documentation                                                                  | Notes                                                                 |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------- | ------------------ | -------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
-| [`http (pgsql-http)`](https://github.com/pramsey/pgsql-http)           | [v1.7.2](https://github.com/pramsey/pgsql-http/releases/tag/v1.7.2) | No                 | No             | [Docs](https://github.com/pramsey/pgsql-http#readme)                           | Synchronous HTTP client for PostgreSQL built on libcurl.              |
-| [`pg_net`](https://github.com/supabase/pg_net)                         | [v0.20.5](https://github.com/supabase/pg_net/releases/tag/v0.20.5)  | Yes                | Yes            | [Docs](https://supabase.github.io/pg_net/)                                     | Async HTTP/HTTPS requests from PostgreSQL for webhooks and API calls. |
-| [`wrappers (supabase-wrappers)`](https://github.com/supabase/wrappers) | [v0.6.4](https://github.com/supabase/wrappers/releases/tag/v0.6.4)  | No                 | No             | [Docs](https://supabase.com/docs/guides/database/extensions/wrappers/overview) | Rust FDW framework powering Supabase foreign wrappers.                |
+| Extension                                                              | Version                                                             | Enabled by Default | Shared Preload | Documentation                                                                  | Notes                                                                                                                                                                                       |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------- | ------------------ | -------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`http (pgsql-http)`](https://github.com/pramsey/pgsql-http)           | [v1.7.2](https://github.com/pramsey/pgsql-http/releases/tag/v1.7.2) | No                 | No             | [Docs](https://github.com/pramsey/pgsql-http#readme)                           | Synchronous HTTP client for PostgreSQL built on libcurl.                                                                                                                                    |
+| [`pg_net`](https://github.com/supabase/pg_net)                         | [v0.20.5](https://github.com/supabase/pg_net/releases/tag/v0.20.5)  | Yes                | Yes            | [Docs](https://supabase.github.io/pg_net/)                                     | Async HTTP/HTTPS requests from PostgreSQL for webhooks and API calls.                                                                                                                       |
+| [`wrappers (supabase-wrappers)`](https://github.com/supabase/wrappers) | [v0.6.4](https://github.com/supabase/wrappers/releases/tag/v0.6.4)  | No                 | No             | [Docs](https://supabase.com/docs/guides/database/extensions/wrappers/overview) | **Not in the image.** No foreign data wrapper is chosen (WRAPPERS_FDWS is empty): without one the extension offers nothing to query. Rust FDW framework powering Supabase foreign wrappers. |
 
 ### maintenance
 
@@ -109,10 +109,10 @@ The tables below are generated from `extensions.manifest.json`. Columns indicate
 
 ### queueing
 
-| Extension                                 | Version                                                          | Enabled by Default | Shared Preload | Documentation                                         | Notes                                                                                             |
-| ----------------------------------------- | ---------------------------------------------------------------- | ------------------ | -------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| [`pgmq`](https://github.com/pgmq/pgmq)    | [v1.13.2](https://github.com/tembo-io/pgmq/releases/tag/v1.13.2) | Yes                | No             | [Docs](https://github.com/pgmq/pgmq#readme)           | Lightweight message queue for Postgres leveraging LISTEN/NOTIFY.                                  |
-| [`pgq (PgQ)`](https://github.com/pgq/pgq) | [v3.5.3](https://github.com/pgq/pgq/releases/tag/v3.5.3)         | No                 | No             | [Docs](https://wiki.postgresql.org/wiki/PGQ_Tutorial) | Generic high-performance lockless queue with simple SQL function API (supports PostgreSQL 10-18). |
+| Extension                                 | Version                                                          | Enabled by Default | Shared Preload | Documentation                                         | Notes                                                                                                                                                                                                                                 |
+| ----------------------------------------- | ---------------------------------------------------------------- | ------------------ | -------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`pgmq`](https://github.com/pgmq/pgmq)    | [v1.13.2](https://github.com/tembo-io/pgmq/releases/tag/v1.13.2) | Yes                | No             | [Docs](https://github.com/pgmq/pgmq#readme)           | Lightweight message queue for Postgres leveraging LISTEN/NOTIFY.                                                                                                                                                                      |
+| [`pgq (PgQ)`](https://github.com/pgq/pgq) | [v3.5.3](https://github.com/pgq/pgq/releases/tag/v3.5.3)         | No                 | No             | [Docs](https://wiki.postgresql.org/wiki/PGQ_Tutorial) | **Not in the image.** Disabled by default to reduce image size and build time (~2-3 minutes). Enable if queue functionality needed. Generic high-performance lockless queue with simple SQL function API (supports PostgreSQL 10-18). |
 
 ### safety
 
@@ -258,7 +258,7 @@ SELECT http_set_curlopt('CURLOPT_SSL_VERIFYPEER', '1');
 
 ## Enabling and Disabling Extensions
 
-The aza-pg image uses a manifest-driven system that allows you to build custom images with only the extensions you need. This reduces build time and image size.
+The aza-pg image uses a manifest-driven system that allows you to build custom images with only the extensions you need. This reduces build time and image size. The table above marks the disabled entries with their reasons. To enable `postgis` or `pgrouting`, which needs it, also give the entry a `nix` field: the Nix image has never built them.
 
 ### How to Disable an Extension
 
@@ -298,287 +298,7 @@ The aza-pg image uses a manifest-driven system that allows you to build custom i
 
 Disabling an entry that is preloaded by default also drops it from the default `shared_preload_libraries` when `bun run generate` runs (the pre-commit hook does it too); `validate-manifest.ts` only checks that the generated default matches the manifest. Databases that already created the extension can no longer load it.
 
-### Example: Creating a Minimal AI Image
-
-```typescript
-// scripts/extensions/manifest-data.ts
-
-// Keep: Vector extensions
-{ name: "vector", enabled: true, ... },
-{ name: "vectorscale", enabled: true, ... },
-
-// Disable: Time-series (not needed for AI workloads)
-{ name: "timescaledb", enabled: false, disabledReason: "AI workload - no time-series data" },
-{ name: "timescaledb_toolkit", enabled: false, disabledReason: "AI workload - no time-series data" },
-
-// Disable: GIS (not needed for AI workloads)
-{ name: "postgis", enabled: false, disabledReason: "AI workload - no geospatial data" },
-{ name: "pgrouting", enabled: false, disabledReason: "AI workload - no geospatial data" },
-```
-
-**Result:** a smaller image and a shorter build.
-
-### Dependency Validation
-
-The system automatically validates dependencies. If you disable an extension that another enabled extension depends on, the build will fail with a clear error:
-
-```
-❌ Dependency validation failed:
-
-  - Extension "index_advisor" depends on "hypopg", but "hypopg" is disabled
-
-Fix: Either enable "hypopg" or disable "index_advisor"
-```
-
-Common dependency chains:
-
-- `index_advisor` → `hypopg`
-- `vectorscale` → `vector`
-- `supabase_vault` → `pgsodium`
-- `timescaledb_toolkit` → `timescaledb`
-- `pgrouting` → `postgis`
-
-To enable or disable extensions, edit `scripts/extensions/manifest-data.ts` and set the `enabled` field, then run `bun run generate` and rebuild the image.
-
-## Disabled Extensions
-
-The current disabled set is `disabled` in `docs/.generated/docs-data.json`; versions are in the manifest. Entries below can be re-enabled by setting `enabled: true` in `scripts/extensions/manifest-data.ts` and rebuilding the image.
-
-### postgis (Geospatial Extension)
-
-**Status:** Disabled
-**Category:** gis
-
-**Why disabled:**
-
-Image size. PostGIS pulls in large runtime libraries (GEOS, PROJ, GDAL), and most users need no geospatial features.
-
-**Technical status:**
-
-- ⚠️ Never built by the Nix image: its entry has no `nix` field, so enabling it first needs its nixpkgs recipe (`nix.package`) or link inputs (`nix.inputs`)
-
-**How to re-enable:**
-
-```bash
-# Edit scripts/extensions/manifest-data.ts
-# Find postgis entry and set: enabled: true
-
-bun run generate
-bun run build
-```
-
-**Trade-offs:**
-
-- ✅ Enables: Spatial data types, geographic queries, raster processing, topology
-- ✅ Use cases: GIS applications, location-based services, spatial analytics
-- ❌ Cost: larger image (GEOS, PROJ, GDAL libraries)
-- ⚠️ Note: pgrouting depends on PostGIS and must also be enabled
-
----
-
-### pgrouting (Routing/Network Analysis)
-
-**Status:** Disabled
-**Category:** gis
-
-**Why disabled:**
-
-Cascading dependency on disabled PostGIS extension. pgrouting requires PostGIS to function.
-
-**Technical status:**
-
-- ⚠️ Never built by the Nix image: its entry has no `nix` field (see postgis above); v4 has breaking changes from v3.x
-- ⚠️ **Hard dependency:** Requires PostGIS to be enabled first
-
-**How to re-enable:**
-
-```bash
-# MUST enable PostGIS first
-# Edit scripts/extensions/manifest-data.ts
-# 1. Set postgis: enabled: true
-# 2. Set pgrouting: enabled: true
-
-bun run generate
-bun run build
-```
-
-**Trade-offs:**
-
-- ✅ Enables: Graph routing algorithms (Dijkstra, A\*, TSP), network analysis
-- ✅ Use cases: Logistics optimization, route planning, transportation networks
-- ❌ Cost: larger image (Boost Graph libraries)
-- ⚠️ Requires: PostGIS must be enabled
-
----
-
-### pgq (Queue Extension)
-
-**Status:** Disabled (source build)
-**Category:** queueing
-
-**Why disabled:**
-
-Build optimization - not critical for most users. The project includes pgmq (enabled by default) which provides similar queue functionality with more features and active development.
-
-**Technical status:**
-
-- ✅ Pure PL/pgSQL implementation (PostgreSQL 10-18 compatible)
-- ✅ Fast build (~2-3 minutes)
-- ✅ No external dependencies
-- ℹ️ **Alternative available:** pgmq is enabled by default and recommended
-
-**How to re-enable:**
-
-```bash
-# Edit scripts/extensions/manifest-data.ts
-# Find pgq entry and set: enabled: true
-
-bun run generate
-bun run build
-```
-
-**Trade-offs:**
-
-- ✅ Enables: Generic high-performance queue with SQL function API
-- ✅ Minimal impact: ~2-3 minutes build time, small image cost
-- ⚠️ Consider: pgmq (enabled by default) is a more modern alternative with:
-  - Better documentation and community support
-  - More features (visibility timeout, message retention)
-  - Active development and maintenance
-
-**When to enable pgq:**
-
-- Migrating from existing pgq deployments
-- Specific compatibility requirements with pgq API
-- Preference for pure PL/pgSQL implementation
-
----
-
-**Note:** All disabled extensions can be tracked in the manifest at `scripts/extensions/manifest-data.ts` with `enabled: false` and `disabledReason` field. See `docs/.generated/docs-data.json` for current catalog statistics.
-
-## Manifest Validation
-
-The `validate-manifest.ts` script performs comprehensive preflight validation of `docker/postgres/extensions.manifest.json` to ensure consistency across the codebase before Docker builds.
-
-### Validation Types
-
-**1. Count Validation**
-
-Ensures manifest is well-formed and consistent:
-
-- Counts by kind (builtin, compiled) and by enabled/disabled each sum to the total
-
-**2. defaultEnable Consistency**
-
-For extensions with `runtime.defaultEnable=true`, verifies they are either:
-
-- Listed in `01-extensions.sql` baseline (CREATE EXTENSION statements), OR
-- Included in `DEFAULT_SHARED_PRELOAD_LIBRARIES` in `docker-auto-config-entrypoint.sh`
-
-Special case: `plpgsql` is always available and doesn't require explicit creation.
-
-**3. Shared Preload Consistency**
-
-Every library in `DEFAULT_SHARED_PRELOAD_LIBRARIES` is an enabled manifest entry with `sharedPreload` and `defaultEnable`, and every such entry is in the list.
-
-**4. Runtime Spec Completeness**
-
-Warns if a `kind: "tool"` entry has no `runtime` object; fails if an enabled tool names neither `binaryPath` nor `soFileName`, or a disabled entry has no `disabledReason`.
-
-**5. Dependency Validation**
-
-Fails on duplicate entry names, and when an enabled entry depends on a missing or disabled entry.
-
-### Usage
-
-**Standalone:**
-
-```bash
-bun run scripts/extensions/validate-manifest.ts
-```
-
-**Integrated:** `bun run validate` runs it on every commit (pre-commit hook) and in CI.
-
-### Exit Codes
-
-- **0**: Validation passed (or passed with warnings only)
-- **1**: Validation failed with errors
-
-### Output Format
-
-The output has one section per check — `[MANIFEST COUNTS]`, `[DEFAULT ENABLE VALIDATION]`, `[SHARED PRELOAD LIBRARIES VALIDATION]`, `[RUNTIME SPEC VALIDATION]`, `[DEPENDENCY VALIDATION]` — followed by `VALIDATION RESULTS` listing errors and warnings. Run `bun scripts/extensions/validate-manifest.ts` to see the current values.
-
-### Common Error Examples
-
-**defaultEnable Inconsistency:**
-
-```
-ERROR: Extension 'foo' has defaultEnable=true but is NOT in 01-extensions.sql baseline
-       OR DEFAULT_SHARED_PRELOAD_LIBRARIES
-```
-
-**Invalid Dependency:**
-
-```
-ERROR: Extension 'baz' has dependency on 'missing_ext' which does NOT exist in manifest
-```
-
-### Integration Points
-
-The validator cross-references:
-
-1. **Manifest**: `docker/postgres/extensions.manifest.json`
-2. **Init SQL**: `docker/postgres/docker-entrypoint-initdb.d/01-extensions.sql` (baseline extensions)
-3. **Entrypoint**: `docker/postgres/docker-auto-config-entrypoint.sh` (preload libraries)
-
-### Troubleshooting Validation
-
-**Validation Fails During Build:**
-
-```bash
-# Run standalone to see detailed error messages
-bun run scripts/extensions/validate-manifest.ts
-
-# Check exit code
-echo $?  # 0 = success, 1 = failure
-```
-
-**False Positives:**
-
-If validation fails incorrectly:
-
-1. Verify baseline extension list parsing regex
-2. Check for case sensitivity issues (manifest uses lowercase, SQL might differ)
-
-### Expected Counts
-
-`validate-manifest.ts` derives every count from the manifest, so adding or removing an extension needs no count edit.
-
-### Design Decisions
-
-**Why TypeScript/Bun?**
-
-- Type safety for manifest structure
-- Fast execution (Bun native JSON parsing)
-
-**Why Preflight vs Post-Build?**
-
-- Catch errors before a long image build
-- Immediate feedback loop
-- Prevents CI/CD failures late in pipeline
-
-**Why Not JSON Schema?**
-
-- Need cross-file validation (SQL, entrypoint)
-- Detailed error messages with context
-
-## Upgrade Workflow
-
-1. Update the desired entry in `scripts/extensions/manifest-data.ts` (new tag or metadata).
-2. Regenerate derived artifacts: `bun run generate`.
-3. Build the Docker image locally to verify (`bun run build`).
-4. Run smoke tests (at minimum `CREATE EXTENSION` for the updated module).
-5. Commit both the manifest/data changes and the regenerated docs.
+Disabling an entry that an enabled one depends on (e.g. `hypopg`, which `index_advisor` needs) fails `bun run validate` and names both.
 
 ## How an Extension Is Built
 

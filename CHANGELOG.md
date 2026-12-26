@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v19.0-202612262106] - 2026-12-26
+
 ### Breaking
 
 - **curl 8.23.0 → 8.24.0** no longer checks the certificate Common Name when a Subject Alternative Name is missing. Before upgrading, reissue Common Name-only certificates for HTTPS endpoints used by `http` or `pg_net` with a matching DNS name or IP address in the Subject Alternative Name. The HTTP/2 library nghttp2 moves from 1.70.0 to 1.71.0.

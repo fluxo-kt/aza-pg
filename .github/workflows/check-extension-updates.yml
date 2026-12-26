@@ -56,20 +56,11 @@ jobs:
         with:
           script: |
             const labels = ['dependencies', 'extensions', 'automated'];
-            const { data: open } = await github.rest.issues.listForRepo({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              state: 'open',
-              labels: labels.join(','),
-              per_page: 1
+            const { issues } = github.rest;
+            const { data: [open] } = await issues.listForRepo({
+              ...context.repo, state: 'open', labels: labels.join(','), per_page: 1
             });
-            const date = new Date().toISOString().split('T')[0];
-            const report = async (title, body) => {
-              if (open.length > 0)
-                await github.rest.issues.update({ owner: context.repo.owner, repo: context.repo.repo, issue_number: open[0].number, title, body });
-              else
-                await github.rest.issues.create({ owner: context.repo.owner, repo: context.repo.repo, title, body, labels });
-            };
+            const target = open && { ...context.repo, issue_number: open.number };
 
             // Setup can fail before Bun or even the checkout exists. Keep that path
             // independent of project code, and never close on missing evidence.
@@ -77,14 +68,17 @@ jobs:
             const issue = ISSUE && JSON.parse(ISSUE);
             const complete = JOB_STATUS === 'success' && SQL === 'success' &&
               ['current', 'due'].includes(issue?.verdict);
-            if (!complete || issue.verdict === 'due') {
-              const title = complete ? issue.title : 'Dependency maintenance incomplete';
-              const pins = issue?.verdict === 'current' ? 'Checked dependencies are current.' : issue?.body || 'Updates are unknown.';
-              await report(`${title} - ${date}`,
-                `${pins}\n\nDisabled extension SQL: ${SQL || 'no result'}. [Check details](${RUN_URL})`);
-              if (!complete) core.setFailed('Check the dependency lookup and disabled extension SQL results');
-            } else if (open.length > 0) {
-              const target = { ...context.repo, issue_number: open[0].number };
-              await github.rest.issues.createComment({ ...target, body: `Checked dependencies are current (${RUN_URL}).` });
-              await github.rest.issues.update({ ...target, state: 'closed' });
+            if (complete && issue.verdict === 'current') {
+              if (!target) return;
+              await issues.createComment({ ...target, body: `Checked dependencies are current (${RUN_URL}).` });
+              await issues.update({ ...target, state: 'closed' });
+              return;
             }
+
+            const date = new Date().toISOString().split('T')[0];
+            const title = `${complete ? issue.title : 'Dependency maintenance incomplete'} - ${date}`;
+            const pins = issue?.verdict === 'current' ? 'Checked dependencies are current.' : issue?.body || 'Updates are unknown.';
+            const body = `${pins}\n\nDisabled extension SQL: ${SQL || 'no result'}. [Check details](${RUN_URL})`;
+            if (target) await issues.update({ ...target, title, body });
+            else await issues.create({ ...context.repo, title, body, labels });
+            if (!complete) core.setFailed('Check the dependency lookup and disabled extension SQL results');

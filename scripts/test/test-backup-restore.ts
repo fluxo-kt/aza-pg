@@ -101,7 +101,7 @@ try {
 
   // Restore into an empty volume, then start the image normally on it.
   const restore =
-    await $`docker run --rm -u postgres ${PGBACKREST_ENV} -v ${restoreVolume}:/var/lib/postgresql -v ${repoVolume}:/var/lib/pgbackrest --entrypoint pgbackrest ${image} restore`
+    await $`docker run --rm --name ${generateUniqueContainerName()} -u postgres ${PGBACKREST_ENV} -v ${restoreVolume}:/var/lib/postgresql -v ${repoVolume}:/var/lib/pgbackrest --entrypoint pgbackrest ${image} restore`
       .nothrow()
       .quiet();
   if (restore.exitCode !== 0) {

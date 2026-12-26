@@ -92,19 +92,25 @@ async function tcpLogin(container: string, password: string): Promise<string> {
   return r.exitCode === 0 ? "" : r.stderr.toString().trim() || `psql exited ${r.exitCode}`;
 }
 
-/** Shell as postgres on the volume, through the image's own tools. */
+// Name even --rm helpers. An interrupted create can hold the volume before Docker starts the process.
 const onVolume = (script: string) =>
-  $`docker run --rm -u postgres -v ${volume}:/var/lib/postgresql --entrypoint bash ${IMAGE} -c ${script}`
+  $`docker run --rm --name ${generateUniqueContainerName()} -u postgres -v ${volume}:/var/lib/postgresql --entrypoint bash ${IMAGE} -c ${script}`
     .quiet()
     .text();
 
 test("the previous release's cluster is upgraded at start, refused where it must be, and survives a failure", async () => {
   const major = Number(
-    (await $`docker run --rm --entrypoint sh ${IMAGE} -c ${"echo $PG_MAJOR"}`.quiet().text()).trim()
+    (
+      await $`docker run --rm --name ${generateUniqueContainerName()} --entrypoint sh ${IMAGE} -c ${"echo $PG_MAJOR"}`
+        .quiet()
+        .text()
+    ).trim()
   );
   const oldMajor = Number(
     (
-      await $`docker run --rm --entrypoint sh ${PREVIOUS} -c ${"echo $PG_MAJOR"}`.quiet().text()
+      await $`docker run --rm --name ${generateUniqueContainerName()} --entrypoint sh ${PREVIOUS} -c ${"echo $PG_MAJOR"}`
+        .quiet()
+        .text()
     ).trim()
   );
   const oldData = `/var/lib/postgresql/${oldMajor}/docker`;
@@ -194,7 +200,7 @@ test("the previous release's cluster is upgraded at start, refused where it must
   // server, already fetched into the volume's store, must then open the old cluster and read its row.
   // Docker's default tmpfs is noexec. The previous server's binaries are on this mount, so allow execution here.
   const linked = (
-    await $`docker run --rm -u postgres ${TEST_SERVER_MEMORY} --tmpfs /var/lib/postgresql:exec -v ${volume}:/src:ro --entrypoint bash ${IMAGE} -c ${`
+    await $`docker run --rm --name ${generateUniqueContainerName()} -u postgres ${TEST_SERVER_MEMORY} --tmpfs /var/lib/postgresql:exec -v ${volume}:/src:ro --entrypoint bash ${IMAGE} -c ${`
       cp -a /src/.aza-old-store /var/lib/postgresql/ && mkdir -p ${dirname(oldData)} && cp -a /src${oldData.slice("/var/lib/postgresql".length)} ${oldData}
       mkdir /tmp/shim && printf '#!/bin/bash\\n"%s" "$@" || exit\\necho "linked upgrade completed before forced failure"\\nexit 1\\n' "$(command -v pg_upgrade)" > /tmp/shim/pg_upgrade && chmod +x /tmp/shim/pg_upgrade
       spl=$(sed -n 's/^readonly DEFAULT_SHARED_PRELOAD_LIBRARIES="\\(.*\\)"$/\\1/p' /usr/local/bin/docker-auto-config-entrypoint.sh)
@@ -275,7 +281,7 @@ SH
   expect(state).toContain(".aza-old-store");
   expect(state).not.toContain(".aza-upgrade-pending");
   const server =
-    await $`docker run --rm --entrypoint sh ${IMAGE} -c ${'readlink -f "$(command -v postgres)"'}`
+    await $`docker run --rm --name ${generateUniqueContainerName()} --entrypoint sh ${IMAGE} -c ${'readlink -f "$(command -v postgres)"'}`
       .quiet()
       .text();
   expect(state.trim().split("\n").at(-1)).toBe(server.trim());

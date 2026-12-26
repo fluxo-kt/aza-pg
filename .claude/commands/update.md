@@ -42,12 +42,11 @@ Check:
 
 1. **Git-based extensions**:
 
-   Read the pre-flight rows for available updates, git refs, and source failures. Phase 5.5 decides
-   whether a disabled entry needs an update.
+   Read the pre-flight rows for all extensions, including disabled ones, git refs and source failures.
    Mandatory interpretation:
    - Treat `sourceType: "git-ref"` rows exactly like tagged updates: compare `current` vs `latest`
    - If any row has `latest: null`, stop and resolve the source failure before proceeding. Keep known updates visible even when another lookup fails.
-   - If any enabled row has `updateAvailable: true`, either update it now or document a concrete skip reason
+   - Resolve every `updateAvailable: true` row, including disabled extensions
    Verify candidate updates are true upgrades in the same release family:
    - Ignore mismatched tag-family noise (e.g., monorepo tags like `foo@X.Y.Z` vs plain `X.Y.Z`)
    - A row offering a newer PostgreSQL major line (pgaudit `18.0 -> 19.0`) is a checker defect, never noise to skip: the real update on our major (`18.1`) is hidden behind it. Extensions that keep one branch per PG major set `source.pgMajorTags: true` on the manifest entry, and the checker then offers only tags of `pgVersion`'s major; add the field to any entry that lacks it, then re-run
@@ -486,7 +485,7 @@ workers first; upgrade the database before deploying the new `@pgflow/client`).
 ### 5.2: git-ref Extensions (HEAD Drift Verification REQUIRED)
 
 These use commit SHAs. Use the git-ref rows from pre-flight for old and new SHAs. The fresh Phase 10 report
-must have zero enabled git-ref updates. For each enabled source, also check whether upstream now tags releases:
+must have zero git-ref updates. For each source, also check whether upstream now tags releases:
 
 ```bash
 # Check if upstream now has stable tags
@@ -518,7 +517,7 @@ locked version (a build can pass with the wrong one). Feature flags must match t
 PostgreSQL major (e.g. `features: ["pg18"]`).
 
 **Security fixes in pgrx reach an extension only when it is rebuilt on the fixed pgrx**, and each extension locks its
-own pgrx in its `Cargo.lock`, so one entry on the fixed pgrx proves nothing about the others. For every enabled pgrx entry, read the pgrx releases newer
+own pgrx in its `Cargo.lock`, so one entry on the fixed pgrx proves nothing about the others. For every pgrx entry, read the pgrx releases newer
 than its locked version (`gh release list -R pgcentralfoundation/pgrx`, then `gh release view <tag>`), and apply
 AGENTS.md "Choosing or keeping a component" to each security fix: `rg` the pinned source (a tarball per entry, see the
 PG-minor step above) for the API the fix patched, and act on the result as that invariant says.
@@ -537,12 +536,8 @@ Incompatibility starts investigation, not permission to remove a shipped capabil
 
 ### 5.5: Updating Disabled Extensions
 
-**Identify** from the generated manifest (manifest-data.ts may compute `enabled`, so grepping it misses entries):
-`jq -r '.entries[] | select(.enabled == false) | "\(.name) buildUnshipped=\(.nix.buildUnshipped // false)"' docker/postgres/extensions.manifest.json`
-
-An entry with `nix.buildUnshipped` is updated like a shipped one: `check-updates.ts` counts its update as work, and
-the `unshipped` build in Phase 8 must pass. Other disabled entries are updated when still tested or likely to return;
-permanently incompatible ones are skipped.
+Update every disabled entry. Compare the disabled names in the generated manifest with the Phase 8 `unshipped` results.
+Each must build, install and pass its SQL check on the target server. Keep these tests out of quick checks and release routes.
 
 ### 5.6: Compose Stack Images (Outside Manifest)
 
@@ -645,7 +640,7 @@ Finish and commit all inputs first. Reuse an existing build only for unchanged i
 ```bash
 # Every extension at once: `bun run build` stops at the first failed derivation, so one broken recipe hides the next
 # (nixpkgs' build hooks change under all extensions together, e.g. its Rust hook forcing system C libraries).
-# `unshipped` builds the entries kept out of the image (nix.buildUnshipped): they get the same updates and must build too.
+# The maintenance-only unshipped target tests every disabled extension in a disposable database.
 bun scripts/nix/nix.ts build .#packages.aarch64-linux.postgresql .#packages.aarch64-linux.unshipped --no-link --keep-going   # x86_64-linux on Intel
 bun run build   # flake.nix refuses a pgVersion that differs from nixpkgs' server and names the right one
 ```

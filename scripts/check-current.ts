@@ -1,14 +1,14 @@
 #!/usr/bin/env bun
 /**
- * Is everything this repository pins current, at one revision? `bun scripts/check-current.ts [--rev <commit>]`
+ * Is everything this repository pins current? `bun scripts/check-current.ts [--release] [--rev <commit>]`
  *
- * One instrument for `/update`'s pre-flight and `/release` step 0.8, which both need the same answer. Each check reads
+ * Release excludes disabled extensions. Maintenance includes them. Each check reads
  * repository files (flake.lock, package.json, workflow pins), so it must read them AT THE REVISION BEING JUDGED: run by
  * hand from a checkout of another branch (release, while dev is what ships), every check silently reports that
  * branch's pins instead, and a stale lock reads as due work or due work reads as current. So the revision is extracted
  * into a scratch directory and every check runs there; the caller's working tree is never read.
  *
- * Checks: enabled extensions, companion and tool images (check-updates.ts), moving image inputs
+ * Checks: selected extensions, companion and tool images (check-updates.ts), moving image inputs
  * against their upstream heads, the sbomnix input against its newest release, the Bun runtime, Bun packages, GitHub
  * Actions pins (actions-up), and local Nix against the version CI's install-nix-action installs.
  *
@@ -55,19 +55,18 @@ async function latestRelease(repo: string): Promise<string> {
   return out.stdout.toString().trim();
 }
 
-async function run(dir: string): Promise<Line[]> {
+async function run(dir: string, scope: "--release" | undefined): Promise<Line[]> {
   const read = (path: string) => Bun.file(join(dir, path)).text();
   type Check = [string, () => Promise<Omit<Line, "check">>];
   const checks: Check[] = [
     [
       "extensions and images",
       async () => {
-        // check-updates exits 1 for an enabled update and 2 when a source could not be read; disabled entries can
-        // report updates under exit 0, which are listed but never due.
-        const out = await $`bun scripts/extensions/check-updates.ts --format=json`
-          .cwd(dir)
-          .nothrow()
-          .quiet();
+        const out =
+          await $`bun scripts/extensions/check-updates.ts ${scope ? [scope] : []} --format=json`
+            .cwd(dir)
+            .nothrow()
+            .quiet();
         const report = out.stdout.toString().trim();
         if (!report)
           throw new Error(out.stderr.toString().trim() || "check-updates produced no report");
@@ -208,7 +207,10 @@ async function run(dir: string): Promise<Line[]> {
 
 async function main(): Promise<number> {
   // Strict: an unrecognised argument (a typo like `--revv dev`) must not silently judge HEAD instead.
-  const [flag, value, ...rest] = Bun.argv.slice(2);
+  const args = Bun.argv.slice(2);
+  const scope = args[0] === "--release" ? "--release" : undefined;
+  if (scope) args.shift();
+  const [flag, value, ...rest] = args;
   const rev =
     flag === undefined
       ? "HEAD"
@@ -216,7 +218,7 @@ async function main(): Promise<number> {
         ? value
         : undefined;
   if (!rev) {
-    console.error("Usage: bun scripts/check-current.ts [--rev <commit>]");
+    console.error("Usage: bun scripts/check-current.ts [--release] [--rev <commit>]");
     return 2;
   }
   const resolved = await $`git rev-parse --verify --end-of-options ${rev}^{commit}`
@@ -236,7 +238,7 @@ async function main(): Promise<number> {
     const install = await $`bun install --frozen-lockfile`.cwd(dir).nothrow().quiet();
     if (install.exitCode !== 0)
       throw new Error(`bun install at ${sha.slice(0, 7)}: ${install.stderr.toString().trim()}`);
-    const lines = await run(dir);
+    const lines = await run(dir, scope);
     console.log(`Currency at ${sha.slice(0, 7)} (${rev}):`);
     const mark = { current: "✅", due: "⚠️ ", failed: "❌" } as const;
     for (const l of lines)

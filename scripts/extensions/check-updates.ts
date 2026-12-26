@@ -8,11 +8,11 @@
  * - Outputs JSON report of available updates
  *
  * Usage:
- *   bun scripts/extensions/check-updates.ts [--format=json|table]
+ *   bun scripts/extensions/check-updates.ts [--release] [--format=json|table]
  *
  * Exit codes:
- *   0 - No ENABLED entry has an update (disabled entries can still report updateAvailable: true)
- *   1 - An enabled entry has an update (the normal "work to do" answer, not a failure)
+ *   0 - All selected pins are current
+ *   1 - At least one selected pin needs an update
  *   2 - Error occurred
  */
 
@@ -586,7 +586,7 @@ function printTable({
     console.log(`  4. Test and commit changes`);
     console.log("");
   } else if (errors.length === 0) {
-    console.log(`${colors.green}No updates due for enabled entries.${colors.reset}`);
+    console.log(`${colors.green}All selected pins are current.${colors.reset}`);
     console.log("");
   } else {
     console.log(
@@ -628,17 +628,24 @@ async function checkImage({ repo, host, tag, ref, files }: PinnedImage): Promise
   }
 }
 
-export async function collectUpdates(): Promise<UpdateInfo[]> {
+export function extensionPins(scope: "maintenance" | "release") {
+  // Exclude before dispatch so an unavailable disabled source cannot block publication.
+  return MANIFEST_ENTRIES.filter(
+    (e) => e.source.type !== "builtin" && (scope === "maintenance" || e.enabled !== false)
+  );
+}
+
+export async function collectUpdates(
+  scope: "maintenance" | "release" = "maintenance"
+): Promise<UpdateInfo[]> {
   // Start independent inventories together. A failed flake evaluation affects
   // only the tools, while a failed file inventory leaves the image set unknown.
   const versions = toolVersions().catch((error: unknown) => String(error));
   const images = await pinnedImages(await workingTreeTrackedFiles());
   if (!images.length) throw new Error("No pinned images found. Check the tracked image inventory.");
   const jobs: (() => Promise<UpdateInfo>)[] = [];
-  for (const { name, source, enabled, nix } of MANIFEST_ENTRIES) {
-    // An unshipped entry that still builds needs updates just like a shipped one.
-    if (source.type !== "builtin")
-      jobs.push(() => checkGit(name, source, enabled !== false || nix?.buildUnshipped === true));
+  for (const { name, source, enabled } of extensionPins(scope)) {
+    if (source.type !== "builtin") jobs.push(() => checkGit(name, source, enabled !== false));
   }
   for (const image of images) jobs.push(() => checkImage(image));
   for (const tool of TOOL_NAMES) {
@@ -661,7 +668,7 @@ export async function collectUpdates(): Promise<UpdateInfo[]> {
       for (const [index, check] of pending) {
         const row = await check();
         results[index] = row;
-        if (row.latest === null || (row.enabled && row.updateAvailable))
+        if (row.latest === null || row.updateAvailable)
           console.error(`${row.name}: ${row.latest ?? row.notes}`);
       }
     })
@@ -670,10 +677,15 @@ export async function collectUpdates(): Promise<UpdateInfo[]> {
 }
 
 async function main() {
-  const [format = "--format=table", ...rest] = Bun.argv.slice(2);
+  const args = Bun.argv.slice(2);
+  const release = args[0] === "--release";
+  if (release) args.shift();
+  const [format = "--format=table", ...rest] = args;
   if (rest.length || (format !== "--format=table" && format !== "--format=json"))
-    throw new Error("Usage: bun scripts/extensions/check-updates.ts [--format=json|table]");
-  const report = summarizeUpdates(await collectUpdates());
+    throw new Error(
+      "Usage: bun scripts/extensions/check-updates.ts [--release] [--format=json|table]"
+    );
+  const report = summarizeUpdates(await collectUpdates(release ? "release" : "maintenance"));
   if (format === "--format=json") {
     console.log(JSON.stringify(report.rows, null, 2));
   } else {

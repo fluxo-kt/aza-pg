@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import {
   compareTagVersions,
+  extensionPins,
   hasSameTagShape,
   isPreReleaseTag,
   latestCompatibleTag,
@@ -9,6 +10,23 @@ import {
   refsPointToSameCommit,
   withImageDigest,
 } from "./check-updates";
+import manifest from "../../docker/postgres/extensions.manifest.json";
+
+test("maintenance checks all remote pins and release omits disabled sources before lookup", () => {
+  const remote = manifest.entries.filter((e) => e.source.type !== "builtin");
+  const shipped = remote.filter((e) => e.enabled !== false);
+  expect(shipped.length).toBeGreaterThan(0);
+  expect(
+    extensionPins("maintenance")
+      .map((e) => e.name)
+      .sort()
+  ).toEqual(remote.map((e) => e.name).sort());
+  expect(
+    extensionPins("release")
+      .map((e) => e.name)
+      .sort()
+  ).toEqual(shipped.map((e) => e.name).sort());
+});
 
 test("rank the entire compatible tag set regardless of order, page, or project", () => {
   const tags = [

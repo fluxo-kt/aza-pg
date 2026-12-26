@@ -24,7 +24,8 @@ export function summarizeUpdates(rows: UpdateInfo[]) {
   const failed = rows.filter((r) => r.latest === null);
   if (failed.some((r) => r.updateAvailable))
     throw new Error("An unresolved lookup cannot establish an update");
-  const due = rows.filter((r) => r.enabled && r.updateAvailable);
+  // Scope is chosen before network access. Every requested pin counts, including maintenance-only ones.
+  const due = rows.filter((r) => r.updateAvailable);
   const exitCode = failed.length ? 2 : due.length ? 1 : 0;
   return {
     rows,

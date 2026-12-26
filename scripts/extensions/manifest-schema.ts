@@ -127,7 +127,6 @@ export const ManifestEntrySchema = type({
     "mesonFlags?": "string[]",
     "bin?": "string[]",
     "postInstall?": "string",
-    "buildUnshipped?": "boolean",
   },
   "enabled?": "boolean",
 });
@@ -162,53 +161,4 @@ export function validateManifest(data: unknown): ValidatedManifest {
   return result;
 }
 
-/**
- * Validates build specification at runtime.
- *
- * @param data - Unknown data to validate as build spec
- * @returns Validated build specification
- * @throws Error if validation fails
- *
- * @example
- * ```typescript
- * const build = validateBuildSpec({
- *   type: "cargo-pgrx",
- *   patches: ["vectorscale-runtime-dispatch.patch"]
- * });
- * ```
- */
-export function validateBuildSpec(data: unknown): ValidatedBuildSpec {
-  const result = BuildSpecSchema(data);
-  if (result instanceof type.errors) {
-    throw new Error(`Build spec validation failed:\n${result.summary}`);
-  }
-  return result;
-}
-
-/**
- * Validates runtime specification at runtime.
- *
- * @param data - Unknown data to validate as runtime spec
- * @returns Validated runtime specification
- * @throws Error if validation fails
- *
- * @example
- * ```typescript
- * const runtime = validateRuntimeSpec({
- *   sharedPreload: true,
- *   defaultEnable: false
- * });
- * ```
- */
-export function validateRuntimeSpec(data: unknown): ValidatedRuntimeSpec {
-  const result = RuntimeSpecSchema(data);
-  if (result instanceof type.errors) {
-    throw new Error(`Runtime spec validation failed:\n${result.summary}`);
-  }
-  return result;
-}
-
-// Inferred types from ArkType schemas
-export type ValidatedBuildSpec = typeof BuildSpecSchema.infer;
-export type ValidatedRuntimeSpec = typeof RuntimeSpecSchema.infer;
 export type ValidatedManifest = typeof ManifestSchema.infer;

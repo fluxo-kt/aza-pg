@@ -90,7 +90,7 @@ test.each([
     expect(await logs(name)).toContain(reason);
     // Inspect the same volume after the process exits. An eventual error alone can hide a completed initdb.
     const inspect =
-      await $`docker run --rm --volumes-from ${name}:ro --entrypoint find ${IMAGE} /var/lib/postgresql -name PG_VERSION`.quiet();
+      await $`docker run --rm --name ${generateUniqueContainerName()} --volumes-from ${name}:ro --entrypoint find ${IMAGE} /var/lib/postgresql -name PG_VERSION`.quiet();
     expect(inspect.text()).toBe("");
   },
   60_000

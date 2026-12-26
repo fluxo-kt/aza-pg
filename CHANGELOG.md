@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v19.0-202612262106] - 2026-12-26
+
+### Breaking
+
+- **curl 8.23.0 → 8.24.0** no longer checks the certificate Common Name when a Subject Alternative Name is missing. Before upgrading, reissue Common Name-only certificates for HTTPS endpoints used by `http` or `pg_net` with a matching DNS name or IP address in the Subject Alternative Name. The HTTP/2 library nghttp2 moves from 1.70.0 to 1.71.0.
+
+### Changed
+
+- **plpgsql_check 2.12.1 → 2.12.2** stops suggesting an assignment in place of `SELECT INTO` with a common table expression. That rewrite is invalid when the expression modifies rows.
+- **vectorscale 0.9.1** uses upstream's AVX2 and FMA distance calculations directly on amd64. The image already requires both instructions.
+- **Groonga 16.1.5 → 16.2.0** fixes parallel offline index construction, a generated-column crash and excessive memory use when highlighting with different arguments per row. PGroonga stays at 4.1.1.
+- **glibc 2.44-79 → 2.44-94** fixes a double free in `glob` after allocation failure and corrects robust mutex handling. The two builds sorted the same 1,601,999 test strings identically under `en_US.utf8`.
+- **Runtime libraries and tools** update LZ4 from 1.10.0 to 1.11.1, the libsodium 1.0.22 snapshot from 2026-11-07 to 2026-11-26 and gawk from 5.4.1 to 5.4.2. Docker reports 448MB for both arm64 images.
+
+### Compose deployments
+
+- **Two-server example:** a standby is no longer reported as unhealthy, which kept PgBouncer on it from starting. Add `POSTGRES_ROLE=replica` to its `.env` with the new Compose file.
+- **Single-VPS example:** `scripts/setup-coolify.sh` is gone; it only repeated the checks of `scripts/setup.sh --credentials-only` and printed the steps now in [DEPLOYMENT.md](docs/DEPLOYMENT.md#start-with-coolify). The `S3_*`, `GRAFANA_DOMAIN` and `POSTGRESUS_DOMAIN` values in `.env` were never read and are gone from the example.
+- **All stacks:** the files in `configs/` are plain configuration files that you can edit. The settings are the same.
+
 ## [v19.0-202612250140] - 2026-12-25
 
 ### Breaking

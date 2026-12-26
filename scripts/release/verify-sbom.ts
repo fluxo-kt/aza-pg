@@ -32,11 +32,7 @@ export function runnablePlatforms(index: { manifests?: ManifestEntry[] }): Manif
   return runnable;
 }
 
-async function main(): Promise<void> {
-  const [flag, image] = Bun.argv.slice(2);
-  if (flag !== "--image" || !image?.includes("@sha256:")) {
-    throw new Error("Usage: verify-sbom.ts --image ghcr.io/OWNER/IMAGE@sha256:...");
-  }
+export async function verifySboms(image: string): Promise<void> {
   const repository = image.slice(0, image.indexOf("@"));
   const raw = await $`docker buildx imagetools inspect --raw ${image}`.nothrow().quiet();
   if (raw.exitCode !== 0)
@@ -60,8 +56,12 @@ async function main(): Promise<void> {
 }
 
 if (import.meta.main) {
+  const [flag, image] = Bun.argv.slice(2);
   try {
-    await main();
+    if (flag !== "--image" || !image?.includes("@sha256:")) {
+      throw new Error("Usage: verify-sbom.ts --image ghcr.io/OWNER/IMAGE@sha256:...");
+    }
+    await verifySboms(image);
   } catch (err) {
     error(getErrorMessage(err));
     process.exit(1);

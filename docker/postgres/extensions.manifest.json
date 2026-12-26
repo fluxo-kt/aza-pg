@@ -599,12 +599,18 @@
     },
     {
       "name": "pgq",
+      "license": "ISC",
+      "nix": {
+        "nativeInputs": [
+          "python3"
+        ]
+      },
       "displayName": "PgQ",
       "kind": "extension",
       "category": "queueing",
-      "description": "Generic high-performance lockless queue with simple SQL function API (supports PostgreSQL 10-18).",
+      "description": "Event queue with a SQL API and native insertion and trigger functions.",
       "enabled": false,
-      "disabledReason": "Disabled by default to reduce image size and build time (~2-3 minutes). Enable if queue functionality needed.",
+      "disabledReason": "Enable for applications that use the PgQ queue API.",
       "source": {
         "type": "git",
         "repository": "https://github.com/pgq/pgq.git",
@@ -618,7 +624,6 @@
         "sharedPreload": false,
         "defaultEnable": false,
         "notes": [
-          "Pure PLpgSQL extension with no external dependencies",
           "Installs into pg_catalog schema (non-relocatable)"
         ]
       },
@@ -655,6 +660,9 @@
     },
     {
       "name": "pgrouting",
+      "nix": {
+        "package": "pgrouting"
+      },
       "kind": "extension",
       "category": "gis",
       "description": "Routing algorithms (Dijkstra, A*, TSP) on top of PostGIS graphs.",
@@ -663,8 +671,8 @@
       "source": {
         "type": "git",
         "repository": "https://github.com/pgRouting/pgrouting.git",
-        "tag": "v4.0.3",
-        "commit": "557fbb0785ff292a12d6509a0e251c9573b5a840"
+        "tag": "v4.1.0",
+        "commit": "1e836ca20ba3183292092a9dafe6f1625445a36a"
       },
       "build": {
         "type": "cmake"
@@ -742,8 +750,8 @@
       "source": {
         "type": "git",
         "repository": "https://github.com/okbob/plpgsql_check.git",
-        "tag": "v2.12.1",
-        "commit": "12c9e748218eac6c04a5dd57b4a6974826fbbf6d"
+        "tag": "v2.12.2",
+        "commit": "fe945c992c945635c12f31920771ff27fcc39cae"
       },
       "build": {
         "type": "pgxs"
@@ -760,6 +768,12 @@
     },
     {
       "name": "postgis",
+      "nix": {
+        "package": "postgis",
+        "inputs": [
+          "gmp"
+        ]
+      },
       "kind": "extension",
       "category": "gis",
       "description": "Spatial types, functions, raster, and topology for PostgreSQL.",
@@ -768,11 +782,14 @@
       "source": {
         "type": "git",
         "repository": "https://github.com/postgis/postgis.git",
-        "tag": "3.7.0",
-        "commit": "1fdbb1cbb0e076816be06c401c5a5a2cf2c487f9"
+        "tag": "3.7.1",
+        "commit": "a70c5523ced869f20ac83677cd7c19c6b1f75c09"
       },
       "build": {
-        "type": "autotools"
+        "type": "autotools",
+        "patches": [
+          "postgis-restore-perl.patch"
+        ]
       },
       "runtime": {
         "sharedPreload": false,
@@ -1026,7 +1043,6 @@
         "noDefaultFeatures": true,
         "patches": [
           "vectorscale-pg19.patch",
-          "vectorscale-runtime-dispatch.patch",
           "vectorscale-cargo-lock.patch"
         ]
       },
@@ -1037,7 +1053,6 @@
         "sharedPreload": false,
         "defaultEnable": true,
         "notes": [
-          "Built from source with runtime CPU dispatch: AVX2/FMA only when the CPU has them",
           "Supports both amd64 and arm64 architectures"
         ]
       },
@@ -1078,8 +1093,7 @@
           "pkg-config",
           "aws-lc",
           "zstd"
-        ],
-        "buildUnshipped": true
+        ]
       },
       "enabled": false,
       "disabledReason": "No foreign data wrapper is chosen (WRAPPERS_FDWS is empty): without one the extension offers nothing to query.",
@@ -1096,12 +1110,14 @@
       "build": {
         "type": "cargo-pgrx",
         "features": [
-          "pg18"
+          "pg19",
+          "helloworld_fdw"
         ],
         "noDefaultFeatures": true,
         "subdir": "wrappers",
         "patches": [
-          "wrappers-cargo-lock.patch"
+          "wrappers-cargo-lock.patch",
+          "wrappers-pg19.patch"
         ]
       },
       "dependencies": [

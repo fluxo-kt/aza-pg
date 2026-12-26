@@ -1,7 +1,7 @@
 /**
  * The newest `## [v<pg>-<UTC yyyymmddHHMM>] - <yyyy-mm-dd>` heading in CHANGELOG.md is the release a
  * commit ships. /release writes it into the release commit (date-changelog.ts); publish.yml takes the
- * tag name (generate-version-tags.ts) and the GitHub notes (generate-release-notes.ts) from it, so the
+ * tag name (publish-image.ts) and the GitHub notes (generate-release-notes.ts) from it, so the
  * heading, the tag and the notes can never disagree, and every branch shows the release dated.
  */
 

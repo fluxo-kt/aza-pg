@@ -1,316 +1,78 @@
-# Phase 2: Dual VPS with Streaming Replication + Keepalived
+# Two servers: a standby with manual failover
 
-Optional two-server example. PostgreSQL promotion is manual. Only a writable primary qualifies for the virtual IP (VIP). Verify the old primary cannot accept writes before promoting the standby. See [recovery design](../../docs/ARCHITECTURE.md#backup-strategy).
-
-## Architecture
+A second copy of [the VPS deployment](../../docs/DEPLOYMENT.md) follows the first one by streaming replication. Clients connect to a virtual IP that Keepalived puts on whichever server is a writable primary. Promotion is always manual. Whether a standby is worth its cost: [recovery design](../../docs/ARCHITECTURE.md#backup-strategy).
 
 ```
-Primary VPS (10.0.0.2)          Replica VPS (10.0.0.3)
-├── PostgreSQL (Primary)        ├── PostgreSQL (Standby)
-├── PgBouncer                   ├── PgBouncer
-├── Keepalived (priority 100)   ├── Keepalived (priority 90)
-└── Monitoring Stack            └── Monitoring Stack
-
-           ↓ VIP ↓
-        10.0.0.100
-           ↓ ↓ ↓
-      Microservices
+primary 10.0.0.2          replica 10.0.0.3
+PostgreSQL (read-write)   PostgreSQL (standby, read-only)
+PgBouncer, monitoring     PgBouncer, monitoring
+Keepalived                Keepalived
+        └── virtual IP 10.0.0.100 ──┘   always on the writable primary, or on neither
 ```
 
-## Prerequisites
+You need both servers on one private network (here `10.0.0.0/24`), and the VPS deployment working on the primary. In Coolify, run the SQL in the service's Terminal tab; everything else below runs on the hosts over SSH.
 
-1. Two Hetzner CPX31 VPS provisioned
-2. Private network configured (10.0.0.0/24)
-3. Phase 1 deployed and tested on primary
-4. Both VPS on same Hetzner private network
+## 1. Let the replica reach the primary
 
-## Setup Steps
-
-### 1. Deploy Primary VPS
-
-Copy configs from Phase 1 with modifications:
-
-**Files to copy from `phase1-single-vps/`:**
-
-- `docker-compose.yml` → Modify ports for private network access
-- `.env.example` → Update with primary-specific values
-- `pgbouncer/` directory
-- `prometheus/` directory
-- `grafana/` directory
-
-**Required modifications to docker-compose.yml:**
+In the primary's `docker-compose.yml`, publish PostgreSQL on the private address, then run `docker compose up -d postgres`:
 
 ```yaml
-# Change port bindings for replication access
 postgres:
   ports:
-    - "10.0.0.2:5432:5432" # Bind to private IP, NOT 127.0.0.1
+    - "10.0.0.2:5432:5432"
 ```
 
-**Coolify Deployment:**
-
-1. Create services via Coolify UI on primary VPS
-2. Ensure PostgreSQL is accessible on private network IP
-3. Test: `psql -h 10.0.0.2 -U postgres` from replica VPS
-
-**Bare VPS Deployment:**
+Create the replication login, admit it from both servers, and keep some WAL so that a replica that was briefly away can catch up. The copy inherits `pg_hba.conf`, so after a failover the old primary can follow the new one:
 
 ```bash
-cd /opt/aza-pg-stack-primary
-cp -r /path/to/phase1-single-vps/. .   # "/." also copies .env.example
-# Edit docker-compose.yml to bind to private IP
-docker compose up -d
-```
-
-### 2. Configure Replication User
-
-**Coolify Method:**
-
-1. Go to PostgreSQL service → Terminal tab
-2. Execute:
-
-```sql
-CREATE USER replicator WITH REPLICATION ENCRYPTED PASSWORD 'SECURE_REPLICATION_PASSWORD';
-```
-
-3. Add to pg_hba.conf via terminal:
-
-```bash
-echo 'host replication replicator 10.0.0.3/32 scram-sha-256' >> "$PGDATA/pg_hba.conf"
-psql -U postgres -c "SELECT pg_reload_conf();"
-```
-
-**Bare VPS Method:**
-
-```bash
-docker exec -i postgres psql -U postgres <<EOF
-CREATE USER replicator WITH REPLICATION ENCRYPTED PASSWORD 'SECURE_REPLICATION_PASSWORD';
-EOF
-
-docker exec postgres bash -c 'echo "host replication replicator 10.0.0.3/32 scram-sha-256" >> "$PGDATA/pg_hba.conf"'
-docker exec postgres psql -U postgres -c "SELECT pg_reload_conf();"
-```
-
-### 3. Keep WAL for the Replica
-
-The image already ships `wal_level = logical` (a superset of `replica`), `max_wal_senders = 10` and `hot_standby = on`. Never lower `wal_level`: with a logical slot present PostgreSQL refuses to start. Only retain WAL so a briefly disconnected replica can catch up (reload, no restart):
-
-**Coolify Method:** Execute via PostgreSQL terminal tab:
-
-```sql
+docker exec -i postgres psql -U postgres <<'SQL'
+CREATE USER replicator WITH REPLICATION PASSWORD 'REPLICATION_PASSWORD';
 ALTER SYSTEM SET wal_keep_size = '1GB';
-SELECT pg_reload_conf();
+SQL
+docker exec postgres bash -c 'printf "host replication replicator %s/32 scram-sha-256\n" 10.0.0.2 10.0.0.3 >> "$PGDATA/pg_hba.conf"'
+docker exec postgres psql -U postgres -c "SELECT pg_reload_conf()"
 ```
 
-**Bare VPS Method:**
+The image already sets the other replication settings. Never lower `wal_level`: with a logical slot present PostgreSQL refuses to start.
+
+## 2. Copy the primary
+
+On the replica, create [the Docker network](../../docs/DEPLOYMENT.md#network) and put a copy (`cp -a`, `rsync -a`) of the primary's deployment directory, `.env` and `pgbouncer/lookup.txt` included, in `/opt/aza-pg-stack`. Publish PostgreSQL on `10.0.0.3`, and add `POSTGRES_ROLE=replica` to `.env`, or the health check treats the standby as broken and PgBouncer never starts. Before the first start, copy the primary into the volume that directory's Compose file will mount. It must be empty; if one exists with data, keep it and use another name.
 
 ```bash
-docker exec -i postgres psql -U postgres <<EOF
-ALTER SYSTEM SET wal_keep_size = '1GB';
-SELECT pg_reload_conf();
-EOF
-```
-
-### 4. Create Base Backup on Replica
-
-Execute these commands on the **replica VPS**:
-
-**Coolify Method:**
-
-1. SSH to replica VPS host (not container)
-2. Run the pg_basebackup commands below
-
-**Bare VPS Method:**
-
-```bash
-# Holds a copy of the phase 1 files, as on the primary (step 1)
-cd /opt/aza-pg-stack-replica
-
-# Stop postgres if running
-docker stop postgres 2>/dev/null || true
-
-# Preserve existing data. Confirm the target name below is unused and matches the replica Compose volume.
-
-# Create volume
-docker volume create aza-pg-stack-replica_postgres_data
-
-# Copy the primary into the image's PGDATA; -R also writes standby.signal and primary_conninfo
+# Use the image the primary runs. -R writes standby.signal and primary_conninfo
 docker run --rm \
-    -v aza-pg-stack-replica_postgres_data:/var/lib/postgresql \
-    -e PGHOST=10.0.0.2 -e PGUSER=replicator -e PGPASSWORD='SECURE_REPLICATION_PASSWORD' \
-    ghcr.io/fluxo-kt/aza-pg:19 \
-    bash -c 'pg_basebackup -D "$PGDATA" -R -v -P'
-```
+  -v aza-pg-stack_postgres_data:/var/lib/postgresql \
+  -e PGHOST=10.0.0.2 -e PGUSER=replicator -e PGPASSWORD='REPLICATION_PASSWORD' \
+  ghcr.io/fluxo-kt/aza-pg:19 \
+  bash -c 'pg_basebackup -D "$PGDATA" -R -v -P'
 
-### 5. Start Replica
-
-**Coolify Method:**
-Deploy PostgreSQL service via Coolify UI, using the pre-configured volume.
-
-**Bare VPS Method:**
-
-```bash
 docker compose up -d
+docker exec postgres psql -U postgres -c "SELECT status, sender_host FROM pg_stat_wal_receiver"   # streaming
 ```
 
-**Verify replication (both methods):**
+If it does not stream, `docker logs postgres` on the replica says why, and `pg_stat_replication` on the primary shows whether it ever connected.
 
-```sql
--- Should return 't' (true) - this is a standby
-SELECT pg_is_in_recovery();
+## 3. Virtual IP
 
--- Should show connection to primary
-SELECT * FROM pg_stat_wal_receiver;
-```
-
-### 6. Install Keepalived
-
-Keepalived runs on each VPS host, not in a container: its check script runs `docker exec` against the `postgres` container, and moving a VIP needs the host's network. On Coolify this means SSH to the host.
+Keepalived runs on each host, not in a container: its check runs `docker exec` against `postgres`, and moving an address needs the host's network.
 
 ```bash
 apt update && apt install -y keepalived
-cp keepalived/primary.conf /etc/keepalived/keepalived.conf   # on the replica host: keepalived/replica.conf
-# Set auth_pass (the same on both hosts), interface and the VIP for your network
+cp keepalived/primary.conf /etc/keepalived/keepalived.conf   # on the replica: keepalived/replica.conf
+# Set auth_pass (the same on both), the network interface and the virtual IP
 systemctl enable --now keepalived
+ip addr show eth0 | grep 10.0.0.100                          # on the primary only
 ```
 
-Only a writable primary holds the VIP. The config's check fails on a standby and on a stopped server, and a node whose check fails gives the VIP up, so:
+- While the primary is down and the standby is not promoted, neither server has the address. Clients then fail to connect instead of reaching a read-only server.
+- Both start as `BACKUP` with `nopreempt`, so an old primary that returns does not take the address back. It can still accept writes on its own address: rebuild it as a replica before its PostgreSQL starts again.
+- If the address does not follow a promotion, read `journalctl -u keepalived` and check that `virtual_router_id` and `auth_pass` match on both.
 
-- While the primary is down and the standby is not promoted, no node holds the VIP. Clients fail to connect instead of writing to a read-only standby.
-- Verify the promoted primary holds the VIP before routing client writes.
-- Both nodes start as `BACKUP` with `nopreempt`: an old primary that comes back still writable does not take the VIP back. Rebuild it as a replica before starting its PostgreSQL again.
+## 4. Practise the failover
 
-**Verify the VIP is on the primary:**
-
-```bash
-ip addr show eth0 | grep 10.0.0.100
-# Shows the VIP on the primary only
-```
-
-### 7. Test Failover
-
-Use a disposable pair for testing. Stopping Keepalived alone leaves PostgreSQL running.
-
-**The VIP never moves to a standby:**
-
-```bash
-# On primary: stop Keepalived
-systemctl stop keepalived
-
-# On replica: no VIP, because it is a standby
-ip addr show eth0 | grep 10.0.0.100   # prints nothing
-
-# On primary: start Keepalived; the VIP comes back
-systemctl start keepalived
-```
-
-**Manual promotion is a separate operation. First stop the old writer and prevent its return.**
-
-```bash
-# On replica - promote to primary
-docker exec postgres pg_ctl promote  # pg_ctl reads the container's $PGDATA
-
-# Verify promotion
-docker exec postgres psql -U postgres -c "SELECT pg_is_in_recovery();"
-# Expect 'f' (false). Verify VIP ownership and a client write separately.
-```
-
-## Files Required
-
-Create these files in the phase2 directory structure:
-
-```
-phase2-dual-vps/
-├── primary/
-│   ├── docker-compose.yml    # Copy from phase1, modify ports
-│   └── .env                  # Primary-specific values
-├── replica/
-│   ├── docker-compose.yml    # Copy from phase1, modify ports
-│   └── .env                  # Replica-specific values
-├── keepalived/
-│   ├── primary.conf          # Priority 100; holds the VIP only while its PostgreSQL is a writable primary
-│   └── replica.conf          # Same check, priority 90
-└── README.md                 # This file
-```
-
-**Key differences from Phase 1:**
-
-- PostgreSQL ports bound to private IP (not 127.0.0.1)
-- Replication user created
-- WAL settings configured for streaming replication
-- Keepalived for VIP management
+On a pair you can throw away: stopping Keepalived on the primary must not move the address to the standby. Then run [the failover](../../docs/RUNBOOKS.md#failover) once and [rebuild the old primary](../../docs/RUNBOOKS.md#rebuild-the-old-primary-as-a-replica).
 
 ## Monitoring
 
-Configure Prometheus to scrape both VPS. The phase 1 compose file publishes the exporters (9187, 9127) on `127.0.0.1` only; bind them to the host's private IP, as for PostgreSQL, or these targets are unreachable:
-
-```yaml
-scrape_configs:
-  - job_name: "postgres-primary"
-    static_configs:
-      - targets: ["10.0.0.2:9187"]
-        labels:
-          instance: "primary"
-
-  - job_name: "postgres-replica"
-    static_configs:
-      - targets: ["10.0.0.3:9187"]
-        labels:
-          instance: "replica"
-
-  - job_name: "pgbouncer-primary"
-    static_configs:
-      - targets: ["10.0.0.2:9127"]
-        labels:
-          instance: "primary"
-
-  - job_name: "pgbouncer-replica"
-    static_configs:
-      - targets: ["10.0.0.3:9127"]
-        labels:
-          instance: "replica"
-```
-
-## Troubleshooting
-
-### Replication Not Working
-
-```bash
-# On primary - check replication status
-docker exec postgres psql -U postgres -c "SELECT * FROM pg_stat_replication;"
-
-# On replica - check receiver status
-docker exec postgres psql -U postgres -c "SELECT * FROM pg_stat_wal_receiver;"
-
-# Check logs
-docker logs postgres --tail 100 | grep -i "replication\|standby"
-```
-
-### VIP Not Migrating
-
-```bash
-# Check Keepalived status
-systemctl status keepalived
-
-# Check VRRP messages
-journalctl -u keepalived -f
-
-# Verify network interface
-ip addr show eth0
-
-# Check if both have same virtual_router_id
-grep virtual_router_id /etc/keepalived/keepalived.conf
-```
-
-### Promotion Issues
-
-```bash
-# The VIP follows the promotion. Then rebuild old primary as new replica:
-
-1. Stop old primary PostgreSQL
-2. Preserve any unique writes and verify recovery before replacing the old volume with an empty target.
-3. Run pg_basebackup -R from new primary (step 4; -R writes standby.signal and primary_conninfo)
-4. Start as replica
-```
-
-See `docs/RUNBOOKS.md` for detailed failover and recovery procedures.
+To watch both servers from one Prometheus, publish the exporters (9187, 9127) on the private addresses too, and add those targets to `prometheus/prometheus.yml`.

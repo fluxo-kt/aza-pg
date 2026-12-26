@@ -279,16 +279,14 @@ async function validate(
     {
       name: "PostgreSQL Config Validation",
       command: ["bun", "scripts/config-generator/validate-configs.ts"],
-      description:
-        "Shipped postgresql.conf files: valid GUC names, no setting the entrypoint auto-tunes",
+      description: "Shipped postgresql.conf files set nothing the entrypoint auto-tunes",
       required: true,
     },
     {
-      name: "Local Action Metadata",
-      command: ["bun", "scripts/ci/validate-local-actions.ts"],
-      description: "Validate local GitHub Action metadata and local action references",
+      name: "Workflow Wiring",
+      command: ["bun", "scripts/ci/validate-workflows.ts"],
+      description: "Local actions exist and workflows run only Nix tools pinned by flake.lock",
       required: true,
-      affects: reads("scripts/ci/validate-local-actions.ts", /^\.github\//),
     },
     {
       name: "Script References",
@@ -321,12 +319,6 @@ async function validate(
       command: ["bun", "scripts/validate/subprocess-calls.ts"],
       description:
         "Container removal passes -v; subprocess env objects spread Bun.env; stdin-fed docker exec passes -i",
-      required: true,
-    },
-    {
-      name: "Release Process Contracts",
-      command: ["bun", "scripts/ci/validate-release-process.ts"],
-      description: "Validate release command, publish workflow, and release harness contracts",
       required: true,
     },
     {
@@ -372,13 +364,11 @@ async function validate(
       affects: TYPESCRIPT_INPUT,
     },
     {
-      name: "SQL Validation",
-      command: fixMode
-        ? ["bun", "scripts/format-sql.ts", "--write"]
-        : ["bun", "scripts/check-sql.ts"],
-      description: fixMode ? "Auto-formatting SQL files" : "SQL formatting and syntax validation",
+      name: "SQL Format",
+      command: ["bun", "scripts/format-sql.ts", ...(fixMode ? ["--write"] : [])],
+      description: "SQL formatting",
       required: true,
-      affects: reads("scripts/check-sql.ts", /\.sql$/, /^\.sql-formatter\.json$/, /^bun\.lock$/),
+      affects: reads("scripts/format-sql.ts", /\.sql$/, /^\.sql-formatter\.json$/, /^bun\.lock$/),
     },
     // Unit tests: no Docker, catch logic bugs before CI.
     // Test files are auto-discovered via glob — no manual registration needed.
@@ -461,10 +451,8 @@ async function validate(
     {
       name: "Bun OSV Ignore Audit",
       command: ["bun", "scripts/security/validate-bun-osv.ts"],
-      // Static guard over the install-time CVE gate: enforces canonical/justified/expiring ignores,
-      // pins the scanner, requires SHOW_IGNORED wiring at every bun install site, and forbids env-based
-      // ignore bypasses. fast: true so it runs in `bun run validate`, not only --all/CI.
-      description: "Audit bun OSV install gate (ignore schema, scanner pin, wiring, env bypass)",
+      description:
+        "The install-time CVE scanner is configured and every ignore is justified and dated",
       required: true,
       fast: true,
     },

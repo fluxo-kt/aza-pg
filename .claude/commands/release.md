@@ -51,7 +51,7 @@ If another branch is checked out, ask Art to run `! git switch release` in aza-p
 
 ### 0.8 — Everything the image ships is current
 
-Run `bun scripts/check-current.ts --rev "$DEV_SQUASH_TIP"` once on the preflight revision. Exit 1 means something is due, 2 means unknown. Resolve either before releasing. Checking the release checkout instead reads the old pins. Use the report for the automated pre-flight items and perform the additional checks in [the update procedure](update.md#pre-flight-additional-checks-mandatory) against the same revision. Recheck expiring age holds before publishing.
+Run `bun scripts/check-current.ts --release --rev "$DEV_SQUASH_TIP"` once on the preflight revision. Skip disabled extensions here because they do not ship. Exit 1 means something is due, 2 means unknown. Resolve either before releasing. Checking the release checkout instead reads the old pins. Use the report for the automated pre-flight items and perform the additional checks in [the update procedure](update.md#pre-flight-additional-checks-mandatory) against the same revision. Recheck expiring age holds before publishing.
 
 ---
 
@@ -175,7 +175,7 @@ echo "$STAGED_STAT"
 bun install
 ```
 
-This syncs `node_modules` to dev's `bun.lock` (dev may have updated squawk, sql-formatter, etc.).
+This syncs `node_modules` to dev's `bun.lock` (dev may have updated TypeScript, sql-formatter, etc.).
 The `postinstall` script also installs bun-git-hooks.
 
 Re-stage `bun.lock` in case `bun install` reformatted it (bun may canonicalise JSONC format):
@@ -384,5 +384,5 @@ If publish failed before tagging and needs a code or workflow fix, add a fix com
 - Since anchor merge makes dev's tree match main's, `main..dev` = exactly the new work
 
 **Why `bun install` is mandatory after squash**:
-The squash brings dev's code (including updated `bun.lock`) into the index/working tree, but `node_modules` still reflects release branch's packages. Dev may have updated squawk, sql-formatter, etc. Without `bun install`, validation uses stale binaries and the pre-commit hook's `bun run generate` uses wrong packages.
+The squash brings dev's code (including updated `bun.lock`) into the index/working tree, but `node_modules` still reflects release branch's packages. Dev may have updated TypeScript, sql-formatter, etc. Without `bun install`, validation uses stale binaries and the pre-commit hook's `bun run generate` uses wrong packages.
 

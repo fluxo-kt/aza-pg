@@ -25,7 +25,7 @@
  * Usage: bun scripts/validate/subprocess-calls.ts   (exit 1 lists each file:line with what to write instead)
  */
 
-// Git pathspecs: these trees, plus files at the repository root (README, QUICK_START, AGENTS…).
+// Git pathspecs: these trees, plus files at the repository root (README, AGENTS…).
 const ROOTS = [
   "scripts/",
   "docker/",

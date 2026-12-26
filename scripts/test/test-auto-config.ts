@@ -485,6 +485,8 @@ async function main(): Promise<void> {
       "docker",
       "run",
       "--rm",
+      "--name",
+      `${RUN_ID}-entrypoint`,
       "--entrypoint",
       "cat",
       IMAGE,

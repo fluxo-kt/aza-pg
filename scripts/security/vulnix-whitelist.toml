@@ -7,7 +7,7 @@
 cve = ["CVE-2023-4039"]
 comment = "Disputed AArch64 -fstack-protector gap with dynamically sized locals; fixed in GCC 13.3/14 (2023-09-12, NVD range ends there). vulnix matches the product with no version bound."
 
-["glibc-2.44-79"]
+["glibc-2.44-94"]
 cve = ["CVE-2026-5435", "CVE-2026-6238"]
 comment = "The affected DNS debug printers (glibc bugs 34033 and 34069) are outside normal resolution. Only libresolv itself contains ns_sprintrr, ns_printrr or fp_nquery references in the image. Recheck callers when changing the closure."
 

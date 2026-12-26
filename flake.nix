@@ -7,7 +7,6 @@
     # cargo-pgrx releases nixpkgs does not package, named pgrx-<version with _>. cargo-pgrx must equal the pgrx crate an
     # extension locks (nix/extensions.nix picks nixpkgs' attribute first); a pure build fetches only pinned sources,
     # so each missing release is an input that flake.lock pins. Drop one once nixpkgs packages it.
-    pgrx-0_19_2 = { url = "github:pgcentralfoundation/pgrx/v0.19.2"; flake = false; };
     pgrx-0_19_5 = { url = "github:pgcentralfoundation/pgrx/v0.19.5"; flake = false; };
     # The official image's docker-entrypoint.sh (initdb, POSTGRES_* variables, /docker-entrypoint-initdb.d), which
     # our entrypoint sources.
@@ -91,18 +90,8 @@
           targetCpu = o: if (o.env or { }) ? NIX_CFLAGS_COMPILE
             then { env = o.env // { NIX_CFLAGS_COMPILE = "${o.env.NIX_CFLAGS_COMPILE} ${baseline}"; }; }
             else { NIX_CFLAGS_COMPILE = "${toString (o.NIX_CFLAGS_COMPILE or "")} ${baseline}"; };
-          # Share the LTS patch across the image's TLS consumers. A nixpkgs-wide override also rebuilds their toolchains.
-          openssl = let version = "3.5.10"; in
-            assert nixpkgs.lib.versionOlder pkgs.openssl.version version;
-            pkgs.openssl.overrideAttrs {
-              inherit version;
-              src = pkgs.fetchurl {
-                url = "https://github.com/openssl/openssl/releases/download/openssl-${version}/openssl-${version}.tar.gz";
-                hash = "sha256-gJxzAi372l3HxsaQjLg41Zy7rOYcAvTmtcvws8RWygM=";
-              };
-            };
           postgresql = (pkgs."postgresql_${nixpkgs.lib.versions.major manifest.metadata.pgVersion}".override {
-            inherit llvmPackages openssl;
+            inherit llvmPackages;
             jitSupport = true;
             systemdSupport = false;
             pamSupport = false;
@@ -130,13 +119,15 @@
           } // stripUnneeded // targetCpu o);
           # The manifest's pgVersion names the release (tags, labels, PG_VERSION); the server is nixpkgs'. A nixpkgs bump
           # that moves the minor must update the manifest in the same change, or the image would claim a version it lacks.
-          extensions = assert postgresql.version == manifest.metadata.pgVersion
+          inventory = builtins.partition (e: e.enabled or true) manifest.entries;
+          buildExtensions = entries: assert postgresql.version == manifest.metadata.pgVersion
             || throw "nixpkgs ships PostgreSQL ${postgresql.version}, manifest-data.ts says ${manifest.metadata.pgVersion}: set pgVersion to nixpkgs' version";
-            import ./nix/extensions.nix { inherit pkgs postgresql manifest inputs hardeningEnable stripUnneeded targetCpu curl openssl; inherit (pkgs) lib; };
+            import ./nix/extensions.nix { inherit pkgs postgresql entries inputs hardeningEnable stripUnneeded targetCpu curl; inherit (pkgs) lib; };
+          extensions = buildExtensions inventory.right;
           # The image's one curl: pg_net and http link it, the major upgrade runs its binary. HTTP(S) only: each protocol
           # left out (GSSAPI, SCP/SFTP, plus the HTTP/3, brotli and PSL that full curl adds) is parsing code reachable
           # from SQL. One value for both, or the image ships two libcurls.
-          curl = pkgs.curlMinimal.override { inherit openssl; gssSupport = false; scpSupport = false; };
+          curl = pkgs.curlMinimal.override { gssSupport = false; scpSupport = false; };
           # jit is a separate output (llvmjit.so plus bitcode) that withPackages leaves out; without it jit=on does nothing.
           # withPackages also links postgresql.man for desktop installs; a container has no man reader. The env is
           # symlinks, so dropping the link drops the store reference (buildEnv keeps `paths` out of overrideAttrs' reach).
@@ -145,15 +136,12 @@
             meta = (o.meta or { }) // { inherit (postgresql.meta) license; };
             postBuild = (o.postBuild or "") + "\nrm $out/share/man\n";
           });
-          # Entries with nix.buildUnshipped stay out of the image but are built by the same recipe (/update builds
-          # this output), so shipping one later finds it current instead of broken by months of nixpkgs changes.
-          unshippedExtensions = import ./nix/extensions.nix {
-            inherit pkgs postgresql inputs hardeningEnable stripUnneeded targetCpu curl openssl;
-            inherit (pkgs) lib;
-            manifest = manifest // {
-              entries = map (e: e // { enabled = true; })
-                (builtins.filter (e: !(e.enabled or true) && (e.nix.buildUnshipped or false)) manifest.entries);
-            };
+          # Keep this lazy. A release must never fetch, evaluate or build a disabled source.
+          # Keep the suite outside nix/** so test edits cannot invalidate the shipped image cache.
+          maintenance = import ./tests/maintenance {
+            inherit pkgs postgresql;
+            entries = inventory.wrong;
+            packages = extensions // buildExtensions inventory.wrong;
           };
           upstreamTests = import ./nix/extension-upstream-tests.nix { inherit pkgs postgresql; inherit (pkgs) lib; };
           featuresOf = name: (pkgs.lib.findFirst (e: e.name == name) (throw "no manifest entry ${name}") manifest.entries).build.features;
@@ -172,8 +160,7 @@
           timescaledb-tests-debug = import ./nix/timescaledb-upstream-tests.nix { inherit pkgs postgresql; inherit (pkgs) lib; inherit (extensions) timescaledb; debug = true; };
         } // rec {
           inherit extensions;
-          unshipped = pkgs.linkFarm "aza-pg-unshipped-extensions"
-            (pkgs.lib.mapAttrsToList (name: path: { inherit name path; }) unshippedExtensions);
+          unshipped = maintenance;
           postgresql = server;
           # A script that streams the image tarball: scripts/nix/build-image.ts pipes it into `docker load`.
           image = import ./nix/image.nix {

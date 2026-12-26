@@ -228,7 +228,7 @@ pkgs.dockerTools.streamLayeredImage rec {
       Retries = 3;
     };
     Labels = {
-      # Same values as the release index annotations (scripts/docker/create-manifest.ts in publish.yml): `docker
+      # Same values as the release index annotations (scripts/release/publish-image.ts): `docker
       # inspect` reads these config labels, registries and `docker buildx imagetools inspect` the annotations.
       "org.opencontainers.image.vendor" = "fluxo-kt";
       "org.opencontainers.image.authors" = "Art Shendrik";

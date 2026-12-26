@@ -144,7 +144,7 @@ function printSuccess(certDir: string): void {
   console.log(`  - ${certDir}/server.crt  (certificate)`);
   console.log(`  - ${certDir}/ca.crt      (CA certificate, copy of server.crt)`);
   console.log("");
-  // No stack config carries SSL settings (the stack configs are generated), so TLS is switched on with ALTER SYSTEM,
+  // No stack config carries SSL settings, so TLS is switched on with ALTER SYSTEM,
   // which outranks the config files. Ownership: on a Linux host a bind mount keeps host uids, and PostgreSQL opens a
   // key only when it owns it (or root does) and others cannot read it; the container's postgres is uid 999.
   const dir = resolve(certDir);

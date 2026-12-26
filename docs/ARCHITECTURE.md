@@ -165,41 +165,6 @@ High-level overview of the aza-pg PostgreSQL deployment system.
 - Use case: Read replicas, HA setup
 - Services: 2 (postgres-replica, postgres_exporter)
 
-## Network Flow
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    Application Layer                        │
-└─────────────────────────────────────────────────────────────┘
-                       │                │
-                       │                │
-         Direct DB     │                │  Pooled
-         Connection    │                │  Connection
-                       ▼                ▼
-              ┌──────────────┐  ┌──────────────┐
-              │  PostgreSQL  │  │  PgBouncer   │
-              │    :5432     │◄─│    :6432     │
-              └──────────────┘  └──────────────┘
-                       │                │
-                       │                │
-                       └────────┬───────┘
-                                │
-                                ▼
-                    ┌────────────────────────┐
-                    │  postgres_exporter     │
-                    │      :9187/metrics     │
-                    └────────────────────────┘
-                                │
-                                ▼
-                    ┌────────────────────────┐
-                    │      Prometheus        │
-                    │   (scrapes metrics)    │
-                    └────────────────────────┘
-```
-
-**Default Binding:** 127.0.0.1 (localhost only)
-**Network Access:** In the stacks PostgreSQL listens on the stack's Docker networks; `POSTGRES_BIND_IP=0.0.0.0` publishes its host port on every interface (requires firewall). For a lone `docker run`, `POSTGRES_BIND_IP` is PostgreSQL's listen address.
-
 ## Configuration Hierarchy
 
 Highest wins:
@@ -250,87 +215,6 @@ Nothing is overridden silently: at start the entrypoint logs one `[AUTO-CONFIG] 
 └────────────────────────────────────────────────────────────┘
 ```
 
-## Extension Loading
-
-```
-Build Time                Runtime                  Usage
-─────────────────────────────────────────────────────────────
-pgvector                  CREATE EXTENSION         Vector
-(source build) ────────► vector; ──────────────► similarity
-                                                   search
-
-pg_cron                   CREATE EXTENSION         Job
-(source build) ────────► pg_cron; ─────────────► scheduling
-                          (default preload)
-
-pgAudit                   shared_preload_libraries Audit
-(source build) ────────► pgaudit; ─────────────► logging
-                          (default preload)
-
-pg_trgm (contrib)         CREATE EXTENSION         Fuzzy
-(built-in) ────────────► pg_trgm; ──────────────► text search
-
-pg_stat_monitor +         shared_preload_libraries Query
-pg_stat_statements  ───► monitor + statements; ─► monitoring
-                          (runtime preload)
-```
-
-**Load Order:** `shared_preload_libraries` → `01-extensions.sql` → Application CREATE EXTENSION
-
-## Memory Allocation
-
-```
-Deployment Environment
-       │
-       ├─ POSTGRES_MEMORY set? ─► Use override
-       │    Example: 1024 → shared_buffers=256MB
-       │
-       ├─ cgroup v2 memory limit SET
-       │  └─► Use limit value
-       │     Example: 4GB → shared_buffers=1024MB
-       │
-       └─► Read /proc/meminfo (host RAM)
-            Example: 64GB host → shared_buffers≈9830MB
-```
-
-The ratios, caps and workload limits are listed in [README.md "Auto-Config"](../README.md#auto-config); the `calculate_*` functions in `docker/postgres/docker-auto-config-entrypoint.sh` own them.
-
-## Monitoring Data Flow
-
-```
-PostgreSQL
-    │
-    │ SQL Queries
-    │
-    ▼
-postgres_exporter
-    │ (queries pg_stat_* views)
-    │ (reads custom queries YAML)
-    │
-    ▼
-Prometheus Metrics (:9187/metrics)
-    │
-    │ HTTP Scrape
-    │
-    ▼
-Prometheus Server
-    │
-    │ PromQL Queries
-    │
-    ▼
-Grafana Dashboards
-```
-
-**Custom Queries:**
-
-Defined in `docker/postgres/configs/postgres_exporter_queries.yaml`, among them:
-
-- Replication lag
-- Memory settings (auto-config verification)
-- Postmaster uptime
-- WAL directory size, temp files, `pg_stat_io`, `pg_stat_wal`
-- Connection usage
-
 ## Backup Strategy
 
 Choose the smallest setup that restores the data the workload needs within its loss, downtime and operating budgets. Keep existing copies until the replacement restores successfully. Add another destination only for a failure the current one cannot cover at an acceptable cost. Count storage, transfers, restore space and ongoing maintenance.
@@ -359,37 +243,6 @@ Primary PostgreSQL
 **Setup:** `examples/backup/compose.yml` adds pgBackRest's settings to a stack's postgres service, where pgBackRest runs (archive_command runs there, and it reaches PostgreSQL through the local socket); guide: [BACKUP-PGBACKREST.md](BACKUP-PGBACKREST.md)
 
 **Restore:** `pgbackrest restore` from the backup volume
-
-## Design Philosophy
-
-**One Image, Many Environments:**
-
-- Build once at compile time (extensions baked in)
-- Auto-configure at runtime (adapt to deployment environment)
-- No rebuild needed for different RAM/CPU allocations
-
-**Minimal Config Surface:**
-
-- Auto-config handles memory/CPU tuning
-- Shared base config for common settings
-- Stack-specific configs only for deployment differences
-- Env vars for secrets and deployment-specific values
-
-**Supply Chain Security:**
-
-- SHA pinning prevents tag mutation
-- SBOM tracks all dependencies
-- Provenance proves build authenticity
-- Multi-platform builds (amd64/arm64)
-
-**Operational Simplicity:**
-
-- Single docker compose command deploys stack
-- No init scripts to run manually
-- No manual memory tuning required
-- Monitoring included (not bolted on)
-
----
 
 ## Runtime dependencies
 

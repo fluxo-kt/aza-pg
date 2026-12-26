@@ -1,0 +1,217 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index dca8061..933b6c4 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -6200,9 +6200,9 @@ dependencies = [
+
+ [[package]]
+ name = "pgrx"
+-version = "0.19.2"
++version = "0.19.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "8d7e6f85d841cd9c01092ad3b9d60fc778bf54dc6174bbd24126250659af7d91"
++checksum = "3b17b5d5372256a255ff832b67de16666b7507d85fc1ce6834786497270fe427"
+ dependencies = [
+  "bitflags 2.13.1",
+  "bitvec",
+@@ -6221,9 +6221,9 @@ dependencies = [
+
+ [[package]]
+ name = "pgrx-bindgen"
+-version = "0.19.2"
++version = "0.19.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "81cd392ab2e05995ebecf15bd562d7eb666a1ced11b3e39ef910212d6b67f2a9"
++checksum = "f253fced2cb30579ae966d77760a29d841ccda33c66b20f683cd5c0d01082978"
+ dependencies = [
+  "bindgen",
+  "cc",
+@@ -6240,9 +6240,9 @@ dependencies = [
+
+ [[package]]
+ name = "pgrx-macros"
+-version = "0.19.2"
++version = "0.19.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "aefe3297831869ac1e3fc62045a0181cd9f3ba3e3ad3ed56b9d89ae899170581"
++checksum = "bd3b3c81d20ead22c8997e3dd0f59b62052b5f562f4b21a68322947dd98e01be"
+ dependencies = [
+  "pgrx-sql-entity-graph",
+  "proc-macro2",
+@@ -6252,9 +6252,9 @@ dependencies = [
+
+ [[package]]
+ name = "pgrx-pg-config"
+-version = "0.19.2"
++version = "0.19.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "41dd7c6196fcd41f76240f721b6373dc9c080489c87194e3ffb8f924a8fef4e0"
++checksum = "5e84b6d07f244c0a100e1d7254cb531f1b5f37bdd19e7d8c3a5eced73033d193"
+ dependencies = [
+  "cargo_toml",
+  "codepage",
+@@ -6272,9 +6272,9 @@ dependencies = [
+
+ [[package]]
+ name = "pgrx-pg-sys"
+-version = "0.19.2"
++version = "0.19.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "e8f2ee0cc6c14ebd3b91aa7d4576b45dc87945e905a53343ef50e2509e928c94"
++checksum = "bc8343bc965def552c1cd6c24265d6e5e0f2ea1200f63d9c501974b47a551d6a"
+ dependencies = [
+  "cee-scape",
+  "libc",
+@@ -6286,9 +6286,9 @@ dependencies = [
+
+ [[package]]
+ name = "pgrx-sql-entity-graph"
+-version = "0.19.2"
++version = "0.19.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "48447cd6f7e60929d14ca24d3507c357d16a531dff896f9be921b59c03022759"
++checksum = "b4e5840c518c57ca5cb279cd0ba803a58165cbfb4bd3f5c9c5e677951c4c08f7"
+ dependencies = [
+  "convert_case 0.11.0",
+  "eyre",
+@@ -6302,9 +6302,9 @@ dependencies = [
+
+ [[package]]
+ name = "pgrx-tests"
+-version = "0.19.2"
++version = "0.19.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "bf2bd839c188294cff06e8f0e4267f2d6e9fbdce634c05bffb970b55e6682f58"
++checksum = "0fc805dbff0fb472140726bd8f38210e466f63b532c25ba45745737409947b24"
+ dependencies = [
+  "clap-cargo",
+  "eyre",
+diff --git a/supabase-wrappers/Cargo.toml b/supabase-wrappers/Cargo.toml
+index f12b119..fb5c018 100644
+--- a/supabase-wrappers/Cargo.toml
++++ b/supabase-wrappers/Cargo.toml
+@@ -18,9 +18,10 @@ pg15 = ["pgrx/pg15"]
+ pg16 = ["pgrx/pg16"]
+ pg17 = ["pgrx/pg17"]
+ pg18 = ["pgrx/pg18"]
++pg19 = ["pgrx/pg19"]
+
+ [dependencies]
+-pgrx = { version = "=0.19.2", default-features = false }
++pgrx = { version = "=0.19.5", default-features = false }
+ thiserror = "1.0.63"
+ tokio = { version = "1.43", features = ["rt", "net"] }
+ uuid = { version = "1.10.0" }
+diff --git a/supabase-wrappers/src/interface.rs b/supabase-wrappers/src/interface.rs
+index 13f8ab0..5a681df 100644
+--- a/supabase-wrappers/src/interface.rs
++++ b/supabase-wrappers/src/interface.rs
+@@ -1241,7 +1241,8 @@ pub trait ForeignDataWrapper<E: Into<ErrorReport>> {
+                 feature = "pg15",
+                 feature = "pg16",
+                 feature = "pg17",
+-                feature = "pg18"
++                feature = "pg18",
++                feature = "pg19"
+             ))]
+             {
+                 use crate::upper;
+diff --git a/supabase-wrappers/src/lib.rs b/supabase-wrappers/src/lib.rs
+index 0fc483d..f15629b 100644
+--- a/supabase-wrappers/src/lib.rs
++++ b/supabase-wrappers/src/lib.rs
+@@ -327,7 +327,8 @@ mod sort;
+     feature = "pg15",
+     feature = "pg16",
+     feature = "pg17",
+-    feature = "pg18"
++    feature = "pg18",
++    feature = "pg19"
+ ))]
+ mod upper;
+
+diff --git a/supabase-wrappers/src/scan.rs b/supabase-wrappers/src/scan.rs
+index 2aacb24..08996ec 100644
+--- a/supabase-wrappers/src/scan.rs
++++ b/supabase-wrappers/src/scan.rs
+@@ -887,14 +887,14 @@ pub(super) extern "C-unwind" fn get_foreign_paths<
+             baserel,
+             ptr::null_mut(), // default pathtarget
+             (*baserel).rows,
+-            #[cfg(feature = "pg18")]
++            #[cfg(any(feature = "pg18", feature = "pg19"))]
+             0, // disabled_nodes
+             startup_cost,
+             total_cost,
+             ptr::null_mut(), // no pathkeys
+             ptr::null_mut(), // no outer rel either
+             ptr::null_mut(), // no extra plan
+-            #[cfg(any(feature = "pg17", feature = "pg18"))]
++            #[cfg(any(feature = "pg17", feature = "pg18", feature = "pg19"))]
+             ptr::null_mut(), // no restrict info
+             ptr::null_mut(), // no fdw_private data
+         );
+diff --git a/supabase-wrappers/src/sort.rs b/supabase-wrappers/src/sort.rs
+index 6d008dd..b5da968 100644
+--- a/supabase-wrappers/src/sort.rs
++++ b/supabase-wrappers/src/sort.rs
+@@ -16,9 +16,9 @@ pub(crate) unsafe fn create_sort(
+             let sort = Sort {
+                 field: CStr::from_ptr(attname).to_str().unwrap().to_owned(),
+                 field_no: attno as usize,
+-                #[cfg(feature = "pg18")]
++                #[cfg(any(feature = "pg18", feature = "pg19"))]
+                 reversed: (*pathkey).pk_cmptype == pg_sys::BTGreaterStrategyNumber,
+-                #[cfg(not(feature = "pg18"))]
++                #[cfg(not(any(feature = "pg18", feature = "pg19")))]
+                 reversed: (*pathkey).pk_strategy as u32 == pg_sys::BTGreaterStrategyNumber,
+                 nulls_first: (*pathkey).pk_nulls_first,
+                 ..Default::default()
+diff --git a/supabase-wrappers/src/upper.rs b/supabase-wrappers/src/upper.rs
+index 9467d66..51f9ec8 100644
+--- a/supabase-wrappers/src/upper.rs
++++ b/supabase-wrappers/src/upper.rs
+@@ -376,13 +376,13 @@ pub(super) extern "C-unwind" fn get_foreign_upper_paths<
+             output_rel,
+             (*output_rel).reltarget, // pathtarget
+             rows as f64,             // rows
+-            #[cfg(feature = "pg18")]
+-            0, // disabled_nodes (pg18 only)
++            #[cfg(any(feature = "pg18", feature = "pg19"))]
++            0, // disabled_nodes (pg18+)
+             startup_cost,            // startup_cost
+             total_cost,              // total_cost
+             ptr::null_mut(),         // pathkeys
+             ptr::null_mut(),         // fdw_outerpath
+-            #[cfg(any(feature = "pg17", feature = "pg18"))]
++            #[cfg(any(feature = "pg17", feature = "pg18", feature = "pg19"))]
+             ptr::null_mut(), // fdw_restrictinfo (pg17+ only)
+             ptr::null_mut(),         // fdw_private (path-level, not needed)
+         );
+diff --git a/wrappers/Cargo.toml b/wrappers/Cargo.toml
+index 1416362..930a188 100644
+--- a/wrappers/Cargo.toml
++++ b/wrappers/Cargo.toml
+@@ -17,6 +17,7 @@ pg15 = ["pgrx/pg15", "pgrx-tests/pg15", "supabase-wrappers/pg15"]
+ pg16 = ["pgrx/pg16", "pgrx-tests/pg16", "supabase-wrappers/pg16"]
+ pg17 = ["pgrx/pg17", "pgrx-tests/pg17", "supabase-wrappers/pg17"]
+ pg18 = ["pgrx/pg18", "pgrx-tests/pg18", "supabase-wrappers/pg18"]
++pg19 = ["pgrx/pg19", "pgrx-tests/pg19", "supabase-wrappers/pg19"]
+ pg_test = []
+
+ helloworld_fdw = []
+@@ -224,7 +225,7 @@ native_fdws = [
+ ]
+ all_fdws = ["native_fdws", "wasm_fdw"]
+ [dependencies]
+-pgrx = { version = "=0.19.2" }
++pgrx = { version = "=0.19.5" }
+ #supabase-wrappers = "0.1"
+ supabase-wrappers = { path = "../supabase-wrappers", default-features = false }
+
+@@ -373,4 +374,4 @@ arrow-json-compat = { package = "arrow-json", version = "58", optional = true }
+ arrow-schema-compat = { package = "arrow-schema", version = "58", optional = true }
+
+ [dev-dependencies]
+-pgrx-tests = "=0.19.2"
++pgrx-tests = "=0.19.5"

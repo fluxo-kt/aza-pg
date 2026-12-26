@@ -25,14 +25,3 @@ export function isExecutableNotFoundError(err: unknown): boolean {
     (err as { code?: unknown }).code === "ENOENT"
   );
 }
-
-/**
- * Formats error for logging with optional context
- * @param err - Unknown error value
- * @param context - Optional context string (e.g., operation name)
- * @returns Formatted error message
- */
-export function formatError(err: unknown, context?: string): string {
-  const message = getErrorMessage(err);
-  return context ? `${context}: ${message}` : message;
-}

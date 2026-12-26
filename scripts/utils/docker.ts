@@ -7,7 +7,7 @@
  */
 import { getErrorMessage } from "./errors";
 
-import { spawn } from "bun";
+import { $, spawn } from "bun";
 import { error, info, success } from "./logger";
 
 /**
@@ -99,6 +99,13 @@ export async function dockerCleanup(containerName: string): Promise<void> {
   } catch {
     // Ignore errors (container might not exist)
   }
+}
+
+/** The registry index's digest, whatever platform is pulled locally. */
+export function inspectDigest(ref: string) {
+  return $`docker buildx imagetools inspect ${ref} --format "{{.Manifest.Digest}}"`
+    .nothrow()
+    .quiet();
 }
 
 export async function hasLocalImage(image: string): Promise<boolean> {
@@ -348,18 +355,6 @@ export async function dockerRun(args: string[]): Promise<{ success: boolean; out
 }
 
 /**
- * Run docker command and stream output
- */
-export async function dockerRunLive(args: string[]): Promise<number> {
-  const proc = spawn(["docker", ...args], {
-    stdout: "inherit",
-    stderr: "inherit",
-  });
-
-  return await proc.exited;
-}
-
-/**
  * test-all sets this per suite to a token of [a-z0-9] only (it goes into a regex and into hostnames). Every name below
  * carries it between dashes, so sweepTestScope can find whatever a suite left behind — a suite killed at its
  * timeout never runs its own teardown. Child processes inherit it, so suites that run other suites are covered.
@@ -395,6 +390,9 @@ function scopedName(prefix: string): string {
  */
 export const TEST_SERVER_MEMORY = ["--memory", "1g", "--memory-swap", "1g"] as const;
 
+// Mixed suites share the memory limit but only single-use clusters can discard PGDATA at stop.
+export const TEST_PGDATA_TMPFS = ["--tmpfs", "/var/lib/postgresql"] as const;
+
 /**
  * `docker run` arguments for a test server that never restarts: TEST_SERVER_MEMORY, and PGDATA on tmpfs instead of
  * the anonymous volume the image's `VOLUME` would create. tmpfs vanishes with the container, so nothing can leak or
@@ -403,7 +401,7 @@ export const TEST_SERVER_MEMORY = ["--memory", "1g", "--memory-swap", "1g"] as c
  * Not for a container that is restarted or whose data outlives it (tmpfs is emptied on every start, so the server
  * re-runs initdb): use TEST_SERVER_MEMORY with a volume.
  */
-export const TEST_SERVER = [...TEST_SERVER_MEMORY, "--tmpfs", "/var/lib/postgresql"] as const;
+export const TEST_SERVER = [...TEST_SERVER_MEMORY, ...TEST_PGDATA_TMPFS] as const;
 
 /** Unique container name for test isolation; also the root for volume names derived from it. */
 export function generateUniqueContainerName(prefix: string = "aza-pg-test"): string {

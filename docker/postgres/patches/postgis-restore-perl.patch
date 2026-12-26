@@ -1,0 +1,7 @@
+--- a/utils/Makefile.in
++++ b/utils/Makefile.in
+@@ -91,3 +91,2 @@
+ postgis_restore.pl: postgis_restore.pl.in postgis_restore_data.hardcoded postgis_restore_data.generated Makefile
+-	cat $< \
+-		| sed '/^__END__/q' \
++	sed '1s|^#!/usr/bin/env perl|#!$(PERL)|; /^__END__/q' $< \

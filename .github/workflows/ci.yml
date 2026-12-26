@@ -61,7 +61,6 @@ permissions:
 jobs:
   # ==========================================================================
   # Job 1: Lint workflows (fail fast on invalid GitHub Actions expressions)
-  # Note: local action metadata is validated in validate:all via validate-local-actions.ts
   # ==========================================================================
   lint-workflows:
     name: Lint Workflows

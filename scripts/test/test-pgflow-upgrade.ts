@@ -591,6 +591,8 @@ try {
   const hashSql = await must([
     "run",
     "--rm",
+    "--name",
+    `${RUN_ID}-hash`,
     "--entrypoint",
     "cat",
     IMAGE,

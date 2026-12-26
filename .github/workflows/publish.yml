@@ -24,37 +24,21 @@ permissions:
   security-events: write
 
 env:
-  REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
-  IMAGE_AUTHORS: Art Shendrik # also the authors label in nix/image.nix
+  # The names scripts/release/publish-image.ts publishes under.
+  IMAGE: ghcr.io/fluxo-kt/aza-pg
+  TESTING_IMAGE: ghcr.io/fluxo-kt/aza-pg-testing
   RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
-  # Acknowledged-CVE advisories must be omitted from scanner output, else they re-emit as warn and
-  # cancel the non-TTY `bun install` in every job below. Workflow-level so all inline installs inherit
-  # it. No-op while .bun-osv.json is empty; enforced for every install site by validate-bun-osv.ts.
-  BUN_OSV_SHOW_IGNORED: "0"
 
 # Size builds on a cold rebuild and leave hosted tests the same headroom as CI.
 jobs:
   prep:
-    name: Prepare Build Metadata
+    name: Preflight
     runs-on: ubuntu-26.04
     timeout-minutes: 8
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_branch == 'release' &&
       github.event.workflow_run.event == 'push'
-    outputs:
-      pg_version_major: ${{ steps.pg-version.outputs.major }}
-      pg_version_full: ${{ steps.pg-version.outputs.full }}
-      timestamp: ${{ steps.timestamp.outputs.timestamp }}
-      version_tag: ${{ steps.tags.outputs.version_tag }}
-      image_tag: ${{ steps.tags.outputs.image_tag }}
-      catalog_total: ${{ steps.catalog.outputs.catalog_total }}
-      catalog_enabled: ${{ steps.catalog.outputs.catalog_enabled }}
-      catalog_disabled: ${{ steps.catalog.outputs.catalog_disabled }}
-      catalog_modules: ${{ steps.catalog.outputs.catalog_modules }}
-      catalog_tools: ${{ steps.catalog.outputs.catalog_enabled_tools }}
-      testing_image_name: ${{ steps.config.outputs.testing_image_name }}
 
     steps:
       - name: Checkout repository
@@ -62,70 +46,18 @@ jobs:
         with:
           ref: ${{ env.RELEASE_SHA }}
 
-      - name: Load workflow config
-        id: config
-        run: |
-          set -euo pipefail
-          testing_image_name=$(jq -er '.organization + "/" + .testingImageName' .github/workflow-config.json)
-          # Both sweeps delete package versions, so reject an alias of the publication destination before either can run.
-          shopt -s nocasematch
-          if [[ "$testing_image_name" == "$IMAGE_NAME" ]]; then
-            echo "::error::Testing image target $testing_image_name is the production package. Set testingImageName to the dedicated testing package."
-            exit 1
-          fi
-          echo "testing_image_name=$testing_image_name" >> "$GITHUB_OUTPUT"
-
       - name: Set up Bun and dependencies
         uses: ./.github/actions/setup-bun
+
+      - name: Check the release can be published
+        run: bun scripts/release/publish-image.ts check
 
       # Cancellation can skip the final sweep. Preflight runs before any candidate in this run exists.
       - name: Sweep leftover testing images
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          bun scripts/release/cleanup-testing-images.ts \
-            --repository "${{ steps.config.outputs.testing_image_name }}" \
-            --older-than 0 \
-            --continue-on-error
-
-      - name: Derive catalog statistics
-        id: catalog
-        run: bun scripts/derive-catalog-stats.ts --format=github-output
-
-      - name: Read the PostgreSQL version
-        id: pg-version
-        run: bun scripts/release/pg-version.ts
-
-      - name: Generate build timestamp
-        id: timestamp
-        run: |
-          set -euo pipefail
-          # OCI "created" is the real build time; the tag's timestamp comes from the release commit's
-          # CHANGELOG heading (Generate version tags).
-          BUILD_TS_RFC3339=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
-          echo "timestamp=${BUILD_TS_RFC3339}" >> "$GITHUB_OUTPUT"
-          echo "Build timestamp (RFC 3339): ${BUILD_TS_RFC3339}"
-
-      - name: Generate version tags
-        id: tags
-        run: |
-          set -euo pipefail
-          bun scripts/release/generate-version-tags.ts \
-            --pg-version="${{ steps.pg-version.outputs.full }}" \
-            --release-sha="${{ env.RELEASE_SHA }}" \
-            --github-output
-
-      - name: Document existing tags (for rollback reference)
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          bun scripts/release/document-tag-overwrites.ts \
-            --registry="${{ env.REGISTRY }}" \
-            --repository="${{ env.IMAGE_NAME }}" \
-            --tags="${{ steps.pg-version.outputs.full }}-single-node,${{ steps.pg-version.outputs.major }}-single-node,${{ steps.pg-version.outputs.full }},${{ steps.pg-version.outputs.major }}" \
-            --github-summary
+        run: bun scripts/release/cleanup-testing-images.ts
 
   build:
     name: Build (${{ matrix.platform }})
@@ -172,8 +104,7 @@ jobs:
         id: build
         run: |
           set -euo pipefail
-          ref="${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}:build-${{ matrix.artifact }}-${{ github.run_id }}"
-          digest=$(bun scripts/nix/build-image.ts --push "$ref")
+          digest=$(bun scripts/nix/build-image.ts --push "$TESTING_IMAGE:build-${{ matrix.artifact }}-$GITHUB_RUN_ID")
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
       # Supply chain: an SBOM of the exact runtime closure (sbomnix reads the Nix store, so every component and
@@ -189,7 +120,7 @@ jobs:
       - name: Attest SBOM
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
         with:
-          subject-name: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}
+          subject-name: ${{ env.TESTING_IMAGE }}
           subject-digest: ${{ steps.build.outputs.digest }}
           sbom-path: ${{ runner.temp }}/sbom.spdx.json
           push-to-registry: true
@@ -214,7 +145,7 @@ jobs:
   merge:
     name: Create Multi-Platform Manifest
     runs-on: ubuntu-26.04
-    needs: [prep, build]
+    needs: build
     timeout-minutes: 4
     outputs:
       image_digest: ${{ steps.merge.outputs.digest }}
@@ -235,98 +166,17 @@ jobs:
           path: ${{ runner.temp }}/digests
           merge-multiple: true
 
-      - name: Set up Docker Buildx
-        uses: ./.github/actions/setup-buildx
-
       - name: Log in to GitHub Container Registry
         uses: ./.github/actions/ghcr-login
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Create manifest list and push (testing tag)
+      - name: Create the multi-platform index
         id: merge
         run: |
-          set -euo pipefail  # Exit on error, undefined vars, pipe failures
-
-          echo "=== Pre-merge Validation ==="
-
-          # Verify we have exactly 2 digest files (amd64 + arm64)
-          DIGEST_COUNT=$(find "${{ runner.temp }}/digests" -mindepth 1 -maxdepth 1 | wc -l)
-          echo "Digest files found: ${DIGEST_COUNT}"
-          ls -1 "${{ runner.temp }}/digests"
-
-          if [ "${DIGEST_COUNT}" -ne 2 ]; then
-            echo "❌ ERROR: Expected 2 digest files (amd64 + arm64), found ${DIGEST_COUNT}"
-            exit 1
-          fi
-          echo "✅ Confirmed 2 platform digests present"
-
-          echo ""
-          echo "=== Creating Multi-Arch Manifest ==="
-
-          # Build source digest list (from digests directory)
-          cd ${{ runner.temp }}/digests
-          SOURCES=$(printf '${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}@sha256:%s,' * | sed 's/,$//')
-          cd -  # Return to repository root (needed for script execution)
-
-          # Create manifest using TypeScript script (now runs from repo root)
-          bun scripts/docker/create-manifest.ts \
-            --tag "${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}:testing-${{ env.RELEASE_SHA }}" \
-            --sources "$SOURCES" \
-            --title "aza-pg Single-Node PostgreSQL" \
-            --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_modules }} extensions and ${{ needs.prep.outputs.catalog_tools }} tools (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
-            --created "${{ needs.prep.outputs.timestamp }}" \
-            --documentation "${{ github.server_url }}/${{ github.repository }}/blob/main/README.md" \
-            --licenses "LicenseRef-MITNC-1.1" \
-            --url "${{ github.server_url }}/${{ github.repository }}" \
-            --authors "${{ env.IMAGE_AUTHORS }}" \
-            --version "${{ needs.prep.outputs.image_tag }}" \
-            --pg-version "${{ needs.prep.outputs.pg_version_full }}" \
-            --catalog-enabled "${{ needs.prep.outputs.catalog_enabled }}" \
-            --catalog-total "${{ needs.prep.outputs.catalog_total }}" \
-            --revision "${{ env.RELEASE_SHA }}" \
-            --source-url "${{ github.server_url }}/${{ github.repository }}" \
-            --github-output
-
-      - name: Verify manifest annotations and platforms
-        run: |
           set -euo pipefail
-          bun scripts/docker/validate-manifest.ts \
-            --manifest "${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}:testing-${{ env.RELEASE_SHA }}" \
-            --platforms "linux/amd64,linux/arm64" \
-            --exact-platforms \
-            --require-annotations \
-            --title "aza-pg Single-Node PostgreSQL" \
-            --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_modules }} extensions and ${{ needs.prep.outputs.catalog_tools }} tools (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
-            --created "${{ needs.prep.outputs.timestamp }}" \
-            --documentation "${{ github.server_url }}/${{ github.repository }}/blob/main/README.md" \
-            --licenses "LicenseRef-MITNC-1.1" \
-            --url "${{ github.server_url }}/${{ github.repository }}" \
-            --authors "${{ env.IMAGE_AUTHORS }}" \
-            --version "${{ needs.prep.outputs.image_tag }}" \
-            --pg-version "${{ needs.prep.outputs.pg_version_full }}" \
-            --catalog-enabled "${{ needs.prep.outputs.catalog_enabled }}" \
-            --catalog-total "${{ needs.prep.outputs.catalog_total }}" \
-            --revision "${{ env.RELEASE_SHA }}" \
-            --source-url "${{ github.server_url }}/${{ github.repository }}" \
-            --verify-source \
-            --expected-digest "${{ steps.merge.outputs.digest }}"
-
-      - name: Verify PostgreSQL version
-        env:
-          # Read the same artifact that is tested and promoted.
-          POSTGRES_IMAGE: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}@${{ steps.merge.outputs.digest }}
-          EXPECTED_PG_VERSION: ${{ needs.prep.outputs.pg_version_full }}
-        run: |
-          set -euo pipefail
-          bun scripts/docker/pull-with-retry.ts --image "$POSTGRES_IMAGE"
-          actual=$(docker run --rm "$POSTGRES_IMAGE" psql --version)
-          expected="psql (PostgreSQL) $EXPECTED_PG_VERSION"
-          if [[ "$actual" != "$expected" && "$actual" != "$expected "* ]]; then
-            echo "::error::Expected '$expected' from $POSTGRES_IMAGE, got '$actual'"
-            exit 1
-          fi
-          echo "Verified $actual from $POSTGRES_IMAGE"
+          digest=$(bun scripts/release/publish-image.ts merge "$RUNNER_TEMP/digests")
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
   # ==========================================================================
   # TEST GATE - every routine suite group of scripts/test-all.ts runs against the multi-arch testing image (amd64; extensions and features also on arm64)
@@ -335,8 +185,7 @@ jobs:
   test:
     name: Test ${{ matrix.group }}${{ matrix.runner && ' (arm64)' || '' }}
     runs-on: ${{ matrix.runner || 'ubuntu-26.04' }}
-    needs: [prep, merge]
-    if: needs.merge.result == 'success'
+    needs: merge
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
@@ -370,56 +219,19 @@ jobs:
         uses: ./.github/actions/test-job-setup
         with:
           ghcr-token: ${{ secrets.GITHUB_TOKEN }}
-          image-name: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}:testing-${{ env.RELEASE_SHA }}
-          registry-image: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}@${{ needs.merge.outputs.image_digest }}
+          image-name: ${{ env.TESTING_IMAGE }}:testing-${{ env.RELEASE_SHA }}
+          registry-image: ${{ env.TESTING_IMAGE }}@${{ needs.merge.outputs.image_digest }}
 
       - name: Run ${{ matrix.group }} suites
         env:
           TEST_JOB_TIMEOUT_MINUTES: ${{ matrix.timeout }}
-          TEST_IMAGE: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}:testing-${{ env.RELEASE_SHA }}
-        run: bun scripts/test-all.ts --group "${{ matrix.group }}" --image "$TEST_IMAGE"
-
-  test-complete:
-    name: All Tests Complete
-    runs-on: ubuntu-26.04
-    needs: [prep, merge, test]
-    timeout-minutes: 1
-    # Run when prep actually ran (skipped = CI was cancelled/not from release = nothing to check).
-    # Still uses always() semantics to catch test failures even when upstream jobs fail.
-    if: always() && needs.prep.result != 'skipped'
-
-    steps:
-      - name: Check all test results
-        env:
-          PREP: ${{ needs.prep.result }}
-          MERGE: ${{ needs.merge.result }}
-          TEST: ${{ needs.test.result }}
-        run: |
-          set -euo pipefail
-          {
-            echo "# Production Test Gate :rocket:"
-            echo ""
-            echo "| Stage | Result |"
-            echo "|-------|--------|"
-            echo "| Prepare Build Metadata | \`$PREP\` |"
-            echo "| Create Multi-Platform Manifest | \`$MERGE\` |"
-            echo "| Test (all groups) | \`$TEST\` |"
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$PREP" != "success" ] || [ "$MERGE" != "success" ]; then
-            echo "::error::Build pipeline did not complete: prep=$PREP, merge=$MERGE. No tests ran — release blocked."
-            exit 1
-          fi
-          if [ "$TEST" != "success" ]; then
-            echo "::error::Test groups ended with $TEST — production release blocked"
-            exit 1
-          fi
-          echo "✅ All test groups passed - image ready for production"
+        run: bun scripts/test-all.ts --group "${{ matrix.group }}" --image "$TESTING_IMAGE:testing-$RELEASE_SHA"
 
   scan:
     name: Security Scanning (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     # Tests and scanners read the same immutable index. Promotion waits for both verdicts.
-    needs: [prep, merge]
+    needs: merge
     timeout-minutes: 8
     strategy:
       fail-fast: false
@@ -430,8 +242,8 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     env:
-      # Registry-relative: a job's env cannot read the env context; steps prefix the workflow's $REGISTRY.
-      SCAN_REF: "${{ needs.prep.outputs.testing_image_name }}@${{ needs.merge.outputs.image_digest }}"
+      # A job's env cannot read the env context; steps prefix $TESTING_IMAGE.
+      SCAN_DIGEST: ${{ needs.merge.outputs.image_digest }}
       SCAN_ARCH: ${{ matrix.arch }}
 
     steps:
@@ -476,16 +288,16 @@ jobs:
       - name: Pull image for scanning
         run: |
           set -euo pipefail
-          docker pull --platform "linux/$SCAN_ARCH" "$REGISTRY/$SCAN_REF"
-          actual=$(docker image inspect --format '{{.Architecture}}' "$REGISTRY/$SCAN_REF")
+          docker pull --platform "linux/$SCAN_ARCH" "$TESTING_IMAGE@$SCAN_DIGEST"
+          actual=$(docker image inspect --format '{{.Architecture}}' "$TESTING_IMAGE@$SCAN_DIGEST")
           if [ "$actual" != "$SCAN_ARCH" ]; then
-            echo "::error::Requested linux/$SCAN_ARCH but pulled architecture '$actual' for $SCAN_REF"
+            echo "::error::Requested linux/$SCAN_ARCH but pulled architecture '$actual' for $SCAN_DIGEST"
             exit 1
           fi
           # Dockle rejects the index digest when it opens the platform image from Docker.
-          # Tag the image Docker already verified against SCAN_REF so Dockle can scan it locally.
+          # Tag the image Docker already verified against SCAN_DIGEST so Dockle can scan it locally.
           if [ "$SCAN_ARCH" = amd64 ]; then
-            docker tag "$REGISTRY/$SCAN_REF" aza-pg-dockle:scan
+            docker tag "$TESTING_IMAGE@$SCAN_DIGEST" aza-pg-dockle:scan
           fi
 
       - name: Cache Trivy vulnerability database
@@ -507,7 +319,7 @@ jobs:
           accept-filenames: /docker-entrypoint-initdb.d
 
       - name: Security scan (blocking on failures)
-        run: bun scripts/security/trivy.ts "$REGISTRY/$SCAN_REF" --publish-sarif trivy-results.sarif
+        run: bun scripts/security/trivy.ts "$TESTING_IMAGE@$SCAN_DIGEST" --publish-sarif trivy-results.sarif
 
       - name: Upload Trivy results to GitHub Security tab
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
@@ -517,49 +329,15 @@ jobs:
           sarif_file: "trivy-results.sarif"
           category: trivy-${{ matrix.arch }}
 
-      - name: Capture security scan diagnostics on failure
-        if: failure()
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          diagnostics="$RUNNER_TEMP/scan-diagnostics"
-          mkdir -p "$diagnostics"
-
-          # Keep the JSON machine-readable and render the same findings without scanning again.
-          report="$diagnostics/trivy-results.json"
-          if bun scripts/security/trivy.ts "$REGISTRY/$SCAN_REF" --format json > "$report"; then
-            bun scripts/nix/nix.ts shell .#trivy --command trivy convert --format table --scanners vuln,secret /dev/stdin \
-              < "$report" > "$diagnostics/trivy-full.txt" || rm -f "$diagnostics/trivy-full.txt"
-          else
-            rm -f "$report"
-          fi
-          docker buildx imagetools inspect "$REGISTRY/$SCAN_REF" > "$diagnostics/image-metadata.txt" 2>&1 || true
-
-          # Copy SARIF file if it exists
-          if [ -f "trivy-results.sarif" ]; then
-            cp trivy-results.sarif "$diagnostics/"
-          fi
-
-      - name: Upload security scan failure diagnostics
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: scan-failure-diagnostics-${{ matrix.arch }}-${{ env.RELEASE_SHA }}
-          overwrite: true
-          path: ${{ runner.temp }}/scan-diagnostics/*
-          if-no-files-found: warn
-          retention-days: 7
-
   release:
     name: Sign and Release
     runs-on: ubuntu-26.04
-    needs: [prep, merge, scan, test-complete]
-    timeout-minutes: 20
-    outputs:
-      compressed_size: ${{ steps.promote.outputs.compressed_size }}
-      uncompressed_size: ${{ steps.promote.outputs.uncompressed_size }}
-      uncompressed_bytes: ${{ steps.promote.outputs.uncompressed_bytes }}
-      layer_count: ${{ steps.promote.outputs.layer_count }}
+    # Every test group and both scans must succeed: a failed or skipped need skips this job.
+    needs: [merge, test, scan]
+    timeout-minutes: 25
+    env:
+      DIGEST: ${{ needs.merge.outputs.image_digest }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
     steps:
       - name: Checkout repository
@@ -569,9 +347,6 @@ jobs:
 
       - name: Set up Bun and dependencies
         uses: ./.github/actions/setup-bun
-
-      - name: Set up Docker Buildx
-        uses: ./.github/actions/setup-buildx
 
       - name: Log in to GitHub Container Registry
         uses: ./.github/actions/ghcr-login
@@ -583,541 +358,38 @@ jobs:
         with:
           cosign-release: "v3.0.4"
 
-      - name: Sign container image with Cosign (keyless OIDC)
-        env:
-          DIGEST: ${{ needs.merge.outputs.image_digest }}
-        run: |
-          set -euo pipefail  # Exit on any error
-          # Sign by digest using testing repository reference (immutable reference)
-          echo "Signing image by digest: ${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}@${DIGEST}"
-          cosign sign --yes "${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}@${DIGEST}"
-
-          echo "✅ Image signed successfully with keyless OIDC"
-          echo "📝 Signature uploaded to Rekor transparency log"
-
-      - name: Promote testing image to production tags
-        id: promote
-        run: |
-          set -euo pipefail
-          bun scripts/release/promote-image.ts \
-            --source "${{ env.REGISTRY }}/${{ needs.prep.outputs.testing_image_name }}@${{ needs.merge.outputs.image_digest }}" \
-            --target-repo "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}" \
-            --tags "${{ needs.prep.outputs.image_tag }},${{ needs.prep.outputs.pg_version_full }}-single-node,${{ needs.prep.outputs.pg_version_major }}-single-node,${{ needs.prep.outputs.pg_version_full }},${{ needs.prep.outputs.pg_version_major }}" \
-            --title "aza-pg Single-Node PostgreSQL" \
-            --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_modules }} extensions and ${{ needs.prep.outputs.catalog_tools }} tools (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
-            --created "${{ needs.prep.outputs.timestamp }}" \
-            --documentation "${{ github.server_url }}/${{ github.repository }}/blob/main/README.md" \
-            --licenses "LicenseRef-MITNC-1.1" \
-            --url "${{ github.server_url }}/${{ github.repository }}" \
-            --authors "${{ env.IMAGE_AUTHORS }}" \
-            --version "${{ needs.prep.outputs.image_tag }}" \
-            --pg-version "${{ needs.prep.outputs.pg_version_full }}" \
-            --catalog-enabled "${{ needs.prep.outputs.catalog_enabled }}" \
-            --catalog-total "${{ needs.prep.outputs.catalog_total }}" \
-            --revision "${{ env.RELEASE_SHA }}" \
-            --source-url "${{ github.server_url }}/${{ github.repository }}"
-
-      - name: Verify production manifests
-        run: |
-          set -euo pipefail
-          for tag in "${{ needs.prep.outputs.image_tag }}" \
-                     "${{ needs.prep.outputs.pg_version_full }}-single-node" \
-                     "${{ needs.prep.outputs.pg_version_major }}-single-node" \
-                     "${{ needs.prep.outputs.pg_version_full }}" \
-                     "${{ needs.prep.outputs.pg_version_major }}"; do
-            bun scripts/docker/validate-manifest.ts \
-              --manifest "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${tag}" \
-              --expected-digest "${{ needs.merge.outputs.image_digest }}" \
-              --platforms "linux/amd64,linux/arm64" \
-              --exact-platforms \
-              --require-annotations \
-              --title "aza-pg Single-Node PostgreSQL" \
-              --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_modules }} extensions and ${{ needs.prep.outputs.catalog_tools }} tools (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
-              --created "${{ needs.prep.outputs.timestamp }}" \
-              --documentation "${{ github.server_url }}/${{ github.repository }}/blob/main/README.md" \
-              --licenses "LicenseRef-MITNC-1.1" \
-              --url "${{ github.server_url }}/${{ github.repository }}" \
-              --authors "${{ env.IMAGE_AUTHORS }}" \
-              --version "${{ needs.prep.outputs.image_tag }}" \
-              --pg-version "${{ needs.prep.outputs.pg_version_full }}" \
-              --catalog-enabled "${{ needs.prep.outputs.catalog_enabled }}" \
-              --catalog-total "${{ needs.prep.outputs.catalog_total }}" \
-              --revision "${{ env.RELEASE_SHA }}" \
-              --source-url "${{ github.server_url }}/${{ github.repository }}"
-          done
-
-      - name: Sign all convenience tags
-        run: |
-          set -euo pipefail
-          bun scripts/release/sign-tags.ts \
-            --repository "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}" \
-            --tags "${{ needs.prep.outputs.image_tag }},${{ needs.prep.outputs.pg_version_full }}-single-node,${{ needs.prep.outputs.pg_version_major }}-single-node,${{ needs.prep.outputs.pg_version_full }},${{ needs.prep.outputs.pg_version_major }}" \
-            --yes
-
-      - name: Verify Cosign signatures
-        run: |
-          set -euo pipefail
-          echo "🔍 Verifying signatures for all published tags..."
-
-          # Verify primary digest signature
-          echo "Verifying digest signature: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ needs.merge.outputs.image_digest }}"
-          cosign verify \
-            --certificate-identity-regexp="^https://github.com/${{ github.repository }}/" \
-            --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
-            "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ needs.merge.outputs.image_digest }}"
-
-          # Verify each tag signature
-          for tag in "${{ needs.prep.outputs.image_tag }}" \
-                     "${{ needs.prep.outputs.pg_version_full }}-single-node" \
-                     "${{ needs.prep.outputs.pg_version_major }}-single-node" \
-                     "${{ needs.prep.outputs.pg_version_full }}" \
-                     "${{ needs.prep.outputs.pg_version_major }}"; do
-            echo "Verifying tag signature: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${tag}"
-            cosign verify \
-              --certificate-identity-regexp="^https://github.com/${{ github.repository }}/" \
-              --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
-              "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${tag}"
-          done
-
-          echo "✅ All signatures verified successfully"
-
-      - name: Verify public SBOM
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          bun scripts/release/verify-sbom.ts \
-            --image "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ needs.merge.outputs.image_digest }}"
+      - name: Promote the tested image to the production tags and sign it
+        run: bun scripts/release/publish-image.ts promote "$DIGEST"
 
       - name: Attest container image provenance
-        id: attest
-        if: success()
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          # Fully-qualified production image name (no tags per README requirement)
-          subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          # Multi-platform manifest digest (immutable reference)
-          subject-digest: ${{ needs.merge.outputs.image_digest }}
-          # Push attestation to OCI registry (enables cosign verification)
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ env.DIGEST }}
           push-to-registry: true
-          # Display attestation summary in workflow run (default: true, explicit for clarity)
-          show-summary: true
 
-      - name: Verify public attestation
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # Logged out, so it reads what any operator can. The release is announced only after this passes.
+      - name: Verify the public image
         run: |
           set -euo pipefail
-          gh attestation verify \
-            "oci://${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ needs.merge.outputs.image_digest }}" \
-            --repo "${{ github.repository }}" \
-            --signer-workflow "${{ github.repository }}/.github/workflows/publish.yml"
+          docker logout ghcr.io
+          bun scripts/release/publish-image.ts verify "$DIGEST"
 
-      - name: Generate release summary
-        run: |
-          cat >> "$GITHUB_STEP_SUMMARY" << 'EOF'
-          # PostgreSQL Single-Node Image Published :rocket:
-
-          ## Image Details
-
-          **Registry:** `${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}`
-          **Digest:** `${{ needs.merge.outputs.image_digest }}`
-          **PostgreSQL Version:** ${{ needs.prep.outputs.pg_version_full }} (verified from image)
-          **Build Timestamp:** ${{ needs.prep.outputs.timestamp }}
-          **Build Type:** single-node
-          **Build Method:** Native ARM64 runners (parallel builds, no QEMU)
-
-          ## Tags Published
-
-          - `${{ needs.prep.outputs.image_tag }}` (primary)
-          - `${{ needs.prep.outputs.pg_version_full }}-single-node`
-          - `${{ needs.prep.outputs.pg_version_major }}-single-node`
-          - `${{ needs.prep.outputs.pg_version_full }}`
-          - `${{ needs.prep.outputs.pg_version_major }}`
-
-          ## Pull Commands
-
-          ```bash
-          # Full versioned tag (recommended for production)
-          docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.prep.outputs.image_tag }}
-
-          # By digest (immutable)
-          docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ needs.merge.outputs.image_digest }}
-
-          # Convenience tags (may change)
-          docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.prep.outputs.pg_version_full }}-single-node
-          docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.prep.outputs.pg_version_major }}-single-node
-          docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.prep.outputs.pg_version_full }}
-          docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.prep.outputs.pg_version_major }}
-          ```
-
-          ## Extensions
-
-          - **Total catalog entries:** ${{ needs.prep.outputs.catalog_total }}
-          - **Enabled extensions and modules:** ${{ needs.prep.outputs.catalog_modules }}
-          - **Enabled tools:** ${{ needs.prep.outputs.catalog_tools }}
-          - **Disabled catalog entries:** ${{ needs.prep.outputs.catalog_disabled }}
-          - **Preload and auto-create details:** See generated release notes and docs for the manifest-derived lists.
-
-          ## Platforms
-
-          - linux/amd64 (native build on ubuntu-26.04)
-          - linux/arm64 (native build on ubuntu-24.04-arm)
-
-          ## Verification
-
-          ```bash
-          # Verify PostgreSQL version
-          docker run --rm ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.prep.outputs.image_tag }} psql --version
-
-          # Test basic functionality
-          docker run -d --name pg-test \
-            -e POSTGRES_PASSWORD=test \
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.prep.outputs.image_tag }}
-
-          # Wait for startup
-          sleep 10
-
-          # Check extensions
-          docker exec pg-test psql -U postgres -c "SELECT extname FROM pg_available_extensions ORDER BY extname;"
-
-          # Cleanup
-          docker rm -f -v pg-test
-          ```
-
-          ## Deployment
-
-          Update your compose file or Kubernetes manifests:
-
-          ```yaml
-          # Docker Compose
-          services:
-            postgres:
-              image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.prep.outputs.image_tag }}
-              # ... other config
-          ```
-
-          ```yaml
-          # Kubernetes
-          spec:
-            containers:
-            - name: postgres
-              image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.prep.outputs.image_tag }}
-              # ... other config
-          ```
-
-          ## Signature Verification
-
-          This image is signed with Cosign using keyless OIDC. Verify the signature before deploying:
-
-          ```bash
-          # Install Cosign (if not already installed)
-          # macOS: brew install cosign
-          # Linux: https://docs.sigstore.dev/cosign/installation/
-          # Windows: https://docs.sigstore.dev/cosign/installation/
-
-          # Verify signature (keyless OIDC)
-          cosign verify \
-            --certificate-identity-regexp="^https://github.com/${{ github.repository }}/" \
-            --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.prep.outputs.image_tag }}
-
-          # Verify specific tag
-          cosign verify \
-            --certificate-identity-regexp="^https://github.com/${{ github.repository }}/" \
-            --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.prep.outputs.pg_version_major }}-single-node
-
-          # Verify by digest (immutable reference)
-          cosign verify \
-            --certificate-identity-regexp="^https://github.com/${{ github.repository }}/" \
-            --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ needs.merge.outputs.image_digest }}
-          ```
-
-          **Expected output:** Certificate subject matches the GitHub Actions workflow identity.
-
-          Use cosign 3; cosign 2 needs `--new-bundle-format`, or it reports "no signatures found". `cosign verify` also checks that each signature is recorded in the Rekor transparency log.
-
-          ## Supply Chain Verification
-
-          ### Build Provenance Attestation
-
-          This image has a signed SLSA build provenance attestation. Verify it using GitHub CLI (recommended) or Cosign:
-
-          ```bash
-          # Verify with GitHub CLI (recommended)
-          gh attestation verify oci://${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ needs.merge.outputs.image_digest }} \
-            --repo "${{ github.repository }}" \
-            --signer-workflow "${{ github.repository }}/.github/workflows/publish.yml"
-
-          # Verify with Cosign
-          cosign verify-attestation \
-            --type slsaprovenance1 \
-            --certificate-identity-regexp="^https://github.com/${{ github.repository }}/" \
-            --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ needs.merge.outputs.image_digest }}
-          ```
-
-          **Attestation Details:**
-          - **Attestation URL:** ${{ steps.attest.outputs.attestation-url }}
-          - **Format:** SLSA Build Provenance v1.0
-          - **Storage:** OCI registry + GitHub attestations API
-
-          ### SBOM
-
-          Verify the signed SPDX SBOM for each platform’s Nix closure.
-
-          ```bash
-          bun scripts/release/verify-sbom.ts \
-            --image ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ needs.merge.outputs.image_digest }}
-          ```
-
-          ### Download Attestation Bundle
-
-          Download the complete SLSA provenance attestation bundle for offline analysis:
-
-          ```bash
-          # Download as JSON
-          gh attestation download oci://${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ needs.merge.outputs.image_digest }}
-          ```
-          EOF
-
-      - name: Publish release notes
+      - name: Create the GitHub release
         run: |
           set -euo pipefail
-          echo "Published single-node PostgreSQL image to ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}"
-          echo "Primary tag: ${{ needs.prep.outputs.image_tag }}"
-          echo "Digest: ${{ needs.merge.outputs.image_digest }}"
-          echo "Platforms: linux/amd64, linux/arm64 (native builds)"
-
-  create-release:
-    name: Create GitHub Release
-    runs-on: ubuntu-26.04
-    needs: [prep, merge, release]
-    if: success()
-    timeout-minutes: 2
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ env.RELEASE_SHA }}
-
-      - name: Set up Bun and dependencies
-        uses: ./.github/actions/setup-bun
-
-      - name: Get GHCR package version ID
-        id: package_version
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          # Query GitHub Packages API to get numeric version ID for GHCR package link
-          VERSION_ID=$(bun scripts/release/get-package-version-id.ts \
-            --repository "${{ github.repository }}" \
-            --tag "${{ needs.prep.outputs.image_tag }}" | tail -n 1)
-
-          echo "package_version_id=${VERSION_ID}" >> "$GITHUB_OUTPUT"
-          echo "✅ Found package version ID: ${VERSION_ID}"
-
-      - name: Use metrics from promotion
-        id: metrics
-        run: |
-          set -euo pipefail
-          # Metrics were extracted during promotion in release job
-          {
-            echo "compressed_size=${{ needs.release.outputs.compressed_size }}"
-            echo "uncompressed_size=${{ needs.release.outputs.uncompressed_size }}"
-            echo "layer_count=${{ needs.release.outputs.layer_count }}"
-          } >> "$GITHUB_OUTPUT"
-
-          echo "✅ Using metrics from release job:"
-          echo "   Compressed: ${{ needs.release.outputs.compressed_size }}"
-          echo "   Uncompressed: ${{ needs.release.outputs.uncompressed_size }}"
-          echo "   Layers: ${{ needs.release.outputs.layer_count }}"
-
-      - name: Generate release notes
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          bun scripts/generate-release-notes.ts \
-            --pg-version="${{ needs.prep.outputs.pg_version_full }}" \
-            --tag="${{ needs.prep.outputs.image_tag }}" \
-            --digest="${{ needs.merge.outputs.image_digest }}" \
-            --catalog-enabled="${{ needs.prep.outputs.catalog_enabled }}" \
-            --package-version-id="${{ steps.package_version.outputs.package_version_id }}" \
-            --compressed-size="${{ steps.metrics.outputs.compressed_size }}" \
-            --uncompressed-size="${{ steps.metrics.outputs.uncompressed_size }}" \
-            --uncompressed-bytes="${{ needs.release.outputs.uncompressed_bytes }}" \
-            --layer-count="${{ steps.metrics.outputs.layer_count }}" \
-            --output=release-notes.md
-
-          echo "✅ Release notes generated"
-          echo ""
-          echo "Preview (first 20 lines):"
-          head -n 20 release-notes.md
-
-      - name: Create GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          # Create release with generated notes
-          gh release create "v${{ needs.prep.outputs.version_tag }}" \
-            --title "aza-pg ${{ needs.prep.outputs.version_tag }}" \
-            --notes-file release-notes.md \
-            --latest \
-            --verify-tag || {
-              echo "⚠️ Tag v${{ needs.prep.outputs.version_tag }} does not exist yet"
-              echo "Creating lightweight tag for release..."
-
-              RELEASE_TAG="v${{ needs.prep.outputs.version_tag }}"
-              EXPECTED_COMMIT="${{ env.RELEASE_SHA }}"
-
-              # Verify we're on the expected commit before creating tag
-              ACTUAL_COMMIT=$(git rev-parse HEAD)
-              if [ "$EXPECTED_COMMIT" != "$ACTUAL_COMMIT" ]; then
-                echo "❌ Commit mismatch: expected $EXPECTED_COMMIT, got $ACTUAL_COMMIT"
-                exit 1
-              fi
-
-              # Create and push tag atomically
-              git tag "$RELEASE_TAG" "$EXPECTED_COMMIT"
-              if ! git push origin "$RELEASE_TAG"; then
-                echo "❌ Failed to push tag $RELEASE_TAG"
-                exit 1
-              fi
-
-              # Verify push succeeded with correct commit
-              git fetch origin "$RELEASE_TAG"
-              PUSHED_COMMIT=$(git rev-parse "$RELEASE_TAG")
-              if [ "$EXPECTED_COMMIT" != "$PUSHED_COMMIT" ]; then
-                echo "❌ Tag push verification failed: expected $EXPECTED_COMMIT, got $PUSHED_COMMIT"
-                exit 1
-              fi
-
-              echo "✅ Tag created and verified: $RELEASE_TAG → $EXPECTED_COMMIT"
-
-              # Retry release creation
-              gh release create "v${{ needs.prep.outputs.version_tag }}" \
-                --title "aza-pg ${{ needs.prep.outputs.version_tag }}" \
-                --notes-file release-notes.md \
-                --latest
-            }
-
-          echo "✅ GitHub Release created: v${{ needs.prep.outputs.version_tag }}"
-          echo "🔗 View at: ${{ github.server_url }}/${{ github.repository }}/releases/tag/v${{ needs.prep.outputs.version_tag }}"
-
-  verify-public-release:
-    name: Verify Public Release
-    runs-on: ubuntu-26.04
-    needs: [prep, merge, release, create-release]
-    if: success()
-    timeout-minutes: 8
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ env.RELEASE_SHA }}
-
-      - name: Set up Bun and dependencies
-        uses: ./.github/actions/setup-bun
-
-      - name: Set up Docker Buildx
-        uses: ./.github/actions/setup-buildx
-
-      - name: Install Cosign
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        with:
-          cosign-release: "v3.0.4"
-
-      - name: Verify GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          bun scripts/release/verify-github-release.ts \
-            --repository "${{ github.repository }}" \
-            --tag "v${{ needs.prep.outputs.version_tag }}" \
-            --expected-commit "${{ env.RELEASE_SHA }}" \
-            --image-tag "${{ needs.prep.outputs.image_tag }}" \
-            --digest "${{ needs.merge.outputs.image_digest }}"
-
-      - name: Verify public manifests
-        run: |
-          set -euo pipefail
-          for tag in "${{ needs.prep.outputs.image_tag }}" \
-                     "${{ needs.prep.outputs.pg_version_full }}-single-node" \
-                     "${{ needs.prep.outputs.pg_version_major }}-single-node" \
-                     "${{ needs.prep.outputs.pg_version_full }}" \
-                     "${{ needs.prep.outputs.pg_version_major }}"; do
-            bun scripts/docker/validate-manifest.ts \
-              --manifest "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${tag}" \
-              --expected-digest "${{ needs.merge.outputs.image_digest }}" \
-              --platforms "linux/amd64,linux/arm64" \
-              --exact-platforms \
-              --require-annotations \
-              --title "aza-pg Single-Node PostgreSQL" \
-              --description "PostgreSQL ${{ needs.prep.outputs.pg_version_full }} with ${{ needs.prep.outputs.catalog_modules }} extensions and ${{ needs.prep.outputs.catalog_tools }} tools (pgvector, timescaledb, pg_cron, etc.), auto-tuned for production" \
-              --created "${{ needs.prep.outputs.timestamp }}" \
-              --documentation "${{ github.server_url }}/${{ github.repository }}/blob/main/README.md" \
-              --licenses "LicenseRef-MITNC-1.1" \
-              --url "${{ github.server_url }}/${{ github.repository }}" \
-              --authors "${{ env.IMAGE_AUTHORS }}" \
-              --version "${{ needs.prep.outputs.image_tag }}" \
-              --pg-version "${{ needs.prep.outputs.pg_version_full }}" \
-              --catalog-enabled "${{ needs.prep.outputs.catalog_enabled }}" \
-              --catalog-total "${{ needs.prep.outputs.catalog_total }}" \
-              --revision "${{ env.RELEASE_SHA }}" \
-              --source-url "${{ github.server_url }}/${{ github.repository }}"
-          done
-
-      - name: Verify public signatures, SBOM, and attestation
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          cosign verify \
-            --certificate-identity-regexp="^https://github.com/${{ github.repository }}/" \
-            --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
-            "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ needs.merge.outputs.image_digest }}"
-
-          for tag in "${{ needs.prep.outputs.image_tag }}" \
-                     "${{ needs.prep.outputs.pg_version_full }}-single-node" \
-                     "${{ needs.prep.outputs.pg_version_major }}-single-node" \
-                     "${{ needs.prep.outputs.pg_version_full }}" \
-                     "${{ needs.prep.outputs.pg_version_major }}"; do
-            cosign verify \
-              --certificate-identity-regexp="^https://github.com/${{ github.repository }}/" \
-              --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
-              "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${tag}"
-          done
-
-          bun scripts/release/verify-sbom.ts \
-            --image "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ needs.merge.outputs.image_digest }}"
-
-          gh attestation verify \
-            "oci://${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ needs.merge.outputs.image_digest }}" \
-            --repo "${{ github.repository }}" \
-            --signer-workflow "${{ github.repository }}/.github/workflows/publish.yml"
-
-          # The cosign route to the same provenance, as docs/PRODUCTION.md and the run summary give it;
-          # running it here keeps the documented --type valid (slsaprovenance, the v0.2 type, matches nothing).
-          cosign verify-attestation \
-            --type slsaprovenance1 \
-            --certificate-identity-regexp="^https://github.com/${{ github.repository }}/" \
-            --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
-            "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ needs.merge.outputs.image_digest }}" > /dev/null
+          tag="v$(bun scripts/release/publish-image.ts version)"
+          # Pushing the tag it already has does nothing, so a rerun passes; a tag on another commit is refused.
+          git push origin "$RELEASE_SHA:refs/tags/$tag"
+          bun scripts/generate-release-notes.ts "$DIGEST" "$RUNNER_TEMP/release-notes.md"
+          gh release create "$tag" --verify-tag --latest --title "aza-pg ${tag#v}" --notes-file "$RUNNER_TEMP/release-notes.md"
 
   cleanup:
     name: Cleanup Testing Artifacts
     runs-on: ubuntu-26.04
-    needs: [prep, merge, test, test-complete, scan, release, create-release, verify-public-release]
-    # Keep cleanup reachable after a failed job once prep has validated the target package.
-    if: always() && needs.prep.outputs.testing_image_name != ''
+    needs: [prep, merge, test, scan, release]
+    # Failed runs leave testing images too.
+    if: always() && needs.prep.result == 'success'
     timeout-minutes: 2
 
     steps:
@@ -1129,16 +401,8 @@ jobs:
       - name: Set up Bun and dependencies
         uses: ./.github/actions/setup-bun
 
-      # Post-release: Delete ALL testing images (testing repo is ephemeral)
-      # Uses --older-than 0 to clean up tagged versions AND orphaned untagged
-      # manifests (arch-specific images, SBOMs, attestations) from multi-arch builds
-      - name: Delete ALL testing images (post-release cleanup)
-        continue-on-error: true # Don't fail workflow if cleanup fails
+      - name: Delete all testing images
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          bun scripts/release/cleanup-testing-images.ts \
-            --repository "${{ needs.prep.outputs.testing_image_name }}" \
-            --older-than 0 \
-            --continue-on-error
+        run: bun scripts/release/cleanup-testing-images.ts

@@ -1,13 +1,5 @@
 import { expect, test } from "bun:test";
-import { previousRelease, sizeDelta } from "./image-comparison";
-
-test("size deltas preserve decreases, unit boundaries and missing measurements", () => {
-  expect(sizeDelta("900MB", "1GB")).toBe("≈−100MB");
-  expect(sizeDelta("1GB", "900MB")).toBe("≈+100MB");
-  expect(sizeDelta("112MB", "112MB")).toBe("≈0MB");
-  expect(sizeDelta("112MB", undefined)).toBe("unavailable");
-  expect(sizeDelta("112MB", "garbage")).toBe("unavailable");
-});
+import { previousRelease } from "./image-comparison";
 
 test("a rerun selects its own predecessor, never a newer release or itself", () => {
   const changelog = `## [Unreleased]

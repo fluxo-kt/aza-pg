@@ -16,7 +16,7 @@ inputs:
     description: "Restore the Nix store cache (needed only by jobs that build the image)"
     default: "true"
   save-store:
-    description: "Save the store after a miss (false for a job that does not build the image, whose store would lack it)"
+    description: "Save the store after a miss (false for a job that builds no image, whose store would lack it)"
     default: "true"
 
 runs:

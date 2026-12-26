@@ -17,4 +17,3 @@ export const GREEN = COLORS.GREEN;
 export const YELLOW = COLORS.YELLOW;
 export const BLUE = COLORS.BLUE;
 export const RESET = COLORS.RESET;
-export const NC = COLORS.RESET; // No Color alias

@@ -16,11 +16,11 @@ const current = {
 const due = { ...current, latest: "18.1", updateAvailable: true };
 const failed = { ...current, name: "vector", latest: null, notes: "lookup failed" };
 
-test("only complete reports without enabled updates may close the issue", () => {
+test("the weekly issue stays open for disabled updates and failed lookups", () => {
   for (const [rows, code] of [
     [[current], 0],
     [[due], 1],
-    [[{ ...due, enabled: false }], 0],
+    [[{ ...due, enabled: false }], 1],
     [[failed], 2],
     [[due, failed], 2],
     [[{ ...failed, enabled: false }], 2],

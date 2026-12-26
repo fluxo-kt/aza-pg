@@ -112,7 +112,7 @@ prepare_credentials() {
     # Reject extra entries: each one bypasses live authentication. Accept older generated UUIDs too.
     local entry='^"aza_pool_lookup" "([0-9a-f]{64}|[0-9a-f-]{36})"$'
     if [[ -L "$credential" || ! -f "$credential" || ! $(< "$credential") =~ $entry ]]; then
-        log_error "Expected one generated credential in $credential. See docs/DEPLOYMENT.md §6.1 for recovery."
+        log_error "Expected one generated credential in $credential. See docs/DEPLOYMENT.md, PgBouncer credential."
         exit 1
     fi
     local secret=${BASH_REMATCH[1]}
@@ -136,7 +136,7 @@ log_info "Creating Docker network 'aza-pg-network'..."
 if ipv6=$(docker network inspect aza-pg-network --format '{{.EnableIPv6}}' 2>/dev/null); then
     log_info "Network already exists"
     if [[ "$ipv6" == true ]]; then
-        log_warn "PgBouncer may try IPv6 for IPv4-only PostgreSQL. See docs/DEPLOYMENT.md §3.1 before changing a shared network."
+        log_warn "PgBouncer may try IPv6 for IPv4-only PostgreSQL. See docs/DEPLOYMENT.md, Network, before changing a shared network."
     fi
 else
     docker network create --driver bridge --ipv6=false --subnet 172.20.0.0/16 aza-pg-network

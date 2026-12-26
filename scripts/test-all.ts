@@ -47,6 +47,11 @@ export interface Suite {
 }
 
 export const SUITES: Suite[] = [
+  // Start multi-cluster upgrades first so their sequential restarts overlap the short suites.
+  { path: "scripts/test/test-major-upgrade.ts", group: "features" },
+  { path: "scripts/test/test-pgflow-upgrade.ts", group: "features" },
+  { path: "scripts/test/test-replica-stack.ts", group: "stacks" },
+  { path: "scripts/test/test-data-dir-lock.ts", group: "features" },
   { path: "scripts/docker/test-image.ts", group: "extensions" },
   { path: "scripts/test/test-timescaledb-tsl.ts", group: "extensions" },
   { path: "scripts/test/test-pg-partman-bgw.ts", group: "extensions" },
@@ -58,17 +63,13 @@ export const SUITES: Suite[] = [
   { path: "scripts/test/test-security.ts", group: "security" },
   { path: "scripts/test/test-pgbouncer-healthcheck.ts", group: "stacks" },
   { path: "scripts/test/test-pgbouncer-failures.ts", group: "stacks" },
-  { path: "scripts/test/test-replica-stack.ts", group: "stacks" },
   { path: "scripts/test/test-single-stack.ts", group: "stacks" },
   { path: "scripts/test/test-auto-config.ts", group: "features" },
   { path: "scripts/test/test-memory-fit.ts", group: "features" },
   { path: "scripts/test/test-backup-restore.ts", group: "features" },
   { path: "scripts/test/test-negative-scenarios.ts", group: "features" },
-  { path: "scripts/test/test-data-dir-lock.ts", group: "features" },
-  { path: "scripts/test/test-major-upgrade.ts", group: "features" },
   { path: "scripts/test/test-pg-cron-postgres-db.ts", group: "features" },
   { path: "scripts/test/test-pgflow.ts", group: "features" },
-  { path: "scripts/test/test-pgflow-upgrade.ts", group: "features" },
   // Once with the image's own preload list, once with every optional library added.
   { path: "scripts/test/test-extension-interactions.ts", group: "extensions" },
   {

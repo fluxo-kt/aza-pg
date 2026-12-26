@@ -192,11 +192,6 @@ export interface ManifestEntry {
     mesonFlags?: string[];
     bin?: string[];
     postInstall?: string;
-    /**
-     * Keep building the entry while `enabled: false` (flake output `unshipped`, built by /update): a capability we
-     * may ship later stays current and buildable instead of rotting until someone needs it.
-     */
-    buildUnshipped?: boolean;
   };
   enabled?: boolean;
   disabledReason?: string;
@@ -216,7 +211,7 @@ export interface ManifestEntry {
 /**
  * Foreign data wrappers the image bundles: Cargo features of wrappers/Cargo.toml (e.g. "stripe_fdw", "s3_fdw").
  * wrappers without one is only an empty stats table, nothing a user can query, so with this list empty the entry is
- * not shipped (but still built, nix.buildUnshipped); adding a feature here ships it with no other change.
+ * excluded from the image. Maintenance uses the local demo FDW to exercise a real scan without credentials.
  */
 const WRAPPERS_FDWS: string[] = [];
 
@@ -427,7 +422,7 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     source: {
       type: "git",
       repository: "https://github.com/okbob/plpgsql_check.git",
-      tag: "v2.12.1",
+      tag: "v2.12.2",
     },
     build: { type: "pgxs" },
     runtime: {
@@ -535,9 +530,8 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     name: "wrappers",
     license: "Apache-2.0",
     // Build inputs only: nixpkgs' cargoSetupHook makes the aws-lc-sys and zstd-sys build scripts demand system
-    // libraries, and Cargo compiles those crates (wrappers depends on rustls unconditionally) even with no FDW chosen,
-    // when nothing links them (the .so then references only glibc and gcc's runtime).
-    nix: { inputs: ["openssl", "pkg-config", "aws-lc", "zstd"], buildUnshipped: true },
+    // libraries even for the demo FDW.
+    nix: { inputs: ["openssl", "pkg-config", "aws-lc", "zstd"] },
     ...(WRAPPERS_FDWS.length === 0 && {
       enabled: false,
       disabledReason:
@@ -554,14 +548,15 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     },
     build: {
       type: "cargo-pgrx",
-      features: ["pg18", ...WRAPPERS_FDWS],
+      features: ["pg19", ...(WRAPPERS_FDWS.length ? WRAPPERS_FDWS : ["helloworld_fdw"])],
       noDefaultFeatures: true,
       subdir: "wrappers",
       // Cargo.lock moved by `cargo update -p rustls@0.23.37 --precise 0.23.46` at the pinned commit: rustls 0.23.46,
       // rustls-webpki 0.103.16 and the aws-lc-rs 1.19 / aws-lc-sys 0.47 they require fix GHSA-82j2-j2ch-gfr8 (HIGH),
       // GHSA-2mjx-qc3c-rqvc and GHSA-c8m5-c952-6cm4 in the TLS that wrappers' HTTPS FDWs use. Regenerate the same way
       // on a bump; drop it once a release locks these; a stale one fails the build.
-      patches: ["wrappers-cargo-lock.patch"],
+      // The released crate stops at pg18. Use pgrx with final PG19 bindings until upstream ships the port.
+      patches: ["wrappers-cargo-lock.patch", "wrappers-pg19.patch"],
     },
     dependencies: ["pg_stat_statements"],
     runtime: { sharedPreload: false, defaultEnable: false },
@@ -614,6 +609,7 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
   },
   {
     name: "postgis",
+    nix: { package: "postgis", inputs: ["gmp"] },
     kind: "extension",
     category: "gis",
     description: "Spatial types, functions, raster, and topology for PostgreSQL.",
@@ -623,9 +619,10 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     source: {
       type: "git",
       repository: "https://github.com/postgis/postgis.git",
-      tag: "3.7.0",
+      tag: "3.7.1",
     },
-    build: { type: "autotools" },
+    // The test runs a generated Perl script. Its non-executable template escapes patchShebangs.
+    build: { type: "autotools", patches: ["postgis-restore-perl.patch"] },
     runtime: {
       sharedPreload: false,
       defaultEnable: false,
@@ -635,6 +632,7 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
   },
   {
     name: "pgrouting",
+    nix: { package: "pgrouting" },
     kind: "extension",
     category: "gis",
     description: "Routing algorithms (Dijkstra, A*, TSP) on top of PostGIS graphs.",
@@ -644,7 +642,7 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     source: {
       type: "git",
       repository: "https://github.com/pgRouting/pgrouting.git",
-      tag: "v4.0.3",
+      tag: "v4.1.0",
     },
     build: { type: "cmake" },
     dependencies: ["postgis"],
@@ -824,14 +822,14 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
   },
   {
     name: "pgq",
+    license: "ISC",
+    nix: { nativeInputs: ["python3"] },
     displayName: "PgQ",
     kind: "extension",
     category: "queueing",
-    description:
-      "Generic high-performance lockless queue with simple SQL function API (supports PostgreSQL 10-18).",
+    description: "Event queue with a SQL API and native insertion and trigger functions.",
     enabled: false,
-    disabledReason:
-      "Disabled by default to reduce image size and build time (~2-3 minutes). Enable if queue functionality needed.",
+    disabledReason: "Enable for applications that use the PgQ queue API.",
     source: {
       type: "git",
       repository: "https://github.com/pgq/pgq.git",
@@ -841,10 +839,7 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
     runtime: {
       sharedPreload: false,
       defaultEnable: false,
-      notes: [
-        "Pure PLpgSQL extension with no external dependencies",
-        "Installs into pg_catalog schema (non-relocatable)",
-      ],
+      notes: ["Installs into pg_catalog schema (non-relocatable)"],
     },
     sourceUrl: "https://github.com/pgq/pgq",
     docsUrl: "https://wiki.postgresql.org/wiki/PGQ_Tutorial",
@@ -1033,29 +1028,20 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
       repository: "https://github.com/timescale/pgvectorscale.git",
       tag: "0.9.1",
     },
-    // Built from source, not timescale's release binary: that binary is compiled with AVX2/FMA on for
-    // every function and kills the server (SIGILL) on x86-64 CPUs without them. The patch removes the
-    // global target-feature flags and selects AVX2+FMA kernels at runtime; refresh it on every bump.
+    // Upstream's x86 flags require AVX2 and FMA. The image checks both before starting PostgreSQL.
     // Features pinned (= upstream's defaults at 0.9.1) so an upstream default change cannot alter the build.
     build: {
       type: "cargo-pgrx",
       subdir: "pgvectorscale",
       features: ["pg19", "build_parallel"],
       noDefaultFeatures: true,
-      patches: [
-        "vectorscale-pg19.patch",
-        "vectorscale-runtime-dispatch.patch",
-        "vectorscale-cargo-lock.patch",
-      ],
+      patches: ["vectorscale-pg19.patch", "vectorscale-cargo-lock.patch"],
     },
     dependencies: ["vector"],
     runtime: {
       sharedPreload: false,
       defaultEnable: true,
-      notes: [
-        "Built from source with runtime CPU dispatch: AVX2/FMA only when the CPU has them",
-        "Supports both amd64 and arm64 architectures",
-      ],
+      notes: ["Supports both amd64 and arm64 architectures"],
     },
     sourceUrl: "https://github.com/timescale/pgvectorscale",
     docsUrl: "https://github.com/timescale/pgvectorscale#readme",

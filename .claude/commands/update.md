@@ -42,12 +42,11 @@ Check:
 
 1. **Git-based extensions**:
 
-   Read the pre-flight rows for available updates, git refs, and source failures. Phase 5.5 decides
-   whether a disabled entry needs an update.
+   Read the pre-flight rows for all extensions, including disabled ones, git refs and source failures.
    Mandatory interpretation:
    - Treat `sourceType: "git-ref"` rows exactly like tagged updates: compare `current` vs `latest`
    - If any row has `latest: null`, stop and resolve the source failure before proceeding. Keep known updates visible even when another lookup fails.
-   - If any enabled row has `updateAvailable: true`, either update it now or document a concrete skip reason
+   - Resolve every `updateAvailable: true` row, including disabled extensions
    Verify candidate updates are true upgrades in the same release family:
    - Ignore mismatched tag-family noise (e.g., monorepo tags like `foo@X.Y.Z` vs plain `X.Y.Z`)
    - A row offering a newer PostgreSQL major line (pgaudit `18.0 -> 19.0`) is a checker defect, never noise to skip: the real update on our major (`18.1`) is hidden behind it. Extensions that keep one branch per PG major set `source.pgMajorTags: true` on the manifest entry, and the checker then offers only tags of `pgVersion`'s major; add the field to any entry that lacks it, then re-run
@@ -144,7 +143,7 @@ bun pm untrusted
 bun run validate
 ```
 
-**⚠️ Linter version jumps**: If Bun (bun lint) or squawk jumps multiple minor versions, new lint rules may flag
+**⚠️ Linter version jumps**: If Bun (bun lint) jumps multiple minor versions, new lint rules may flag
 existing code. Run `bun run validate` immediately and fix issues before proceeding. Do NOT blindly
 disable new rules — evaluate each one. If a rule is a false positive, suppress only that specific
 rule with a comment; if legitimate, fix the code.
@@ -343,14 +342,7 @@ minor bump, read the release notes' new settings and their defaults. When adding
 decoding plugin, add it to the `POSTGRES_OUTPUT_PLUGIN_LIBRARIES` default in
 `docker/postgres/docker-auto-config-entrypoint.sh.template` and `docs/ENVIRONMENT-VARIABLES.md`.
 
-Rosetta (Docker Desktop/OrbStack on Apple silicon) runs amd64 images but cannot choose a CPU model,
-and its `/proc/cpuinfo` lists no `avx`/`avx2` flags, so a Rosetta run says nothing about a specific x86
-CPU. To prove a binary runs on an older or newer CPU, use QEMU user mode with `-cpu Nehalem` / `-cpu
-Haswell` (vectorscale procedure: docs/VERSION-MANAGEMENT.md Procedure 4). QEMU user mode cannot run
-`initdb` or a full server (they start `postgres` child processes, which leave QEMU without binfmt
-registration), so: export the amd64 image's filesystem, `initdb` under Rosetta, then in an arm64
-container with `qemu-user` run `qemu-x86_64 -cpu Nehalem -L <rootfs> <rootfs><the image's postgres, `command -v
-postgres`> --single -D <pgdata> postgres` and feed it SQL on stdin.
+Verify amd64 on a host meeting the image's x86-64-v3 baseline. Rosetta alone cannot establish that a specific CPU model runs it.
 
 **⚠️ PG MAJOR version bump** (18→19): additional files need updating beyond manifest-data.ts:
 - Existing data directories upgrade automatically at the first start on the new image (AGENTS.md "Data directories made by older images…"; entrypoint plus `docker/postgres/major-upgrade.sh`). Set `MANIFEST_METADATA.previousImage` to the newest old-major release (`tag@digest`), then `bun run generate`. Ship the major as two releases: first a last old-major release whose extension versions equal the new major's, because `pg_upgrade` refuses an old cluster whose versioned libraries (`timescaledb-<version>.so`) the new image lacks. `test-major-upgrade.ts` runs that real pair, so its failure at "Checking for presence of required libraries" is the parity verdict
@@ -406,7 +398,7 @@ For encryption or key-loading changes, initialize the previous image with a disp
 
 **Identify**: `command grep -n "patches: \[" scripts/extensions/manifest-data.ts`
 
-A bump can stop the build with `Patch <file> no longer applies`: refresh the diff in `docker/postgres/patches/` against the new tag (vectorscale: docs/VERSION-MANAGEMENT.md Procedure 4, including the non-AVX2 CPU proof).
+A bump can stop the build with `Patch <file> no longer applies`. Remove fixes the new source includes and refresh the rest against the new tag in `docker/postgres/patches/` (vectorscale: docs/VERSION-MANAGEMENT.md Procedure 4).
 
 ### Source-Built Extensions
 
@@ -486,7 +478,7 @@ workers first; upgrade the database before deploying the new `@pgflow/client`).
 ### 5.2: git-ref Extensions (HEAD Drift Verification REQUIRED)
 
 These use commit SHAs. Use the git-ref rows from pre-flight for old and new SHAs. The fresh Phase 10 report
-must have zero enabled git-ref updates. For each enabled source, also check whether upstream now tags releases:
+must have zero git-ref updates. For each source, also check whether upstream now tags releases:
 
 ```bash
 # Check if upstream now has stable tags
@@ -518,7 +510,7 @@ locked version (a build can pass with the wrong one). Feature flags must match t
 PostgreSQL major (e.g. `features: ["pg18"]`).
 
 **Security fixes in pgrx reach an extension only when it is rebuilt on the fixed pgrx**, and each extension locks its
-own pgrx in its `Cargo.lock`, so one entry on the fixed pgrx proves nothing about the others. For every enabled pgrx entry, read the pgrx releases newer
+own pgrx in its `Cargo.lock`, so one entry on the fixed pgrx proves nothing about the others. For every pgrx entry, read the pgrx releases newer
 than its locked version (`gh release list -R pgcentralfoundation/pgrx`, then `gh release view <tag>`), and apply
 AGENTS.md "Choosing or keeping a component" to each security fix: `rg` the pinned source (a tarball per entry, see the
 PG-minor step above) for the API the fix patched, and act on the result as that invariant says.
@@ -537,12 +529,8 @@ Incompatibility starts investigation, not permission to remove a shipped capabil
 
 ### 5.5: Updating Disabled Extensions
 
-**Identify** from the generated manifest (manifest-data.ts may compute `enabled`, so grepping it misses entries):
-`jq -r '.entries[] | select(.enabled == false) | "\(.name) buildUnshipped=\(.nix.buildUnshipped // false)"' docker/postgres/extensions.manifest.json`
-
-An entry with `nix.buildUnshipped` is updated like a shipped one: `check-updates.ts` counts its update as work, and
-the `unshipped` build in Phase 8 must pass. Other disabled entries are updated when still tested or likely to return;
-permanently incompatible ones are skipped.
+Update every disabled entry. Compare the disabled names in the generated manifest with the Phase 8 `unshipped` results.
+Each must build, install and pass its SQL check on the target server. Keep these tests out of quick checks and release routes.
 
 ### 5.6: Compose Stack Images (Outside Manifest)
 
@@ -645,7 +633,7 @@ Finish and commit all inputs first. Reuse an existing build only for unchanged i
 ```bash
 # Every extension at once: `bun run build` stops at the first failed derivation, so one broken recipe hides the next
 # (nixpkgs' build hooks change under all extensions together, e.g. its Rust hook forcing system C libraries).
-# `unshipped` builds the entries kept out of the image (nix.buildUnshipped): they get the same updates and must build too.
+# The maintenance-only unshipped target tests every disabled extension in a disposable database.
 bun scripts/nix/nix.ts build .#packages.aarch64-linux.postgresql .#packages.aarch64-linux.unshipped --no-link --keep-going   # x86_64-linux on Intel
 bun run build   # flake.nix refuses a pgVersion that differs from nixpkgs' server and names the right one
 ```
@@ -665,7 +653,12 @@ pin only `deployments/` uses, and the last release's package list for the librar
 
 ```bash
 # Last release vs local build: every store name whose version moved (glibc, OpenSSL, libraries) needs CHANGELOG wording
-for i in ghcr.io/fluxo-kt/aza-pg:19 aza-pg:pg19; do docker run --rm --entrypoint sh "$i" -c 'ls /nix/store' | sed 's/^[a-z0-9]\{32\}-//' | sort > "$t/$(echo "$i" | tr /: __)"; done
+# Exclude only the previous major's placeholders. They name packages the upgrade fetches into the volume.
+set -o pipefail
+for i in ghcr.io/fluxo-kt/aza-pg:19 aza-pg:pg19; do
+  docker run --rm --entrypoint find "$i" /nix/store -mindepth 1 -maxdepth 1 ! -lname '/var/lib/postgresql/.aza-old-store/*' -printf '%f\n' |
+    sed 's/^[a-z0-9]\{32\}-//' | sort > "$t/$(echo "$i" | tr /: __)" || exit 1
+done
 diff "$t/ghcr.io_fluxo-kt_aza-pg_19" "$t/aza-pg_pg19"   # $t from mktemp -d
 ```
 

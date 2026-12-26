@@ -22,7 +22,7 @@ bun scripts/test-all.ts scripts/test/test-pgflow.ts   # one suite (bun:test suit
 | `stacks`     | the compose stacks (PgBouncer, exporters, replica) in private staged copies                                 |
 | `features`   | auto-config, backup/restore, pgflow and its upgrade command, pg_cron, error handling                        |
 
-Each suite's header says what it proves. The runner sizes parallelism from Docker's CPUs, reports each result on completion and exits nonzero on failure. Extensions we patch also run their upstream's own suite, fetched from the upstream repository (`nix/extension-upstream-tests.nix`).
+Each suite's header says what it proves. The runner sizes parallelism from Docker's CPUs, reports each result on completion and exits nonzero on failure. Extensions we patch also run their upstream's own suite, fetched from the upstream repository (`tests/upstream/extension-upstream-tests.nix`).
 
 ## Adding a test
 

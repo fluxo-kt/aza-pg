@@ -137,13 +137,13 @@
             postBuild = (o.postBuild or "") + "\nrm $out/share/man\n";
           });
           # Keep this lazy. A release must never fetch, evaluate or build a disabled source.
-          # Keep the suite outside nix/** so test edits cannot invalidate the shipped image cache.
+          # Keep every suite outside nix/** so test edits cannot invalidate the shipped image cache.
           maintenance = import ./tests/maintenance {
             inherit pkgs postgresql;
             entries = inventory.wrong;
             packages = extensions // buildExtensions inventory.wrong;
           };
-          upstreamTests = import ./nix/extension-upstream-tests.nix { inherit pkgs postgresql; inherit (pkgs) lib; };
+          upstreamTests = import ./tests/upstream/extension-upstream-tests.nix { inherit pkgs postgresql; inherit (pkgs) lib; };
           featuresOf = name: (pkgs.lib.findFirst (e: e.name == name) (throw "no manifest entry ${name}") manifest.entries).build.features;
         in
         rec {
@@ -156,8 +156,8 @@
           vectorscale-tests = upstreamTests.pgrx { subject = extensions.vectorscale; features = featuresOf "vectorscale"; needs = [ extensions.vector ]; };
           pg_plan_filter-tests = upstreamTests.pgxs { subject = extensions.pg_plan_filter; };
           # Upstream compiles many TimescaleDB tests only into a debug build, so both run.
-          timescaledb-tests-release = import ./nix/timescaledb-upstream-tests.nix { inherit pkgs postgresql; inherit (pkgs) lib; inherit (extensions) timescaledb; debug = false; };
-          timescaledb-tests-debug = import ./nix/timescaledb-upstream-tests.nix { inherit pkgs postgresql; inherit (pkgs) lib; inherit (extensions) timescaledb; debug = true; };
+          timescaledb-tests-release = import ./tests/upstream/timescaledb-upstream-tests.nix { inherit pkgs postgresql; inherit (pkgs) lib; inherit (extensions) timescaledb; debug = false; };
+          timescaledb-tests-debug = import ./tests/upstream/timescaledb-upstream-tests.nix { inherit pkgs postgresql; inherit (pkgs) lib; inherit (extensions) timescaledb; debug = true; };
         } // rec {
           inherit extensions;
           unshipped = maintenance;

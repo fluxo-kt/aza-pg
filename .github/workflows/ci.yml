@@ -4,7 +4,7 @@
 #
 # PURPOSE:
 # --------
-# Comprehensive test suite for all PRs and pushes to main/dev/release.
+# Comprehensive test suite for all PRs and pushes to dev/release.
 # Validates code quality, builds Docker image, and runs extensive test suite.
 #
 # PIPELINE STRUCTURE:
@@ -37,8 +37,8 @@ name: CI
 
 on:
   push:
+    # Not main: a release pushes the same commit to release and main, and only the release run can publish.
     branches:
-      - main
       - dev
       - release
   pull_request:

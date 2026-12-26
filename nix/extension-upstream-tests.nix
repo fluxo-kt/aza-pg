@@ -45,6 +45,9 @@ in
         cargo-pgrx pgrx init --pg${major} ${pgConfig}
         root=$PWD
         cd ${if (o.buildAndTestSubdir or null) == null then "." else o.buildAndTestSubdir}
+        # All tests share one database, and some commit objects whose names other tests also use (vectorscale's
+        # idx_diskann_bq): run side by side, one can fail with "already exists".
+        export RUST_TEST_THREADS=1
         # The release profile, because it is the code that ships.
         cargo pgrx test pg${major} --release --no-default-features \
           --features "pg_test ${toString features}" > $root/suite.log 2>&1 && echo 0 > $root/rc || echo $? > $root/rc

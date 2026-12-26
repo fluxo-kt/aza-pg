@@ -609,7 +609,7 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
   },
   {
     name: "postgis",
-    nix: { package: "postgis" },
+    nix: { package: "postgis", inputs: ["gmp"] },
     kind: "extension",
     category: "gis",
     description: "Spatial types, functions, raster, and topology for PostgreSQL.",

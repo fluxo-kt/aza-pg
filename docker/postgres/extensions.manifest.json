@@ -769,7 +769,10 @@
     {
       "name": "postgis",
       "nix": {
-        "package": "postgis"
+        "package": "postgis",
+        "inputs": [
+          "gmp"
+        ]
       },
       "kind": "extension",
       "category": "gis",

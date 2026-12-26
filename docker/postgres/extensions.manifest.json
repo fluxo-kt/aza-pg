@@ -786,7 +786,10 @@
         "commit": "a70c5523ced869f20ac83677cd7c19c6b1f75c09"
       },
       "build": {
-        "type": "autotools"
+        "type": "autotools",
+        "patches": [
+          "postgis-restore-perl.patch"
+        ]
       },
       "runtime": {
         "sharedPreload": false,

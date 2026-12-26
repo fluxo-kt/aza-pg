@@ -621,7 +621,8 @@ export const MANIFEST_ENTRIES: ManifestEntry[] = [
       repository: "https://github.com/postgis/postgis.git",
       tag: "3.7.1",
     },
-    build: { type: "autotools" },
+    // The test runs a generated Perl script. Its non-executable template escapes patchShebangs.
+    build: { type: "autotools", patches: ["postgis-restore-perl.patch"] },
     runtime: {
       sharedPreload: false,
       defaultEnable: false,

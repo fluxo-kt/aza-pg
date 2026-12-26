@@ -27,7 +27,7 @@ EXTENSIONS (CREATE EXTENSION available)
   pgroonga                     v4.1.1         search
   pgsodium                     v3.1.11        security
   plpgsql                      builtin        language
-  plpgsql_check                v2.12.1        quality
+  plpgsql_check                v2.12.2        quality
   rum                          c341a57a       search
   set_user                     v4.3.0         security
   supabase_vault               v0.3.2         security

@@ -342,14 +342,7 @@ minor bump, read the release notes' new settings and their defaults. When adding
 decoding plugin, add it to the `POSTGRES_OUTPUT_PLUGIN_LIBRARIES` default in
 `docker/postgres/docker-auto-config-entrypoint.sh.template` and `docs/ENVIRONMENT-VARIABLES.md`.
 
-Rosetta (Docker Desktop/OrbStack on Apple silicon) runs amd64 images but cannot choose a CPU model,
-and its `/proc/cpuinfo` lists no `avx`/`avx2` flags, so a Rosetta run says nothing about a specific x86
-CPU. To prove a binary runs on an older or newer CPU, use QEMU user mode with `-cpu Nehalem` / `-cpu
-Haswell` (vectorscale procedure: docs/VERSION-MANAGEMENT.md Procedure 4). QEMU user mode cannot run
-`initdb` or a full server (they start `postgres` child processes, which leave QEMU without binfmt
-registration), so: export the amd64 image's filesystem, `initdb` under Rosetta, then in an arm64
-container with `qemu-user` run `qemu-x86_64 -cpu Nehalem -L <rootfs> <rootfs><the image's postgres, `command -v
-postgres`> --single -D <pgdata> postgres` and feed it SQL on stdin.
+Verify amd64 on a host meeting the image's x86-64-v3 baseline. Rosetta alone cannot establish that a specific CPU model runs it.
 
 **⚠️ PG MAJOR version bump** (18→19): additional files need updating beyond manifest-data.ts:
 - Existing data directories upgrade automatically at the first start on the new image (AGENTS.md "Data directories made by older images…"; entrypoint plus `docker/postgres/major-upgrade.sh`). Set `MANIFEST_METADATA.previousImage` to the newest old-major release (`tag@digest`), then `bun run generate`. Ship the major as two releases: first a last old-major release whose extension versions equal the new major's, because `pg_upgrade` refuses an old cluster whose versioned libraries (`timescaledb-<version>.so`) the new image lacks. `test-major-upgrade.ts` runs that real pair, so its failure at "Checking for presence of required libraries" is the parity verdict
@@ -405,7 +398,7 @@ For encryption or key-loading changes, initialize the previous image with a disp
 
 **Identify**: `command grep -n "patches: \[" scripts/extensions/manifest-data.ts`
 
-A bump can stop the build with `Patch <file> no longer applies`: refresh the diff in `docker/postgres/patches/` against the new tag (vectorscale: docs/VERSION-MANAGEMENT.md Procedure 4, including the non-AVX2 CPU proof).
+A bump can stop the build with `Patch <file> no longer applies`. Remove fixes the new source includes and refresh the rest against the new tag in `docker/postgres/patches/` (vectorscale: docs/VERSION-MANAGEMENT.md Procedure 4).
 
 ### Source-Built Extensions
 

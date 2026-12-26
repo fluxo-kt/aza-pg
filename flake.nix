@@ -7,7 +7,6 @@
     # cargo-pgrx releases nixpkgs does not package, named pgrx-<version with _>. cargo-pgrx must equal the pgrx crate an
     # extension locks (nix/extensions.nix picks nixpkgs' attribute first); a pure build fetches only pinned sources,
     # so each missing release is an input that flake.lock pins. Drop one once nixpkgs packages it.
-    pgrx-0_19_2 = { url = "github:pgcentralfoundation/pgrx/v0.19.2"; flake = false; };
     pgrx-0_19_5 = { url = "github:pgcentralfoundation/pgrx/v0.19.5"; flake = false; };
     # The official image's docker-entrypoint.sh (initdb, POSTGRES_* variables, /docker-entrypoint-initdb.d), which
     # our entrypoint sources.
@@ -120,9 +119,11 @@
           } // stripUnneeded // targetCpu o);
           # The manifest's pgVersion names the release (tags, labels, PG_VERSION); the server is nixpkgs'. A nixpkgs bump
           # that moves the minor must update the manifest in the same change, or the image would claim a version it lacks.
-          extensions = assert postgresql.version == manifest.metadata.pgVersion
+          inventory = builtins.partition (e: e.enabled or true) manifest.entries;
+          buildExtensions = entries: assert postgresql.version == manifest.metadata.pgVersion
             || throw "nixpkgs ships PostgreSQL ${postgresql.version}, manifest-data.ts says ${manifest.metadata.pgVersion}: set pgVersion to nixpkgs' version";
-            import ./nix/extensions.nix { inherit pkgs postgresql manifest inputs hardeningEnable stripUnneeded targetCpu curl; inherit (pkgs) lib; };
+            import ./nix/extensions.nix { inherit pkgs postgresql entries inputs hardeningEnable stripUnneeded targetCpu curl; inherit (pkgs) lib; };
+          extensions = buildExtensions inventory.right;
           # The image's one curl: pg_net and http link it, the major upgrade runs its binary. HTTP(S) only: each protocol
           # left out (GSSAPI, SCP/SFTP, plus the HTTP/3, brotli and PSL that full curl adds) is parsing code reachable
           # from SQL. One value for both, or the image ships two libcurls.
@@ -135,15 +136,11 @@
             meta = (o.meta or { }) // { inherit (postgresql.meta) license; };
             postBuild = (o.postBuild or "") + "\nrm $out/share/man\n";
           });
-          # Entries with nix.buildUnshipped stay out of the image but are built by the same recipe (/update builds
-          # this output), so shipping one later finds it current instead of broken by months of nixpkgs changes.
-          unshippedExtensions = import ./nix/extensions.nix {
-            inherit pkgs postgresql inputs hardeningEnable stripUnneeded targetCpu curl;
-            inherit (pkgs) lib;
-            manifest = manifest // {
-              entries = map (e: e // { enabled = true; })
-                (builtins.filter (e: !(e.enabled or true) && (e.nix.buildUnshipped or false)) manifest.entries);
-            };
+          # Keep this lazy. A release must never fetch, evaluate or build a disabled source.
+          maintenance = import ./nix/maintenance.nix {
+            inherit pkgs postgresql;
+            entries = inventory.wrong;
+            packages = extensions // buildExtensions inventory.wrong;
           };
           upstreamTests = import ./nix/extension-upstream-tests.nix { inherit pkgs postgresql; inherit (pkgs) lib; };
           featuresOf = name: (pkgs.lib.findFirst (e: e.name == name) (throw "no manifest entry ${name}") manifest.entries).build.features;
@@ -162,8 +159,7 @@
           timescaledb-tests-debug = import ./nix/timescaledb-upstream-tests.nix { inherit pkgs postgresql; inherit (pkgs) lib; inherit (extensions) timescaledb; debug = true; };
         } // rec {
           inherit extensions;
-          unshipped = pkgs.linkFarm "aza-pg-unshipped-extensions"
-            (pkgs.lib.mapAttrsToList (name: path: { inherit name path; }) unshippedExtensions);
+          unshipped = maintenance;
           postgresql = server;
           # A script that streams the image tarball: scripts/nix/build-image.ts pipes it into `docker load`.
           image = import ./nix/image.nix {

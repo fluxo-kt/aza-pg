@@ -71,13 +71,12 @@ The new tag's pgrx must support the PostgreSQL major. Follow Procedure 2 for the
 
 ## Procedure 4: Update vectorscale (patched cargo-pgrx)
 
-vectorscale is patched because upstream's release build turns AVX2/FMA on for every function and kills the server (SIGILL) on x86-64 CPUs without them. `docker/postgres/patches/vectorscale-runtime-dispatch.patch` makes it pick AVX2+FMA kernels at runtime instead.
+Check upstream's x86 Rust flags against the CPU requirements in `flake.nix` and the entrypoint. The image requires AVX2 and FMA before PostgreSQL starts, so vectorscale can use both directly. Revisit this if the image baseline changes.
 
 1. Follow Procedure 3 for the tag bump, and set `soFileName` to `vectorscale-<new version>.so`.
 2. Check upstream's default features in `pgvectorscale/Cargo.toml` at the new tag; the manifest pins them (`noDefaultFeatures` + `features`) so an upstream default change cannot silently alter the build.
-3. If the build stops because `vectorscale-runtime-dispatch.patch` no longer applies, regenerate it: clone the new tag, `git apply --3way` the old patch, resolve, and write `git diff` back to the patch file.
-4. Regenerate `docker/postgres/patches/vectorscale-cargo-lock.patch` on every bump: upstream ships no `Cargo.lock`, and the build needs one, because unlocked crates resolve differently from day to day. In a Rust container: clone at the new commit, apply the runtime-dispatch patch, `cargo generate-lockfile` at the workspace root, `git add -f -N Cargo.lock`, and write `git diff -- Cargo.lock` to the patch file.
-5. Prove the dispatch on an amd64 CPU without AVX2 (e.g. QEMU `-cpu Nehalem`): `CREATE EXTENSION vectorscale` and a DiskANN index query must succeed there.
+3. If upstream still omits `Cargo.lock`, regenerate `docker/postgres/patches/vectorscale-cargo-lock.patch` to pin the dependency graph. Apply the PostgreSQL compatibility patch first, run `cargo generate-lockfile` at the workspace root, then `git add -f -N Cargo.lock` and write `git diff -- Cargo.lock` to the patch file.
+4. Require the image suite's DiskANN index plan and nearest neighbour result on both supported architectures.
 
 ---
 
@@ -129,12 +128,12 @@ Check generated settings and retained overrides with the target binary before fi
 The [locked nixpkgs](https://github.com/NixOS/nixpkgs/blob/a349d4b3ce421fa2a68b233bf13609665ebf0884/pkgs/servers/sql/postgresql/19.nix) supplies 19.0. The [manifest](../scripts/extensions/manifest-data.ts) carries the patches below because the released extensions do not build on it. Each patch goes once a release builds on 19 without it. Sources and local checks below are from 2026-12-19.
 
 - **TimescaleDB: keep the released version and patch it; never ship `main`.** Upstream writes update scripts between releases only, so a database created by a `-dev` version has no path to the next release. [2.32.3](https://github.com/timescale/timescaledb/blob/2.32.3/CMakeLists.txt) needs its version gate raised, the [hypertable foreign-key fix](https://github.com/timescale/timescaledb/pull/11227), and `PG_USED_FOR_ASSERTS_ONLY` moved after the variable name: 19 defines it as `[[maybe_unused]]`, which Clang rejects between type and name. `main` has the same declarations, so check them again on 2.33.0. Drop the patch once a release builds on 19 unpatched.
-- **pgvectorscale and pg_jsonschema: patch the released versions for the same reason.** Upstream's [pgvectorscale port](https://github.com/timescale/pgvectorscale/compare/015ffc3...45cf139) applies to 0.9.1 under our dispatch patch. pg_jsonschema 0.3.4 needs only pgrx 0.19.5 and a `pg19` feature; its `master` adds SQL objects under the same version number.
+- **pgvectorscale and pg_jsonschema: patch the released versions for the same reason.** Use the [pgvectorscale port](https://github.com/timescale/pgvectorscale/compare/015ffc3...45cf139) for 0.9.1. pg_jsonschema 0.3.4 needs only pgrx 0.19.5 and a `pg19` feature; its `master` adds SQL objects under the same version number.
 - **pg_plan_filter** 1.0.0 needs [PR 12](https://github.com/pgexperts/pg_plan_filter/pull/12) (the planner hook gained a parameter). **rum** 1.3.15 does not build; keep the pinned `master` commit until a release contains it. [pgAudit](https://github.com/pgaudit/pgaudit/blob/19.0/README.md) tracks the server major.
 - **The upgrade itself brings a cluster from any 18 release up to the pinned last one, before `pg_upgrade`.** `major-upgrade.sh` runs the entrypoint on the old directory with the old server (`AZA_PG_MIGRATE_ONLY`), so extension versions, the pgsodium key file, stale locks and crash recovery need no second implementation. `pg_upgrade` needs this because an older cluster can reference a TimescaleDB library neither server has. Rolling back then means starting that last release, not the older one.
 - **Both servers get `vault.getkey_script` during the upgrade.** Its default points into the old major's share directory, which the new image lacks, so the old server cannot start. Upgrade tests within one major cannot show this.
 - **19 removed `io_workers`, `escape_string_warning` and `standard_conforming_strings=off`.** Switch off the first two where the cluster's files, roles or databases carry them. Stop on the third: it changes what the operator's SQL means.
-- [Wrappers v0.6.4](https://github.com/supabase/wrappers/blob/v0.6.4/wrappers/Cargo.toml) also lacks `pg19`. The [flake](../flake.nix) builds it separately for maintenance. It does not ship in the image.
+- [Wrappers v0.6.4](https://github.com/supabase/wrappers/blob/v0.6.4/wrappers/Cargo.toml) lacks `pg19`. Keep its port until upstream supports the target server. Exercise it with the other disabled extensions in the maintenance build.
 - On ARM64, aza-pg 18.7 `bb49fbf49f35` with two CPUs and 512 MB reported and accepted `io_workers=1`. Stock `postgres:19-alpine` 19.0 rejected that setting. With `io_method=worker` alone it started and reported a range of 2–8.
 
 ### Upgrade acceptance

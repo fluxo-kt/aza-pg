@@ -1,4 +1,4 @@
-# Every enabled manifest entry, built from the exact commit in docker/postgres/extensions.manifest.json (generated from
+# Build the selected manifest entries from the exact commit in docker/postgres/extensions.manifest.json (generated from
 # scripts/extensions/manifest-data.ts), so versions have one source and we, not nixpkgs, decide when they move.
 #
 # An entry with `nix.package` reuses that nixpkgs recipe (its configure flags, inputs and install fixes) with our
@@ -6,16 +6,12 @@
 # Without it the entry is built from `build.type`, linking `nix.inputs`. Sources come from builtins.fetchGit at the
 # pinned commit, which needs no stored hash: the commit is the content address. Rust crates come from the source's
 # own Cargo.lock for the same reason.
-{ pkgs, lib, postgresql, manifest, inputs, hardeningEnable, stripUnneeded, targetCpu, curl }:
+{ pkgs, lib, postgresql, entries, inputs, hardeningEnable, stripUnneeded, targetCpu, curl }:
 let
   ps = postgresql.pkgs;
   # The PGXS builder exists only inside the extension scope, not as an attribute of it.
   postgresqlBuildExtension = ps.callPackage ({ postgresqlBuildExtension }: postgresqlBuildExtension) { };
   root = ../.;
-
-  enabled = builtins.filter
-    (e: (e.enabled or true) && e.kind != "builtin" && e.source.type != "builtin")
-    manifest.entries;
 
   # Upstream tags wrap the version in their own prefix ("v0.20.5", "ver_1.5.3", "REL4_2_0", "wal2json_2_7",
   # "release/2.60.0", "pgflow@0.17.2"): the version is the trailing run of digits, dots and underscores. Recipes
@@ -134,6 +130,7 @@ let
       pkgs.buildPgrxExtension (common // pgrxArgs e src // { cargo-pgrx = pgrxFor src; inherit src postgresql; })
     else if e.build.type == "pgxs" then
       postgresqlBuildExtension (common // {
+        nativeBuildInputs = attrsOf (e.nix.nativeInputs or [ ]);
         src = if (e.build or { }) ? subdir then "${src}/${e.build.subdir}" else src;
         # USE_PGXS selects the out-of-tree build in Makefiles that also support contrib/; OPTFLAGS= drops
         # -march=native that some upstreams add, so the image runs on any CPU meeting the baseline (flake.nix).
@@ -143,7 +140,8 @@ let
       throw "${e.name}: build.type ${e.build.type} has no generic Nix build; set nix.package in manifest-data.ts";
 
   # SQL-only entries (pgflow) have neither a build nor a recipe; the image installs their files from the repo.
-  built = builtins.filter (e: e ? build || (e ? nix && e.nix ? package)) enabled;
+  built = builtins.filter (e: e.kind != "builtin" && e.source.type != "builtin"
+    && (e ? build || e ? nix.package)) entries;
 
   # Only the executables an entry names ship (nix.bin, else its binaryPath): nothing calls the rest, and they pull in
   # interpreters (pg_partman's Python helpers). Every entry also passes here, so it takes the server's extra

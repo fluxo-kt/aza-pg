@@ -137,23 +137,6 @@
         "type": "github"
       }
     },
-    "pgrx-0_19_2": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1785423874,
-        "narHash": "sha256-W0rQb3esc3JXIp/4D80a7eSbogpgIE0tLU5NT9UeBCw=",
-        "owner": "pgcentralfoundation",
-        "repo": "pgrx",
-        "rev": "70383e884582d1bcc7cd681d10886b995a2830cb",
-        "type": "github"
-      },
-      "original": {
-        "owner": "pgcentralfoundation",
-        "ref": "v0.19.2",
-        "repo": "pgrx",
-        "type": "github"
-      }
-    },
     "pgrx-0_19_5": {
       "flake": false,
       "locked": {
@@ -175,7 +158,6 @@
       "inputs": {
         "docker-library-postgres": "docker-library-postgres",
         "nixpkgs": "nixpkgs",
-        "pgrx-0_19_2": "pgrx-0_19_2",
         "pgrx-0_19_5": "pgrx-0_19_5",
         "sbomnix": "sbomnix"
       }

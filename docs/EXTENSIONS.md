@@ -63,8 +63,8 @@ The tables below are generated from `extensions.manifest.json`. Columns indicate
 
 | Extension                                             | Version                                                              | Enabled by Default | Shared Preload | Documentation                             | Notes                                                                                                                                                                                                                        |
 | ----------------------------------------------------- | -------------------------------------------------------------------- | ------------------ | -------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`pgrouting`](https://github.com/pgRouting/pgrouting) | [v4.0.3](https://github.com/pgRouting/pgrouting/releases/tag/v4.0.3) | No                 | No             | [Docs](https://docs.pgrouting.org)        | **Not in the image.** Disabled to reduce build time and image size. Depends on PostGIS which is also disabled. Enable when routing functionality is needed. Routing algorithms (Dijkstra, A*, TSP) on top of PostGIS graphs. |
-| [`postgis`](https://github.com/postgis/postgis)       | [3.7.0](https://github.com/postgis/postgis/releases/tag/3.7.0)       | No                 | No             | [Docs](https://postgis.net/documentation) | **Not in the image.** Disabled to reduce build time and image size. GIS functionality not currently required. Enable when spatial data support is needed. Spatial types, functions, raster, and topology for PostgreSQL.     |
+| [`pgrouting`](https://github.com/pgRouting/pgrouting) | [v4.1.0](https://github.com/pgRouting/pgrouting/releases/tag/v4.1.0) | No                 | No             | [Docs](https://docs.pgrouting.org)        | **Not in the image.** Disabled to reduce build time and image size. Depends on PostGIS which is also disabled. Enable when routing functionality is needed. Routing algorithms (Dijkstra, A*, TSP) on top of PostGIS graphs. |
+| [`postgis`](https://github.com/postgis/postgis)       | [3.7.1](https://github.com/postgis/postgis/releases/tag/3.7.1)       | No                 | No             | [Docs](https://postgis.net/documentation) | **Not in the image.** Disabled to reduce build time and image size. GIS functionality not currently required. Enable when spatial data support is needed. Spatial types, functions, raster, and topology for PostgreSQL.     |
 
 ### integration
 
@@ -105,14 +105,14 @@ The tables below are generated from `extensions.manifest.json`. Columns indicate
 
 | Extension                                                 | Version                                                                | Enabled by Default | Shared Preload | Documentation                                         | Notes                                                |
 | --------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------ | -------------- | ----------------------------------------------------- | ---------------------------------------------------- |
-| [`plpgsql_check`](https://github.com/okbob/plpgsql_check) | [v2.12.1](https://github.com/okbob/plpgsql_check/releases/tag/v2.12.1) | No                 | No             | [Docs](https://github.com/okbob/plpgsql_check#readme) | Static analyzer for PL/pgSQL functions and triggers. |
+| [`plpgsql_check`](https://github.com/okbob/plpgsql_check) | [v2.12.2](https://github.com/okbob/plpgsql_check/releases/tag/v2.12.2) | No                 | No             | [Docs](https://github.com/okbob/plpgsql_check#readme) | Static analyzer for PL/pgSQL functions and triggers. |
 
 ### queueing
 
-| Extension                                 | Version                                                          | Enabled by Default | Shared Preload | Documentation                                         | Notes                                                                                                                                                                                                                                 |
-| ----------------------------------------- | ---------------------------------------------------------------- | ------------------ | -------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`pgmq`](https://github.com/pgmq/pgmq)    | [v1.13.2](https://github.com/tembo-io/pgmq/releases/tag/v1.13.2) | Yes                | No             | [Docs](https://github.com/pgmq/pgmq#readme)           | Lightweight message queue for Postgres leveraging LISTEN/NOTIFY.                                                                                                                                                                      |
-| [`pgq (PgQ)`](https://github.com/pgq/pgq) | [v3.5.3](https://github.com/pgq/pgq/releases/tag/v3.5.3)         | No                 | No             | [Docs](https://wiki.postgresql.org/wiki/PGQ_Tutorial) | **Not in the image.** Disabled by default to reduce image size and build time (~2-3 minutes). Enable if queue functionality needed. Generic high-performance lockless queue with simple SQL function API (supports PostgreSQL 10-18). |
+| Extension                                 | Version                                                          | Enabled by Default | Shared Preload | Documentation                                         | Notes                                                                                                                                            |
+| ----------------------------------------- | ---------------------------------------------------------------- | ------------------ | -------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [`pgmq`](https://github.com/pgmq/pgmq)    | [v1.13.2](https://github.com/tembo-io/pgmq/releases/tag/v1.13.2) | Yes                | No             | [Docs](https://github.com/pgmq/pgmq#readme)           | Lightweight message queue for Postgres leveraging LISTEN/NOTIFY.                                                                                 |
+| [`pgq (PgQ)`](https://github.com/pgq/pgq) | [v3.5.3](https://github.com/pgq/pgq/releases/tag/v3.5.3)         | No                 | No             | [Docs](https://wiki.postgresql.org/wiki/PGQ_Tutorial) | **Not in the image.** Enable for applications that use the PgQ queue API. Event queue with a SQL API and native insertion and trigger functions. |
 
 ### safety
 
@@ -258,7 +258,7 @@ SELECT http_set_curlopt('CURLOPT_SSL_VERIFYPEER', '1');
 
 ## Enabling and Disabling Extensions
 
-The aza-pg image uses a manifest-driven system that allows you to build custom images with only the extensions you need. This reduces build time and image size. The table above marks the disabled entries with their reasons. To enable `postgis` or `pgrouting`, which needs it, also give the entry a `nix` field: the Nix image has never built them.
+Keep disabled extensions current and test them during maintenance with the separate `unshipped` target. They stay out of quick checks and release builds. For a custom image with pgRouting, enable PostGIS too.
 
 ### How to Disable an Extension
 

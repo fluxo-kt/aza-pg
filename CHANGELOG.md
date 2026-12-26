@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **plpgsql_check 2.12.1 → 2.12.2** stops suggesting an assignment in place of `SELECT INTO` with a common table expression. That rewrite is invalid when the expression modifies rows.
+- **vectorscale 0.9.1** uses upstream's AVX2 and FMA distance calculations directly on amd64. The image already requires both instructions.
+
 ### Compose deployments
 
 - **Two-server example:** a standby is no longer reported as unhealthy, which kept PgBouncer on it from starting. Add `POSTGRES_ROLE=replica` to its `.env` with the new Compose file.

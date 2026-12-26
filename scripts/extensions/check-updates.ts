@@ -628,11 +628,12 @@ async function checkImage({ repo, host, tag, ref, files }: PinnedImage): Promise
   }
 }
 
-export function extensionPins(scope: "maintenance" | "release") {
+export function* extensionPins(scope: "maintenance" | "release") {
   // Exclude before dispatch so an unavailable disabled source cannot block publication.
-  return MANIFEST_ENTRIES.filter(
-    (e) => e.source.type !== "builtin" && (scope === "maintenance" || e.enabled !== false)
-  );
+  for (const { name, source, enabled = true } of MANIFEST_ENTRIES) {
+    if (source.type === "builtin" || (scope === "release" && !enabled)) continue;
+    yield { name, source, enabled };
+  }
 }
 
 export async function collectUpdates(
@@ -645,7 +646,7 @@ export async function collectUpdates(
   if (!images.length) throw new Error("No pinned images found. Check the tracked image inventory.");
   const jobs: (() => Promise<UpdateInfo>)[] = [];
   for (const { name, source, enabled } of extensionPins(scope)) {
-    if (source.type !== "builtin") jobs.push(() => checkGit(name, source, enabled !== false));
+    jobs.push(() => checkGit(name, source, enabled));
   }
   for (const image of images) jobs.push(() => checkImage(image));
   for (const tool of TOOL_NAMES) {

@@ -14,18 +14,18 @@ import manifest from "../../docker/postgres/extensions.manifest.json";
 
 test("maintenance checks all remote pins and release omits disabled sources before lookup", () => {
   const remote = manifest.entries.filter((e) => e.source.type !== "builtin");
-  const shipped = remote.filter((e) => e.enabled !== false);
-  expect(shipped.length).toBeGreaterThan(0);
-  expect(
-    extensionPins("maintenance")
-      .map((e) => e.name)
-      .sort()
-  ).toEqual(remote.map((e) => e.name).sort());
-  expect(
-    extensionPins("release")
-      .map((e) => e.name)
-      .sort()
-  ).toEqual(shipped.map((e) => e.name).sort());
+  for (const scope of ["maintenance", "release"] as const) {
+    const expected = new Map(remote.map((e) => [e.name, e]));
+    for (const { name, source, enabled } of extensionPins(scope)) {
+      // The generated build input also carries the resolved commit for each tag.
+      expect(expected.get(name)?.source).toMatchObject(source);
+      expect(enabled).toBe(expected.get(name)?.enabled !== false);
+      expected.delete(name);
+    }
+    expect([...expected.values()]).toEqual(
+      scope === "release" ? remote.filter((e) => e.enabled === false) : []
+    );
+  }
 });
 
 test("rank the entire compatible tag set regardless of order, page, or project", () => {

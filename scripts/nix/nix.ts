@@ -133,12 +133,21 @@ export function nixCommand(
     process.exit(2);
   }
   const arch = nixPlatform.replace("linux/", "");
+  // The guest charges tmpfs to the same cgroup as compilers. Budget them together:
+  // the emulated build peaked at 5.31 GB including scratch (memory.peak, 2026-12-26).
+  // Allow that much scratch rounded up and the Mac Nix builder's 8 GB for processes.
+  const scratchGB = 6;
+  const memory = `${scratchGB + 8}g`;
   return [
     "docker",
     "run",
     "--rm",
     "--init",
     "--privileged",
+    "--memory",
+    memory,
+    "--memory-swap",
+    memory,
     "-i",
     "--name",
     container,
@@ -151,10 +160,10 @@ export function nixCommand(
     // Nix 2.35 unpacks and compiles every derivation under /nix/var/nix/builds (build-dir unset), which here is the
     // store volume on the Mac's SSD. Measured: 1 GB of build scratch wrote 3.0 GB to the Docker VM's disk there and
     // 12 MB on this tmpfs, and the build ran faster; Nix runs in this container wrote ~20 GB each. Scratch is deleted
-    // when each build ends, so RAM is all it needs. No size: Linux gives tmpfs half the VM's memory, and an overflow
-    // fails the build with ENOSPC instead of corrupting anything. `exec` because builds run what they compile.
+    // when each build ends. Bound it separately so excess scratch fails with ENOSPC before it consumes
+    // the compilers' allowance. `exec` because builds run what they compile.
     "--tmpfs",
-    "/nix/var/nix/builds:rw,exec",
+    `/nix/var/nix/builds:rw,exec,size=${scratchGB}g`,
     // builtins.fetchGit (every source in nix/extensions.nix) caches its clones here, outside the store; without the
     // volume each run re-clones every extension repository before evaluation can finish.
     "-v",

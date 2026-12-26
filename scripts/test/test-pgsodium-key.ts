@@ -18,7 +18,12 @@ import { $ } from "bun";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { TEST_SERVER_MEMORY, generateUniqueContainerName, waitForPostgres } from "../utils/docker";
+import {
+  TEST_PGDATA_TMPFS,
+  TEST_SERVER_MEMORY,
+  generateUniqueContainerName,
+  waitForPostgres,
+} from "../utils/docker";
 import { resolveImageTag } from "./image-resolver";
 import { defaultPreloads } from "./lib/default-preloads";
 import { sqlOk } from "../utils/psql";
@@ -89,14 +94,17 @@ try {
     .filter((lib) => !["pgsodium", "supabase_vault", "pg_cron"].includes(lib))
     .join(",");
 
+  // Only a restarts. The successors of b and c2 borrow their volumes with --volumes-from.
+  const startOnce = (label: string, args: string[]) =>
+    start(label, [...TEST_PGDATA_TMPFS, ...args]);
   const [a, b, c1, c2, bad, nopre, own] = await Promise.all([
     start("key-a"),
     start("key-b"),
-    start("key-c1", [...mount(operatorKey), ...operator, "-e", "ENABLE_PGSODIUM_INIT=true"]),
+    startOnce("key-c1", [...mount(operatorKey), ...operator, "-e", "ENABLE_PGSODIUM_INIT=true"]),
     start("key-c2", [...mount(operatorKey), ...operator]),
-    start("key-bad", [...mount(badKey), ...operator]),
-    start("key-nopre", ["-e", `POSTGRES_SHARED_PRELOAD_LIBRARIES=${customPreload}`]),
-    start("key-own", [...mount(operatorKey), "-v", `${ownGetkey}:${getkeyPath}:ro`]),
+    startOnce("key-bad", [...mount(badKey), ...operator]),
+    startOnce("key-nopre", ["-e", `POSTGRES_SHARED_PRELOAD_LIBRARIES=${customPreload}`]),
+    startOnce("key-own", [...mount(operatorKey), "-v", `${ownGetkey}:${getkeyPath}:ro`]),
   ]);
   await Promise.all(
     [a, b, c1, c2, nopre, own].map((container) => waitForPostgres({ container, timeout: 120 }))

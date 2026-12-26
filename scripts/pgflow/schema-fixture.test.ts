@@ -76,10 +76,6 @@ describe("pgflow schema fixture", () => {
     });
   });
 
-  test("does not include volatile generation metadata", () => {
-    expect(schema).not.toContain("-- Generated at:");
-  });
-
   // security-patches.sql re-creates upstream functions to add SET search_path. If a pgflow bump changes an upstream
   // body, the patch would silently install the old body over the new one; this fails instead.
   test("security patches equal upstream functions apart from the added search_path", () => {

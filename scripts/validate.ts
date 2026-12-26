@@ -5,35 +5,21 @@
  *
  * Usage:
  *   bun scripts/validate.ts                       # Fast validation (bun lint, bun fmt, bun check, unit tests)
- *   bun scripts/validate.ts --fast                # Same as above (explicit)
  *   bun scripts/validate.ts --all                 # Full validation (includes shellcheck, yaml, secret scan)
  *   bun scripts/validate.ts --fix                 # Auto-fix: bun fmt, bun lint --fix, SQL formatting
  *   bun scripts/validate.ts --staged              # Run only on staged files (for pre-commit hooks)
- *   bun scripts/validate.ts --parallel            # Run checks concurrently, output buffered per check (default except --fix)
- *   bun scripts/validate.ts --sequential          # Run checks one by one with live output (default with --fix)
- *
- * Environment variables:
- *   ALLOW_MISSING_SHELLCHECK=1           # Don't fail if shellcheck not installed
- *   ALLOW_MISSING_YAMLLINT=1             # Don't fail if Docker/yamllint unavailable
  */
 
-import { getErrorMessage, isExecutableNotFoundError } from "./utils/errors";
-import { error, info, section, success, warning } from "./utils/logger";
+import { error, info, section, success } from "./utils/logger";
 import { isDockerDaemonRunning } from "./utils/docker";
 import { isScript, stagedChanges } from "./utils/git-files";
 import { native } from "./nix/nix";
-import { summarizeResults } from "./validate-summary";
 
-/**
- * Validation check configuration
- */
-export type ValidationCheck = {
+type ValidationCheck = {
   name: string;
   command: string[];
   description: string;
-  required: boolean; // If false, failure only warns but doesn't fail the whole validation
-  nixReady?: () => boolean | Promise<boolean>;
-  envOverride?: string; // Environment variable to make check non-critical
+  nixReady?: () => boolean | Promise<boolean>; // Set on checks whose tool comes from Nix
   // Extended check cheap + safety-critical enough to ALSO run in default (fast) mode. Such a check
   // costs milliseconds and needs no Docker, so gating it behind --all/CI would let its defect land via
   // `bun run validate` (the documented pre-commit gate) and only fail later.
@@ -55,175 +41,66 @@ const TYPESCRIPT_INPUT = (path: string): boolean =>
   path === "package.json" ||
   path === "bun.lock";
 
-/**
- * Validation result with optional output capture
- */
-type ValidationResult = {
+type ValidationResult = Pick<ValidationCheck, "name" | "description"> & {
   passed: boolean;
-  // Sanctioned skip (optional tool or input unavailable) — counted separately from
-  // failures so the summary count stays trustworthy. See summarizeResults in validate-summary.ts.
-  skipped?: boolean;
-  critical: boolean;
-  name: string;
-  stdout?: string;
-  stderr?: string;
-  durationMs?: number;
+  output: string;
+  durationMs: number;
 };
 
-/**
- * Run a validation check
- * @param check - The validation check to run
- * @param bufferOutput - If true, capture stdout/stderr for later printing (parallel mode)
- * @returns object with passed status, critical flag, and optional captured output
- */
-export async function runCheck(
-  check: ValidationCheck,
-  bufferOutput: boolean = false
-): Promise<ValidationResult> {
+/** Every check must pass. A tool that is missing or cannot start is a failure too: nothing was checked. */
+async function runCheck(check: ValidationCheck): Promise<ValidationResult> {
   const started = performance.now();
-  const result = await runCheckUntimed(check, bufferOutput);
-  return { ...result, durationMs: performance.now() - started };
+  const result = (passed: boolean, output: string): ValidationResult => ({
+    name: check.name,
+    description: check.description,
+    passed,
+    output,
+    durationMs: performance.now() - started,
+  });
+  if (check.nixReady && !(await check.nixReady()))
+    return result(
+      false,
+      "Did not run: Docker is unavailable for the local Nix container. Check docker info and rerun.\n"
+    );
+  const proc = Bun.spawn(check.command, { stdout: "pipe", stderr: "pipe" });
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return result(exitCode === 0, stdout + stderr);
 }
 
-async function runCheckUntimed(
-  check: ValidationCheck,
-  bufferOutput: boolean
-): Promise<ValidationResult> {
-  if (!bufferOutput) {
-    info(`Running: ${check.description}`);
-  }
-
-  // Check if this check can be skipped via environment variable
-  const isOptional = check.envOverride && Bun.env[check.envOverride] === "1";
-  const effectivelyRequired = check.required && !isOptional;
-
-  if (check.nixReady && !(await check.nixReady())) {
-    // The reason travels in stderr too: parallel mode prints only captured output, and a bare
-    // "<check> failed" there reads as a lint finding in the files instead of a stopped daemon.
-    const message = `${check.name} did not run because Docker is unavailable for the local Nix container. Check docker info and rerun. ${check.envOverride}=1 skips it locally only.`;
-    if (effectivelyRequired) {
-      if (!bufferOutput) error(message);
-      return { passed: false, critical: true, name: check.name, stderr: `${message}\n` };
-    } else {
-      if (!bufferOutput) warning(message);
-      // Sanctioned skip, not a failure: the check is optional (envOverride set) and Docker is absent.
-      return {
-        passed: false,
-        skipped: true,
-        critical: false,
-        name: check.name,
-        stderr: `${message}\n`,
-      };
-    }
-  }
-
-  try {
-    const proc = Bun.spawn(check.command, {
-      stdout: bufferOutput ? "pipe" : "inherit",
-      stderr: bufferOutput ? "pipe" : "inherit",
-    });
-
-    // Collect output if buffering
-    let stdout: string | undefined;
-    let stderr: string | undefined;
-    if (bufferOutput) {
-      [stdout, stderr] = await Promise.all([
-        new Response(proc.stdout).text(),
-        new Response(proc.stderr).text(),
-      ]);
-    }
-
-    const exitCode = await proc.exited;
-
-    if (exitCode === 0) {
-      if (!bufferOutput) success(`${check.name} passed`);
-      return { passed: true, critical: effectivelyRequired, name: check.name, stdout, stderr };
-    } else {
-      if (effectivelyRequired) {
-        if (!bufferOutput) error(`${check.name} failed (exit code ${exitCode})`);
-        return { passed: false, critical: true, name: check.name, stdout, stderr };
-      } else {
-        if (!bufferOutput) warning(`${check.name} failed (exit code ${exitCode}) - non-critical`);
-        return { passed: false, critical: false, name: check.name, stdout, stderr };
-      }
-    }
-  } catch (err) {
-    // A missing executable (ENOENT) means the check could not run at all — the same situation as the
-    // Docker pre-check above, so it is classified the same way: a sanctioned absence (optional) is a
-    // skip, a required tool is a hard failure. Any OTHER error is a genuine failure, never a skip.
-    const unavailable = isExecutableNotFoundError(err);
-    if (effectivelyRequired) {
-      if (!bufferOutput) error(`${check.name} error: ${getErrorMessage(err)}`);
-      return { passed: false, critical: true, name: check.name };
-    } else if (unavailable) {
-      if (!bufferOutput) warning(`${check.name} skipped - not installed (${getErrorMessage(err)})`);
-      return { passed: false, skipped: true, critical: false, name: check.name };
-    } else {
-      if (!bufferOutput) warning(`${check.name} error: ${getErrorMessage(err)} - non-critical`);
-      return { passed: false, critical: false, name: check.name };
-    }
-  }
+function printResult({ name, description, passed, output }: ValidationResult): void {
+  info(`${name}: ${description}`);
+  if (output.trim()) process.stdout.write(output.endsWith("\n") ? output : `${output}\n`);
+  if (passed) success(`${name} passed\n`);
+  else error(`${name} failed\n`);
 }
 
-/**
- * Run checks in parallel with buffered output to prevent mixing
- */
+/** Checks run together; output is held back so it never interleaves. */
 async function runChecksParallel(checks: ValidationCheck[]): Promise<ValidationResult[]> {
-  info("Running checks in parallel...\n");
-
   // The linters write the same SQLite evaluation cache on a fresh flake. Queue only those
   // checks and keep both verdicts even when the first reports a finding.
-  let nix: Promise<ValidationResult> | undefined;
+  let nix: Promise<unknown> = Promise.resolve();
   const results = await Promise.all(
     checks.map((check) => {
-      if (!check.nixReady) return runCheck(check, true);
-      const lint = () => runCheck(check, true);
-      nix = nix ? nix.then(lint) : lint();
-      return nix;
+      if (!check.nixReady) return runCheck(check);
+      const lint = nix.then(() => runCheck(check));
+      nix = lint;
+      return lint;
     })
   );
-
-  // Print results sequentially to avoid mixed output
-  for (const result of results) {
-    info(`Check: ${result.name}`);
-
-    // Print buffered stdout
-    if (result.stdout?.trim()) {
-      process.stdout.write(result.stdout);
-      if (!result.stdout.endsWith("\n")) console.log("");
-    }
-
-    // Print buffered stderr
-    if (result.stderr?.trim()) {
-      process.stderr.write(result.stderr);
-      if (!result.stderr.endsWith("\n")) console.log("");
-    }
-
-    // Print result status (skip is distinct from failure — see summarizeResults)
-    if (result.passed) {
-      success(`${result.name} passed`);
-    } else if (result.skipped) {
-      warning(`${result.name} skipped`);
-    } else if (result.critical) {
-      error(`${result.name} failed`);
-    } else {
-      warning(`${result.name} failed (non-critical)`);
-    }
-    console.log("");
-  }
-
+  results.forEach(printResult);
   return results;
 }
 
-/**
- * Run checks sequentially (real-time output, no buffering needed)
- */
 async function runChecksSequential(checks: ValidationCheck[]): Promise<ValidationResult[]> {
   const results: ValidationResult[] = [];
   for (const check of checks) {
-    const result = await runCheck(check, false);
+    const result = await runCheck(check);
+    printResult(result);
     results.push(result);
-    console.log(""); // Blank line between checks
   }
   return results;
 }
@@ -233,21 +110,18 @@ async function runChecksSequential(checks: ValidationCheck[]): Promise<Validatio
  */
 async function validate(
   mode: "fast" | "all",
-  parallel?: boolean,
   stagedOnly: boolean = false,
   fixMode: boolean = false
 ): Promise<void> {
   const startTime = Date.now();
 
   const modeLabel = fixMode ? "FIX" : mode === "fast" ? "FAST" : "FULL";
-  const concurrent = parallel ?? !fixMode;
   // Share one daemon probe only where Nix uses Docker. CI must reach nix.ts's setup-nix
   // diagnostic if native Nix is absent, regardless of the Docker daemon.
   let docker: Promise<boolean> | undefined;
   const nixReady = () => native || Bun.env.CI === "true" || (docker ??= isDockerDaemonRunning());
-  const parallelLabel = concurrent ? " (PARALLEL)" : "";
   const stagedLabel = stagedOnly ? " (STAGED FILES)" : "";
-  section(`Validation Mode: ${modeLabel}${parallelLabel}${stagedLabel}`);
+  section(`Validation Mode: ${modeLabel}${stagedLabel}`);
 
   // Core checks (always run)
   const candidate = stagedOnly ? await stagedChanges() : undefined;
@@ -262,84 +136,71 @@ async function validate(
         "! git ls-files | grep -E '(^|/)\\.env(\\.[^/]*)?$' | grep -v '\\.env\\.example$'",
       ],
       description: "Verify no .env files are tracked (only .env.example allowed)",
-      required: true,
     },
     {
       name: "Manifest Validation",
       command: ["bun", "scripts/extensions/validate-manifest.ts"],
       description: "Extension manifest validation",
-      required: true,
     },
     {
       name: "Generated Files Verification",
       command: ["bun", "scripts/verify-generated.ts"],
       description: "Fail when `bun run generate` would change any generated file",
-      required: true,
     },
     {
       name: "PostgreSQL Config Validation",
       command: ["bun", "scripts/config-generator/validate-configs.ts"],
       description: "Shipped postgresql.conf files set nothing the entrypoint auto-tunes",
-      required: true,
     },
     {
       name: "Workflow Wiring",
       command: ["bun", "scripts/ci/validate-workflows.ts"],
       description: "Local actions exist and workflows run only Nix tools pinned by flake.lock",
-      required: true,
     },
     {
       name: "Script References",
       command: ["bun", "scripts/ci/check-script-references.ts"],
       description: "package.json script targets and documented `bun run <script>` names exist",
-      required: true,
     },
     {
       name: "Companion Image Pins",
       command: ["bun", "scripts/validate/companion-image-pins.ts"],
       description: "Every mention of a stack's pgbouncer/exporter image carries the compose pin",
-      required: true,
     },
     {
       name: "Image Runtime Contract",
       command: ["bun", "scripts/validate/image-runtime-contract.ts"],
       description:
         "Compose files and documented commands match the PG18 image: data volume, bind IP, integer memory, no pre-18 data path",
-      required: true,
     },
     {
       name: "Suite Registry",
       command: ["bun", "scripts/validate/check-suite-registry.ts"],
       description:
         "Every Docker suite is in scripts/test-all.ts SUITES; workflows run suites only by group",
-      required: true,
     },
     {
       name: "Subprocess Calls",
       command: ["bun", "scripts/validate/subprocess-calls.ts"],
       description:
         "Container removal passes -v; subprocess env objects spread Bun.env; stdin-fed docker exec passes -i",
-      required: true,
     },
     {
       name: "Changelog Coverage",
       command: ["bun", "scripts/validate/changelog-coverage.ts"],
       description:
         "Every component whose pinned commit or patches changed since the newest release is named in [Unreleased]",
-      required: true,
     },
     {
       name: "Size Units",
       command: ["bun", "scripts/validate/size-units.ts"],
       description: "Sizes read KB/MB/GB (1024-based), never KiB/MiB/GiB",
-      required: true,
     },
     {
       name: "Lint",
       command: ["bun", "run", fixMode ? "lint:ts:fix" : "lint:ts", ...scripts],
       description: fixMode ? "Auto-fixing linting issues" : "JavaScript/TypeScript linting",
       affects: () => scripts.length > 0,
-      required: true,
     },
     {
       name: "Format",
@@ -354,20 +215,17 @@ async function validate(
       ],
       description: fixMode ? "Auto-formatting code" : "Code formatting check",
       affects: () => files.length > 0,
-      required: true,
     },
     {
       name: "TypeScript",
       command: ["bun", "run", "typecheck"],
       description: "Type checking (requires full project context)",
-      required: true,
       affects: TYPESCRIPT_INPUT,
     },
     {
       name: "SQL Format",
       command: ["bun", "scripts/format-sql.ts", ...(fixMode ? ["--write"] : [])],
       description: "SQL formatting",
-      required: true,
       affects: reads("scripts/format-sql.ts", /\.sql$/, /^\.sql-formatter\.json$/, /^bun\.lock$/),
     },
     // Unit tests: no Docker, catch logic bugs before CI.
@@ -396,7 +254,6 @@ async function validate(
                 path === ".tool-versions" ||
                 /\.(sh|sql|tsv|ya?ml|json)$/.test(path),
               description: `Unit tests (${testFiles.length} files, auto-discovered via glob)`,
-              required: true,
             };
           })(),
         ]),
@@ -408,7 +265,6 @@ async function validate(
       name: "Documentation Links",
       command: ["bun", "scripts/ci/validate-doc-links.ts"],
       description: "Documentation internal link validation",
-      required: true,
       // Static and ~0.1 s: a heading removed from a doc breaks its table of contents, caught before CI
       fast: true,
     },
@@ -421,16 +277,12 @@ async function validate(
         'git ls-files \'*.sh\' | grep -v -E "^(node_modules/|\\.git/|\\.archived/)" | while IFS= read -r file; do [ -f "$file" ] && printf "%s\\n" "$file"; done | xargs -r shellcheck',
       ],
       description: "Shell script linting",
-      required: true,
-      envOverride: "ALLOW_MISSING_SHELLCHECK",
     },
     {
       name: "YAML Lint",
       command: ["bun", "scripts/ci/lint-yaml-tracked.ts"],
       description: "YAML file linting for all tracked YAML files",
-      required: true,
       nixReady,
-      envOverride: "ALLOW_MISSING_YAMLLINT",
     },
     {
       name: "Workflow Expressions",
@@ -438,22 +290,18 @@ async function validate(
       command: ["bun", "scripts/ci/lint-workflows.ts"],
       description:
         "GitHub Actions workflow syntax, expressions and run: shell (actionlint + shellcheck)",
-      required: true,
       nixReady,
-      envOverride: "ALLOW_MISSING_ACTIONLINT",
     },
     {
       name: "Secret Scan",
       command: ["bun", "scripts/security/secret-scan.ts"],
       description: "No hard-coded credential in tracked files",
-      required: true,
     },
     {
       name: "Bun OSV Ignore Audit",
       command: ["bun", "scripts/security/validate-bun-osv.ts"],
       description:
         "The install-time CVE scanner is configured and every ignore is justified and dated",
-      required: true,
       fast: true,
     },
   ];
@@ -471,64 +319,37 @@ async function validate(
   // budget (--all is dominated by two network lookups that overlap everything else). No check writes the tree
   // (verify-generated regenerates in a temporary copy), so none races bun fmt reading it. --fix stays sequential
   // because every fixer writes. A new check that writes into the tree must go after the Format step or outside the tree.
-  const results = concurrent ? await runChecksParallel(checks) : await runChecksSequential(checks);
+  const results = fixMode ? await runChecksSequential(checks) : await runChecksParallel(checks);
 
   // Summary
   const duration = Date.now() - startTime;
   section("Validation Summary");
 
-  const {
-    total,
-    passed: passedCount,
-    skipped: skippedCount,
-    failed: failedCount,
-    critical: criticalFailures,
-  } = summarizeResults(results);
-
-  console.log(`Total checks: ${total}`);
-  console.log(`Passed: ${passedCount}`);
-  console.log(`Skipped: ${skippedCount}`);
-  console.log(`Failed: ${failedCount}`);
-  console.log(`Critical failures: ${criticalFailures}`);
+  const failed = results.filter((result) => !result.passed);
+  console.log(`Passed: ${results.length - failed.length}/${results.length}`);
   console.log(`Duration: ${(duration / 1000).toFixed(2)}s`);
   // Per-check wall time, slowest first: the fast lane has a time budget, and the total alone does
   // not say which check broke it.
-  for (const result of [...results].sort((a, b) => (b.durationMs ?? 0) - (a.durationMs ?? 0))) {
-    console.log(`  ${((result.durationMs ?? 0) / 1000).toFixed(2).padStart(6)}s  ${result.name}`);
+  for (const result of [...results].sort((a, b) => b.durationMs - a.durationMs)) {
+    console.log(`  ${(result.durationMs / 1000).toFixed(2).padStart(6)}s  ${result.name}`);
   }
   console.log("");
 
-  // Determine if we should exit with error
-  if (criticalFailures > 0) {
-    error(`${criticalFailures} critical check(s) failed`);
-    throw new Error("Validation failed");
-  } else if (failedCount > 0) {
-    warning(`${failedCount} non-critical check(s) failed`);
-    success(
-      skippedCount > 0
-        ? `All critical checks passed (${skippedCount} skipped)`
-        : "All critical checks passed"
-    );
-  } else if (skippedCount > 0) {
-    success(`All checks passed (${skippedCount} skipped)`);
-  } else {
-    success("All checks passed!");
+  if (failed.length > 0) {
+    error(`Failed: ${failed.map((result) => result.name).join(", ")}`);
+    process.exitCode = 1; // Not process.exit: it can drop the end of a long report still being written to a pipe
+    return;
   }
+  success("All checks passed!");
 }
 
-// Only parse argv and run when invoked directly — not when imported (e.g. by runCheck unit tests).
 if (import.meta.main) {
   // Bun.argv includes the script path, so we skip the first 2 elements like Node.
   const args = Bun.argv.slice(2);
   const argsSet = new Set(args);
   const mode = argsSet.has("--all") ? "all" : "fast";
-  const parallel = argsSet.has("--parallel")
-    ? true
-    : argsSet.has("--sequential")
-      ? false
-      : undefined;
   const stagedOnly = argsSet.has("--staged");
   const fixMode = argsSet.has("--fix");
 
-  await validate(mode, parallel, stagedOnly, fixMode);
+  await validate(mode, stagedOnly, fixMode);
 }

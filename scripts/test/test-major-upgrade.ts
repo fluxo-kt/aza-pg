@@ -40,7 +40,8 @@ async function checkCompressedRows(container: string) {
 }
 
 afterAll(async () => {
-  for (const name of created) await $`docker rm -f -v ${name}`.nothrow().quiet();
+  // Every container shares one named volume, so removal order is immaterial.
+  if (created.length) await $`docker rm -f -v ${created}`.nothrow().quiet();
   await $`docker volume rm -f ${volume}`.nothrow().quiet();
 });
 
@@ -92,20 +93,16 @@ async function tcpLogin(container: string, password: string): Promise<string> {
   return r.exitCode === 0 ? "" : r.stderr.toString().trim() || `psql exited ${r.exitCode}`;
 }
 
-// Name even --rm helpers. An interrupted create can hold the volume before Docker starts the process.
-const onVolume = (script: string) =>
-  $`docker run --rm --name ${generateUniqueContainerName()} -u postgres -v ${volume}:/var/lib/postgresql --entrypoint bash ${IMAGE} -c ${script}`
-    .quiet()
-    .text();
-
 test("the previous release's cluster is upgraded at start, refused where it must be, and survives a failure", async () => {
-  const major = Number(
-    (
-      await $`docker run --rm --name ${generateUniqueContainerName()} --entrypoint sh ${IMAGE} -c ${"echo $PG_MAJOR"}`
-        .quiet()
-        .text()
-    ).trim()
+  // Keep the volume accessible between server lifetimes without creating a container for every file operation.
+  const helper = await start(
+    IMAGE,
+    [],
+    ["--network", "none", "-u", "postgres", "--entrypoint", "sleep"],
+    ["infinity"]
   );
+  const onVolume = (script: string) => $`docker exec ${helper} bash -c ${script}`.quiet().text();
+  const major = Number(await onVolume("echo $PG_MAJOR"));
   const oldMajor = Number(
     (
       await $`docker run --rm --name ${generateUniqueContainerName()} --entrypoint sh ${PREVIOUS} -c ${"echo $PG_MAJOR"}`
@@ -280,10 +277,7 @@ SH
   const state = await onVolume(`ls -A /var/lib/postgresql; cat ${newData}/aza-pg-image`);
   expect(state).toContain(".aza-old-store");
   expect(state).not.toContain(".aza-upgrade-pending");
-  const server =
-    await $`docker run --rm --name ${generateUniqueContainerName()} --entrypoint sh ${IMAGE} -c ${'readlink -f "$(command -v postgres)"'}`
-      .quiet()
-      .text();
+  const server = await onVolume('readlink -f "$(command -v postgres)"');
   expect(state.trim().split("\n").at(-1)).toBe(server.trim());
 
   // A cluster of a newer major (the next release, after a rollback from it) is never this image's upgrade source: its

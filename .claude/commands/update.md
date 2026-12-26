@@ -218,19 +218,6 @@ review** — do NOT blindly accept without checking each one.
 
 3. Fix any incompatible usages before committing.
 
-### Known Breaking Patterns for Common Actions
-
-| Action | Typical major-version changes | What to verify |
-|--------|------------------------------|----------------|
-| `actions/upload-artifact` | Node.js runtime bump; additive params | Generally safe; check release notes for new required inputs or default changes |
-| `actions/download-artifact` | Default strictness changes (hash-mismatch handling); new inputs | Check if workflow relied on lenient defaults (e.g., silent mismatch tolerance) |
-| `sigstore/cosign-installer` | Cosign bundle format compatibility; default cosign version bump | If you pin `cosign-release:`, verify pinned version still installs; check CLI compat |
-| `actions/attest-build-provenance` | Node.js runtime bump; new optional inputs (additive) | Check runner version requirement in release notes; new additive inputs are safe if not referenced |
-| `actions/checkout` | Credentials storage location can change | Breaks scripts parsing `.git/config` directly; normal git usage unaffected |
-| `actions/cache` | Input removals/renames (e.g., `save-always` was removed) | Grep all `cache:` steps for removed/renamed inputs; use `cache-hit` output pattern |
-| `docker/login-action` | Has historically been runtime-only (no interface changes) | For self-hosted runners: check Node.js runtime requirement in release notes |
-| `docker/setup-qemu-action` | Has historically been runtime-only (no interface changes) | Same pattern as docker/login-action; GitHub-hosted runners always qualify |
-
 ### MANDATORY: Audit for Stale Prose Version Comments
 
 **`actions-up` updates the SHA AND the `# vX.Y.Z` tag on each `uses:` line, but does NOT update
@@ -433,14 +420,6 @@ upstream's `PG_CPPFLAGS = -O0`) fails (`nix/extensions.nix` preBuild): find upst
 with `build.makeOptions` on the entry and record why. Meson and cargo builds are not checked. A Meson recipe runs at
 nixpkgs' `--buildtype=plain`: compare upstream's `meson.build` for flags it adds only at release (pgBackRest's).
 
-### Builtin Extensions
-
-**Identify**: `command grep 'kind: "builtin"' scripts/extensions/manifest-data.ts`
-
-**No manual updates required** - Builtin extensions are part of PostgreSQL core and update with nixpkgs (Phase 3).
-
-These only need updates when PostgreSQL version changes.
-
 ## Phase 5: Special Extensions
 
 **IMPORTANT**: When updating any extension, check for local patches/compatibility layers in `docker/postgres/`:
@@ -599,12 +578,6 @@ Breaking changes need consumer compatibility evidence; reuse the existing functi
 
 Prefer the shipped dependency's native configuration probe or validation command over replacing it with a stub. For startup scripts, exercise the real upstream entrypoint and process arguments: a replacement shell can accept a configuration production rejects, or fail because its copied function contract went stale.
 
-### Test Creation Criteria
-
-- **API or behavior changed** → Exercise affected real callers and failure paths; retain a regression only for a meaningful gap in existing guarantees.
-- **New feature added** → Test only a relevant consumer contract with a material failure to distinguish.
-- **Breaking change** → Preserve the promised behavior or document and verify the migration; changing expectations alone is not compatibility evidence.
-
 ### Where Tests Live
 
 Docker suites are `scripts/**/test-*.ts` files listed in `SUITES` in `scripts/test-all.ts`, each with a
@@ -676,19 +649,7 @@ running PostgreSQL server and its extensions after the build succeeds.
 
 When repinning the predecessor, verify that it initializes its own cluster before attributing an upgrade failure to the candidate.
 
-### Build Failure Troubleshooting
-
-**Build errors name the failing extension and error type.**
-
-Common causes:
-- Missing build dependencies → add the nixpkgs attribute to the entry's `nix.inputs` (build tools: `nix.nativeInputs`)
-- Version incompatibility → Check the actual compiler/pgrx constraints and update compatible dependencies together
-- ABI break → Repair compatibility (newer release, or the merged upstream fix as `build.patches`); capability removal follows Phase 5.4
-
-Resolution options (an old pin is not one: AGENTS.md "Latest stable versions everywhere"):
-1. Fix (add missing deps, update versions) → regenerate → rebuild
-2. Patch build (`build.patches`: the upstream fix commit when one exists, else our own minimal diff)
-3. Nothing works after 1–2 → ask Art with the evidence; hold only the work that depends on the answer
+A missing build dependency goes on the entry as `nix.inputs` (build tools: `nix.nativeInputs`).
 
 ## Phase 9: Update CHANGELOG.md (Image Consumer Focus)
 
@@ -753,26 +714,3 @@ are only listed: the marker in them proves the image made them, not a test, so o
 
 Inspect `git status --short`, staged and unstaged diffs, and the failing revision. Preserve concurrent edits. Correct the responsible files directly, regenerate affected outputs and commit the repair. Never assume HEAD is the failed change. Rebuild and rescan when image inputs changed.
 After a push, follow the exact revision in [Waiting for hosted checks](../../docs/BUILD.md#waiting-for-hosted-checks). Diagnose before retrying. A previous push authorizes no further push.
-
----
-
-# Reference Tables
-
-## Non-Standard Tag Formats
-
-| Extension | Tag Format | Example |
-|-----------|------------|---------|
-| **pg_repack** | `ver_X.Y.Z` | `ver_1.5.3` |
-| **pgaudit** | `X.Y` (X = PG major; entry sets `pgMajorTags`) | `18.0` |
-| **set_user** | `RELX_Y_Z` | `REL4_2_0` |
-| **pgbackrest** | `release/X.Y.Z` | `release/2.57.0` |
-| **wal2json** | `wal2json_X_Y` | `wal2json_2_6` |
-| **pgflow** | `pgflow@X.Y.Z` | `pgflow@0.13.1` |
-
-## Version Lookup Commands
-
-| Source | Command |
-|--------|---------|
-| **GitHub latest release** | `gh release view --repo OWNER/REPO --json tagName --jq .tagName` |
-| **GitHub all tags** | `git ls-remote --refs --tags https://github.com/OWNER/REPO` |
-| **nixpkgs channel head** | `git ls-remote https://github.com/NixOS/nixpkgs refs/heads/nixos-unstable` |

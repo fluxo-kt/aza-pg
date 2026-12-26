@@ -653,7 +653,12 @@ pin only `deployments/` uses, and the last release's package list for the librar
 
 ```bash
 # Last release vs local build: every store name whose version moved (glibc, OpenSSL, libraries) needs CHANGELOG wording
-for i in ghcr.io/fluxo-kt/aza-pg:19 aza-pg:pg19; do docker run --rm --entrypoint sh "$i" -c 'ls /nix/store' | sed 's/^[a-z0-9]\{32\}-//' | sort > "$t/$(echo "$i" | tr /: __)"; done
+# Exclude only the previous major's placeholders. They name packages the upgrade fetches into the volume.
+set -o pipefail
+for i in ghcr.io/fluxo-kt/aza-pg:19 aza-pg:pg19; do
+  docker run --rm --entrypoint find "$i" /nix/store -mindepth 1 -maxdepth 1 ! -lname '/var/lib/postgresql/.aza-old-store/*' -printf '%f\n' |
+    sed 's/^[a-z0-9]\{32\}-//' | sort > "$t/$(echo "$i" | tr /: __)" || exit 1
+done
 diff "$t/ghcr.io_fluxo-kt_aza-pg_19" "$t/aza-pg_pg19"   # $t from mktemp -d
 ```
 

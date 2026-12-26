@@ -19,11 +19,12 @@ jobs:
       - name: Set up Bun and dependencies
         uses: ./.github/actions/setup-bun
 
-      # check-updates.ts reads the checkers' versions from the flake (reason in setup-nix).
+      # Reuse CI's PostgreSQL build without writing a partial store into the image cache.
       - name: Set up Nix
+        id: nix
         uses: ./.github/actions/setup-nix
         with:
-          restore-store: "false"
+          save-store: "false"
 
       - name: Check for extension updates
         id: updates
@@ -72,3 +73,8 @@ jobs:
               await github.rest.issues.createComment({ ...target, body: `Checked dependencies are current (${RUN_URL}).` });
               await github.rest.issues.update({ ...target, state: 'closed' });
             }
+
+      # Report pin currency immediately. A registry outage must not suppress the independent SQL tests.
+      - name: Build and exercise disabled extensions on native amd64
+        if: ${{ !cancelled() && steps.nix.outcome == 'success' }}
+        run: bun scripts/nix/nix.ts build --keep-going --no-link -L .#packages.x86_64-linux.unshipped

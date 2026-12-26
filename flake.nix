@@ -137,7 +137,8 @@
             postBuild = (o.postBuild or "") + "\nrm $out/share/man\n";
           });
           # Keep this lazy. A release must never fetch, evaluate or build a disabled source.
-          maintenance = import ./nix/maintenance.nix {
+          # Keep the suite outside nix/** so test edits cannot invalidate the shipped image cache.
+          maintenance = import ./tests/maintenance {
             inherit pkgs postgresql;
             entries = inventory.wrong;
             packages = extensions // buildExtensions inventory.wrong;

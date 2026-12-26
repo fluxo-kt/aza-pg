@@ -9,7 +9,7 @@ let
       # Use the manifest's pins for prerequisites as well. Built-in extensions come with the server.
       needs = map (dep: packages.${dep}) (builtins.filter (dep: packages ? ${dep}) (entry.dependencies or [ ]));
       server = postgresql.withPackages (_: [ subject ] ++ needs);
-      sql = ./maintenance + "/${name}.sql";
+      sql = ./${name}.sql;
     in pkgs.runCommand "check-${name}-pg${postgresql.version}" { nativeBuildInputs = [ server ]; } ''
       export PGDATA=$TMPDIR/data PGHOST=$TMPDIR PGDATABASE=postgres
       initdb -A trust -E UTF8 --locale=C.UTF-8 >/dev/null
@@ -18,7 +18,7 @@ let
       # A missing row, NULL, or extra output is a failure even when psql exits successfully.
       result=$(psql -XqAt -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION "${name}" CASCADE' -f ${sql})
       if [ "$result" != t ]; then
-        echo "${name}: expected one true result from nix/maintenance/${name}.sql, got '$result'" >&2
+        echo "${name}: expected one true result from tests/maintenance/${name}.sql, got '$result'" >&2
         exit 1
       fi
       ln -s ${subject} "$out"

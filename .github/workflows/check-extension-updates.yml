@@ -6,12 +6,14 @@ on:
   workflow_dispatch:
 
 permissions:
-  issues: write
   contents: read
 
 jobs:
   check-updates:
     runs-on: ubuntu-26.04
+    outputs:
+      issue: ${{ steps.updates.outputs.issue }}
+      sql: ${{ steps.sql.outcome }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -30,15 +32,26 @@ jobs:
         id: updates
         run: bun scripts/ci/report-updates.ts
 
-      # One open issue is the only place this weekly job reports anything, so it must say every outcome: the update
-      # list, a failed check (a red scheduled job alone goes unseen, e.g. an install blocked by a new advisory), or
-      # nothing pending (closed, so a stale list never reads as current).
+      # A registry outage must not suppress the independent SQL tests.
+      - name: Build and exercise disabled extensions on native amd64
+        id: sql
+        if: ${{ !cancelled() && steps.nix.outcome == 'success' }}
+        run: bun scripts/nix/nix.ts build --keep-going --no-link -L .#packages.x86_64-linux.unshipped
+
+  # Only the reporter needs write access. It must survive checkout, installation and build failures.
+  report:
+    needs: check-updates
+    if: always()
+    runs-on: ubuntu-26.04
+    permissions:
+      issues: write
+    steps:
       - name: Report in the tracking issue
-        if: always()
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          JOB_STATUS: ${{ job.status }}
-          ISSUE: ${{ steps.updates.outputs.issue }}
+          JOB_STATUS: ${{ needs.check-updates.result }}
+          ISSUE: ${{ needs.check-updates.outputs.issue }}
+          SQL: ${{ needs.check-updates.outputs.sql }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         with:
           script: |
@@ -60,21 +73,18 @@ jobs:
 
             // Setup can fail before Bun or even the checkout exists. Keep that path
             // independent of project code, and never close on missing evidence.
-            const { JOB_STATUS, RUN_URL, ISSUE } = process.env;
+            const { JOB_STATUS, RUN_URL, ISSUE, SQL } = process.env;
             const issue = ISSUE && JSON.parse(ISSUE);
-            if (issue?.verdict === 'failed' || (JOB_STATUS === 'success' && issue?.verdict === 'due')) {
-              await report(`${issue.title} - ${date}`, `${issue.body}\n\n[Check details](${RUN_URL})`);
-            } else if (JOB_STATUS !== 'success' || issue?.verdict !== 'current') {
-              await report(`Dependency check failed - ${date}`,
-                `Updates are unknown. [Fix the failing step](${RUN_URL}) and rerun the workflow.`);
-              core.setFailed('No complete dependency report');
+            const complete = JOB_STATUS === 'success' && SQL === 'success' &&
+              ['current', 'due'].includes(issue?.verdict);
+            if (!complete || issue.verdict === 'due') {
+              const title = complete ? issue.title : 'Dependency maintenance incomplete';
+              const pins = issue?.verdict === 'current' ? 'Checked dependencies are current.' : issue?.body || 'Updates are unknown.';
+              await report(`${title} - ${date}`,
+                `${pins}\n\nDisabled extension SQL: ${SQL || 'no result'}. [Check details](${RUN_URL})`);
+              if (!complete) core.setFailed('Check the dependency lookup and disabled extension SQL results');
             } else if (open.length > 0) {
               const target = { ...context.repo, issue_number: open[0].number };
               await github.rest.issues.createComment({ ...target, body: `Checked dependencies are current (${RUN_URL}).` });
               await github.rest.issues.update({ ...target, state: 'closed' });
             }
-
-      # Report pin currency immediately. A registry outage must not suppress the independent SQL tests.
-      - name: Build and exercise disabled extensions on native amd64
-        if: ${{ !cancelled() && steps.nix.outcome == 'success' }}
-        run: bun scripts/nix/nix.ts build --keep-going --no-link -L .#packages.x86_64-linux.unshipped
